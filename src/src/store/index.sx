@@ -1,0 +1,219 @@
+/// Pack index files (`vidx`).
+
+val bytes = use("../core/bytes.sx")
+val buf = use("../core/buf.sx")
+val reader = use("../core/reader.sx")
+val derr = use("../core/error.sx")
+val objid = use("../object/id.sx")
+val records = use("records.sx")
+val b3 = use("../crypto/blake3.sx")
+val files = use("../io/files.sx")
+
+pub val INDEX_FORMAT_VERSION: u32 = 1
+
+pub type Index = {
+    data: mut bytes.Bytes
+    count: mut usize
+    ids: mut ref u8
+    offsets: mut ref u8
+    pack_trailer: mut bytes.Bytes
+}
+
+pub fn (Index) id_at(idx: self, i: usize) objid.Id = {
+    pre {
+        in_bounds: i < idx.count
+    }
+    return objid.id(trust @ptradd(idx.ids, (i * 32) as i64))
+}
+
+pub fn (Index) offset_at(idx: self, i: usize) u64 = {
+    pre {
+        in_bounds: i < idx.count
+    }
+    return trust @load64(@ptradd(idx.offsets, (i * 8) as i64)) as u64
+}
+
+fn compare_id(a: ref u8, b: ref u8) i64 = {
+    return bytes.Bytes.cmp(bytes.bytes(a, 32), bytes.bytes(b, 32))
+}
+
+/// Binary search in the sorted ID array.
+pub fn (Index) find(idx: self, id: objid.Id) option[usize] = {
+    pre {
+        present: id.ptr != none
+    }
+    val lo: mut usize = 0
+    val hi: mut usize = idx.count
+    for lo < hi {
+        val mid: usize = lo + (hi - lo) / 2
+        val cur: ref u8 = trust @ptradd(idx.ids, (mid * 32) as i64)
+        val c: i64 = compare_id(cur, id.ptr)
+        if c == 0 {
+            return some mid
+        }
+        if c < 0 {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return none
+}
+
+pub fn free_index(idx: ref Index) void = {
+    files.free_buffer(idx.data)
+    val p: mut ref void = idx as ref void
+    trust @free(p)
+}
+
+pub fn decode(
+    data: bytes.Bytes,
+    expected_pack_trailer: bytes.Bytes
+) result[ref Index, derr.DecodeError] = {
+    if data.len < 1032 + 64 {
+        return err derr.fail(derr.ErrorKind.UnexpectedEnd, 0)
+    }
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val magic: bytes.Bytes = reader.Reader.read_raw(r, 4)?
+    if !bytes.Bytes.eql(magic, bytes.bytes(c"VIX1", 4)) {
+        return err derr.fail(derr.ErrorKind.InvalidMagic, 0)
+    }
+    val version: u32 = reader.Reader.read_u32_le(r)?
+    if version != INDEX_FORMAT_VERSION {
+        return err derr.fail(derr.ErrorKind.UnsupportedVersion, 4)
+    }
+
+    val prev: mut u32 = 0
+    val last: mut u32 = 0
+    val i: mut usize = 0
+    for i < 256 {
+        val v: u32 = reader.Reader.read_u32_le(r)?
+        if v < prev {
+            return err derr.fail(derr.ErrorKind.Unsorted, reader.Reader.offset(r) - 4)
+        }
+        prev = v
+        last = v
+        i = i + 1
+    }
+
+    val base: usize = 1032 + 64
+    if data.len < base {
+        return err derr.fail(derr.ErrorKind.UnexpectedEnd, 1032)
+    }
+    val body: usize = data.len - base
+    if body % 40 != 0 {
+        return err derr.fail(derr.ErrorKind.TrailingBytes, base)
+    }
+    val count: usize = body / 40
+    if count != (last as usize) {
+        return err derr.fail(derr.ErrorKind.Corrupt, 1032)
+    }
+
+    val ids: ref u8 = trust @ptradd(data.ptr, 1032 as i64)
+    val offsets: ref u8 = trust @ptradd(ids, (count * 32) as i64)
+    val pack_trailer: bytes.Bytes = bytes.Bytes.slice(
+        data,
+        1032 + count * 32 + count * 8,
+        1032 + count * 32 + count * 8 + 32
+    )
+    val index_trailer_off: usize = data.len - 32
+
+    val digest: ref u8 = @alloc(32) as ref u8
+    trust b3.hash(data.ptr, index_trailer_off, digest)
+    val valid: bool = bytes.Bytes.eql(bytes.bytes(digest, 32), bytes.Bytes.slice(data, index_trailer_off, data.len))
+    trust @free(digest as ref void)
+    if !valid {
+        return err derr.fail(derr.ErrorKind.HashMismatch, index_trailer_off)
+    }
+    if expected_pack_trailer.ptr != none && !bytes.Bytes.eql(pack_trailer, expected_pack_trailer) {
+        return err derr.fail(derr.ErrorKind.Corrupt, index_trailer_off)
+    }
+
+    val counts: ref u32 = @alloc(1024) as ref u32
+    trust @memset(counts as ref void, 0, 1024)
+    val j: mut usize = 0
+    for j < count {
+        val cur: ref u8 = trust @ptradd(ids, (j * 32) as i64)
+        if j > 0 {
+            val prev_id: ref u8 = trust @ptradd(ids, ((j - 1) * 32) as i64)
+            val c: i64 = compare_id(prev_id, cur)
+            if c == 0 {
+                trust @free(counts as ref void)
+                return err derr.fail(derr.ErrorKind.Duplicate, 1032 + j * 32)
+            }
+            if c > 0 {
+                trust @free(counts as ref void)
+                return err derr.fail(derr.ErrorKind.Unsorted, 1032 + j * 32)
+            }
+        }
+        val first: u8 = trust @load8(cur)
+        val slot: ref u32 = trust @ptradd(counts as ref void, (first as i64) * 4) as ref u32
+        val c0: u32 = @load32(slot) as u32
+        @store32(slot, (c0 + 1) as i32)
+        j = j + 1
+    }
+    val running: mut u32 = 0
+    val k: mut usize = 0
+    for k < 256 {
+        val slot2: ref u32 = trust @ptradd(counts as ref void, (k as i64) * 4) as ref u32
+        running = running + (@load32(slot2) as u32)
+        val stored: u32 = trust (@load32(@ptradd(data.ptr, (8 + k * 4) as i64)) as u32)
+        if stored != running {
+            trust @free(counts as ref void)
+            return err derr.fail(derr.ErrorKind.Corrupt, 8 + k * 4)
+        }
+        k = k + 1
+    }
+    trust @free(counts as ref void)
+
+    val idx: mut ref Index = @alloc(@sizeof(Index)) as ref Index
+    idx.data = data
+    idx.count = count
+    idx.ids = ids
+    idx.offsets = offsets
+    idx.pack_trailer = pack_trailer
+    return ok idx
+}
+
+pub fn encode(recs: list[ref records.RecordMeta], pack_trailer: bytes.Bytes) bytes.Bytes = {
+    pre {
+        trailer_len: pack_trailer.len == 32
+    }
+    val counts: ref u32 = @alloc(1024) as ref u32
+    trust @memset(counts as ref void, 0, 1024)
+    for r in recs {
+        val first: u8 = trust @load8(r.id.ptr)
+        val slot: ref u32 = trust @ptradd(counts as ref void, (first as i64) * 4) as ref u32
+        val c0: u32 = @load32(slot) as u32
+        @store32(slot, (c0 + 1) as i32)
+    }
+
+    val b: mut buf.Buf = buf.new(@len(recs) * 40 + 128)
+    buf.Buf.put_raw(b, c"VIX1", 4)
+    buf.Buf.put_u32_le(b, INDEX_FORMAT_VERSION)
+    val running: mut u32 = 0
+    val k: mut usize = 0
+    for k < 256 {
+        val slot2: ref u32 = trust @ptradd(counts as ref void, (k as i64) * 4) as ref u32
+        running = running + (@load32(slot2) as u32)
+        buf.Buf.put_u32_le(b, running)
+        k = k + 1
+    }
+    for r in recs {
+        buf.Buf.put_id(b, r.id.ptr)
+    }
+    for r in recs {
+        buf.Buf.put_u64_le(b, r.offset)
+    }
+    buf.Buf.put_raw(b, pack_trailer.ptr, 32)
+
+    val digest: ref u8 = @alloc(32) as ref u8
+    trust b3.hash(b.ptr, b.len, digest)
+    buf.Buf.put_raw(b, digest, 32)
+    trust @free(digest as ref void)
+    trust @free(counts as ref void)
+
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}

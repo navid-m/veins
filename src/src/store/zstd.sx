@@ -1,0 +1,72 @@
+/// zstd bindings used by pack records.
+///
+/// Records are compressed independently. A record that would not shrink is
+/// stored uncompressed, which the caller signals by freeing the compression
+/// result and writing the raw bytes.
+
+lib "zstd"
+
+val bytes = use("../core/bytes.sx")
+
+extern (C) fn ZSTD_compressBound(src_size: usize) usize = "ZSTD_compressBound"
+extern (C) fn ZSTD_compress(
+    dst: ref void,
+    dst_capacity: usize,
+    src: ref void,
+    src_size: usize,
+    level: i32
+) usize = "ZSTD_compress"
+extern (C) fn ZSTD_decompress(
+    dst: ref void,
+    dst_capacity: usize,
+    src: ref void,
+    compressed_size: usize
+) usize = "ZSTD_decompress"
+extern (C) fn ZSTD_isError(code: usize) u32 = "ZSTD_isError"
+
+pub val DEFAULT_LEVEL: i32 = 3
+
+/// Compress `src`. Returns an empty span when compression fails or does not
+/// reduce the size.
+pub fn compress(src: bytes.Bytes, level: i32) bytes.Bytes = {
+    if src.len == 0 {
+        return bytes.empty()
+    }
+    val bound: usize = trust ZSTD_compressBound(src.len)
+    if bound == 0 {
+        return bytes.empty()
+    }
+    val dst: ref u8 = @alloc(bound) as ref u8
+    val n: usize = trust ZSTD_compress(
+        dst as ref void,
+        bound,
+        src.ptr as ref void,
+        src.len,
+        level
+    )
+    if trust ZSTD_isError(n) != 0 || n >= src.len {
+        trust @free(dst as ref void)
+        return bytes.empty()
+    }
+    return bytes.bytes(dst, n)
+}
+
+/// Decompress exactly `raw_len` bytes. Fails when the stream is malformed or
+/// produces a different length.
+pub fn decompress(src: bytes.Bytes, raw_len: usize) option[bytes.Bytes] = {
+    if raw_len == 0 {
+        return none
+    }
+    val dst: ref u8 = @alloc(raw_len) as ref u8
+    val n: usize = trust ZSTD_decompress(
+        dst as ref void,
+        raw_len,
+        src.ptr as ref void,
+        src.len
+    )
+    if trust ZSTD_isError(n) != 0 || n != raw_len {
+        trust @free(dst as ref void)
+        return none
+    }
+    return some bytes.bytes(dst, raw_len)
+}

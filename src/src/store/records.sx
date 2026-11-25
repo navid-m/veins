@@ -1,0 +1,71 @@
+/// Metadata kept per object while a pack and its index are built.
+
+val objid = use("../object/id.sx")
+
+pub type RecordMeta = {
+    id: mut objid.Id
+    offset: mut u64
+    type_byte: mut u8
+    raw_len: mut u64
+}
+
+pub fn record_meta(
+    id: objid.Id,
+    offset: u64,
+    type_byte: u8,
+    raw_len: u64
+) ref RecordMeta = {
+    val r: mut ref RecordMeta = @alloc(@sizeof(RecordMeta)) as ref RecordMeta
+    r.id = id
+    r.offset = offset
+    r.type_byte = type_byte
+    r.raw_len = raw_len
+    return r
+}
+
+fn at(records: list[ref RecordMeta], i: usize) ref RecordMeta = {
+    val o = @get(records, i)
+    if o is some v {
+        return v
+    }
+    assert false
+    return none
+}
+
+fn swap(a: mut ref RecordMeta, b: mut ref RecordMeta) void = {
+    val id: objid.Id = a.id
+    val off: u64 = a.offset
+    val ty: u8 = a.type_byte
+    val rl: u64 = a.raw_len
+    a.id = b.id
+    a.offset = b.offset
+    a.type_byte = b.type_byte
+    a.raw_len = b.raw_len
+    b.id = id
+    b.offset = off
+    b.type_byte = ty
+    b.raw_len = rl
+}
+
+/// Selection sort by object ID. Record counts per pack are modest in M0; the
+/// sort is allocation-free.
+pub fn sort_by_id(records: list[ref RecordMeta]) void = {
+    val n: usize = @len(records)
+    val i: mut usize = 0
+    for i < n {
+        val min: mut usize = i
+        val j: mut usize = i + 1
+        for j < n {
+            val rj = at(records, j)
+            val rmin = at(records, min)
+            if objid.Id.cmp(rj.id, rmin.id) < 0 {
+                min = j
+            }
+            j = j + 1
+        }
+        if min != i {
+            swap(at(records, i), at(records, min))
+        }
+        i = i + 1
+    }
+}

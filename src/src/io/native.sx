@@ -1,0 +1,104 @@
+/// Durable file writes used by the object store.
+///
+/// A pack is written to `store/tmp`, fsynced, renamed into `store/packs`, and
+/// the containing directory is fsynced. The index follows the same procedure.
+
+val str = use("std/string")
+val allocators = use("std/allocators")
+val bytes = use("../core/bytes.sx")
+
+extern (C) fn open(path: ref u8, flags: i32, mode: i32) i32 = "open"
+extern (C) fn write(fd: i32, buf: ref void, n: usize) i64 = "write"
+extern (C) fn fsync(fd: i32) i32 = "fsync"
+extern (C) fn close(fd: i32) i32 = "close"
+extern (C) fn rename(oldpath: ref u8, newpath: ref u8) i32 = "rename"
+
+val O_WRONLY: i32 = 1
+val O_CREAT: i32 = 64
+val O_TRUNC: i32 = 512
+val OPEN_FLAGS: i32 = 577
+val MODE: i32 = 420
+
+fn heap() allocators.HeapAllocator = {
+    return @zeroed
+}
+
+fn zstr(p: str.StringView) str.ZString = {
+    return trust str.zstr_from[allocators.HeapAllocator](heap(), p)
+}
+
+fn free_z(z: str.ZString) void = {
+    trust str.zstr_free[allocators.HeapAllocator](heap(), z)
+}
+
+fn write_all_fd(fd: i32, data: bytes.Bytes) bool = trust {
+    val off: mut usize = 0
+    for off < data.len {
+        val p: ref void = @ptradd(data.ptr, off as i64) as ref void
+        val n: i64 = write(fd, p, data.len - off)
+        if n <= 0 {
+            return false
+        }
+        off = off + n as usize
+    }
+    return true
+}
+
+fn sync_dir(dir: str.StringView) bool = {
+    val z: str.ZString = zstr(dir)
+    if z.ptr == none {
+        return false
+    }
+    val success: mut bool = false
+    trust {
+        val fd: i32 = open(z.ptr, 0, 0)
+        if fd >= 0 {
+            val r: i32 = fsync(fd)
+            close(fd)
+            success = r == 0
+        }
+    }
+    free_z(z)
+    return success
+}
+
+/// Write `data` to `tmp`, fsync it, rename it to `final`, and fsync both
+/// directories. Returns false on any failure.
+pub fn write_atomic(
+    tmp: str.StringView,
+    final: str.StringView,
+    tmp_dir: str.StringView,
+    final_dir: str.StringView,
+    data: bytes.Bytes
+) bool = {
+    val tz: str.ZString = zstr(tmp)
+    val fz: str.ZString = zstr(final)
+    if tz.ptr == none || fz.ptr == none {
+        free_z(tz)
+        free_z(fz)
+        return false
+    }
+    val success: mut bool = false
+    trust {
+        val fd: i32 = open(tz.ptr, OPEN_FLAGS, MODE)
+        if fd >= 0 {
+            val wrote: bool = write_all_fd(fd, data)
+            val synced: i32 = fsync(fd)
+            close(fd)
+            if wrote && synced == 0 {
+                if rename(tz.ptr, fz.ptr) == 0 {
+                    success = true
+                }
+            }
+        }
+    }
+    free_z(tz)
+    free_z(fz)
+    if !success {
+        return false
+    }
+    if !sync_dir(tmp_dir) {
+        return false
+    }
+    return sync_dir(final_dir)
+}

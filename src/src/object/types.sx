@@ -1,0 +1,40 @@
+/// Object type tags and their human-readable names.
+
+val str = use("std/string")
+
+pub val CHUNK: u8 = 1
+pub val BLOB: u8 = 2
+pub val TREE: u8 = 3
+pub val COMMIT: u8 = 4
+pub val CONFLICT: u8 = 5
+pub val OPERATION: u8 = 6
+pub val VIEW: u8 = 7
+
+pub fn name(t: u8) str.StringView = {
+    if t == CHUNK {
+        return "chunk"
+    }
+    if t == BLOB {
+        return "blob"
+    }
+    if t == TREE {
+        return "tree"
+    }
+    if t == COMMIT {
+        return "commit"
+    }
+    if t == CONFLICT {
+        return "conflict"
+    }
+    if t == OPERATION {
+        return "operation"
+    }
+    if t == VIEW {
+        return "view"
+    }
+    return "unknown"
+}
+
+pub fn is_valid(t: u8) bool = {
+    return t >= CHUNK && t <= VIEW
+}

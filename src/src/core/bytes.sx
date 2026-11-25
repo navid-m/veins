@@ -1,0 +1,140 @@
+/// Borrowed byte spans used throughout the object codecs.
+///
+/// A `Bytes` value never owns its storage. Decoders return views into the
+/// object body they were given; encoders return views into a `Buf` that the
+/// caller still owns.
+
+pub type Bytes = {
+    ptr: ref u8
+    len: usize
+}
+pub fn bytes(ptr: ref u8, len: usize) Bytes = {
+    if ptr == none {
+        return Bytes{ptr: none, len: 0}
+    }
+    return Bytes{ptr: ptr, len: len}
+}
+
+pub fn empty() Bytes = {
+    return Bytes{ptr: none, len: 0}
+}
+
+pub fn (Bytes) is_empty(b: self) bool = {
+    return b.len == 0
+}
+
+pub fn (Bytes) at(b: self, i: usize) u8 = {
+    pre {
+        in_bounds: i < b.len
+    }
+    return trust @load8(@ptradd(b.ptr, i as i64))
+}
+
+pub fn (Bytes) slice(b: self, start: usize, end: usize) Bytes = {
+    pre {
+        ordered: start <= end
+        in_bounds: end <= b.len
+    }
+    if start == end {
+        return empty()
+    }
+    val out: Bytes = Bytes{ptr: trust @ptradd(b.ptr, start as i64), len: end - start}
+    return out
+}
+
+/// Lexicographic comparison over unsigned bytes.
+pub fn (Bytes) cmp(a: self, b: Bytes) i64 = {
+    val n: mut usize = b.len
+    if a.len < b.len {
+        n = a.len
+    }
+    val i: mut usize = 0
+    for i < n {
+        val ca: u8 = trust @load8(@ptradd(a.ptr, i as i64))
+        val cb: u8 = trust @load8(@ptradd(b.ptr, i as i64))
+        if ca < cb {
+            return -1
+        }
+        if ca > cb {
+            return 1
+        }
+        i = i + 1
+    }
+    if a.len < b.len {
+        return -1
+    }
+    if a.len > b.len {
+        return 1
+    }
+    return 0
+}
+
+pub fn (Bytes) eql(a: self, b: Bytes) bool = {
+    return Bytes.cmp(a, b) == 0
+}
+
+/// Case-insensitive comparison restricted to ASCII A-Z.
+pub fn (Bytes) eql_ascii_ci(a: self, b: Bytes) bool = {
+    if a.len != b.len {
+        return false
+    }
+    val i: mut usize = 0
+    for i < a.len {
+        val ca: u8 = ascii_lower(trust @load8(@ptradd(a.ptr, i as i64)))
+        val cb: u8 = ascii_lower(trust @load8(@ptradd(b.ptr, i as i64)))
+        if ca != cb {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+fn ascii_lower(c: u8) u8 = {
+    if c >= 65 && c <= 90 {
+        return (c + 32) as u8
+    }
+    return c
+}
+
+/// Copy `b` into a newly allocated NUL-terminated buffer.
+pub fn (Bytes) to_cstr(b: self) ref u8 = {
+    val out: ref u8 = @alloc(b.len + 1) as ref u8
+    if b.len > 0 {
+        trust @memcpy(out as ref void, b.ptr as ref void, b.len)
+    }
+    trust @store8(@ptradd(out, b.len as i64), 0)
+    return out
+}
+
+/// Allocate a private copy of a byte span. The caller owns the result.
+pub fn (Bytes) dup(b: self) Bytes = {
+    if b.len == 0 {
+        return empty()
+    }
+    val out: ref u8 = @alloc(b.len) as ref u8
+    trust @memcpy(out as ref void, b.ptr as ref void, b.len)
+    return Bytes{ptr: out, len: b.len}
+}
+
+pub fn from_cstr(s: ref u8) Bytes = {
+    if s == none {
+        return empty()
+    }
+    val n: usize = @strlen(s) as usize
+    return Bytes{ptr: s, len: n}
+}
+
+pub fn (Bytes) starts_with(b: self, prefix: Bytes) bool = {
+    if prefix.len > b.len {
+        return false
+    }
+    val i: mut usize = 0
+    for i < prefix.len {
+        if trust @load8(@ptradd(b.ptr, i as i64)) != trust @load8(@ptradd(prefix.ptr, i as i64)) {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}

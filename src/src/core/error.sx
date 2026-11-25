@@ -1,0 +1,83 @@
+/// Decode and storage error kinds shared by the M0 codecs and store.
+///
+/// Errors carry a byte offset into the object body when one is known. The
+/// offset is zero for errors that are not tied to a particular position.
+
+val str = use("std/string")
+
+pub enum ErrorKind = {
+    UnexpectedEnd
+    NonMinimalVarint
+    VarintOverflow
+    InvalidValue
+    Unsorted
+    Duplicate
+    LimitExceeded
+    InvalidName
+    InvalidMagic
+    UnsupportedVersion
+    TrailingBytes
+    HashMismatch
+    NotFound
+    Io
+    Corrupt
+}
+pub type DecodeError = {
+    kind: ErrorKind
+    offset: usize
+}
+pub fn fail(kind: ErrorKind, offset: usize) DecodeError = {
+    return DecodeError{kind: kind, offset: offset}
+}
+
+/// Short, stable text for diagnostics.
+pub fn (ErrorKind) name(k: self) str.StringView = {
+    match k {
+        ErrorKind.UnexpectedEnd => {
+            return "unexpected end of input"
+        }
+        ErrorKind.NonMinimalVarint => {
+            return "non-minimal varint"
+        }
+        ErrorKind.VarintOverflow => {
+            return "varint overflow"
+        }
+        ErrorKind.InvalidValue => {
+            return "invalid value"
+        }
+        ErrorKind.Unsorted => {
+            return "entries are not sorted"
+        }
+        ErrorKind.Duplicate => {
+            return "duplicate entry"
+        }
+        ErrorKind.LimitExceeded => {
+            return "format limit exceeded"
+        }
+        ErrorKind.InvalidName => {
+            return "invalid name"
+        }
+        ErrorKind.InvalidMagic => {
+            return "bad file magic"
+        }
+        ErrorKind.UnsupportedVersion => {
+            return "unsupported format version"
+        }
+        ErrorKind.TrailingBytes => {
+            return "trailing bytes"
+        }
+        ErrorKind.HashMismatch => {
+            return "hash mismatch"
+        }
+        ErrorKind.NotFound => {
+            return "object not found"
+        }
+        ErrorKind.Io => {
+            return "I/O error"
+        }
+        ErrorKind.Corrupt => {
+            return "corrupt data"
+        }
+    }
+    return "unknown error"
+}

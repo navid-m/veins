@@ -1,0 +1,164 @@
+/// A growable byte buffer used to build canonical encodings.
+///
+/// Trust in this module is confined to the raw memory operations. The public
+/// API is safe to call from ordinary code.
+
+val bytes = use("bytes.sx")
+val prim = use("primitives.sx")
+
+val INITIAL_CAPACITY: usize = 64
+
+pub type Buf = {
+    ptr: mut ref u8
+    len: mut usize
+    cap: mut usize
+}
+
+pub fn new(capacity: usize) Buf = {
+    val cap: mut usize = capacity
+    if cap < INITIAL_CAPACITY {
+        cap = INITIAL_CAPACITY
+    }
+    val p: ref u8 = @alloc(cap) as ref u8
+    assert p != none
+    return Buf{ptr: p, len: 0, cap: cap}
+}
+
+pub fn (Buf) free(b: mut self) void = {
+    if b.ptr != none {
+        trust {
+            @free(b.ptr as ref void)
+        }
+    }
+    b.ptr = none
+    b.len = 0
+    b.cap = 0
+}
+
+pub fn (Buf) view(b: self) bytes.Bytes = {
+    return bytes.bytes(b.ptr, b.len)
+}
+
+pub fn (Buf) reset(b: mut self) void = {
+    b.len = 0
+}
+
+pub fn (Buf) reserve(b: mut self, extra: usize) void = {
+    val need: usize = b.len + extra
+    if need <= b.cap {
+        return
+    }
+    val cap: mut usize = b.cap
+    for cap < need {
+        cap = cap * 2
+    }
+    trust {
+        val p: ref void = @realloc(b.ptr as ref void, cap)
+        assert p != none
+        b.ptr = p as ref u8
+        b.cap = cap
+    }
+}
+
+pub fn (Buf) put_u8(b: mut self, v: u8) void = {
+    Buf.reserve(b, 1)
+    trust {
+        @store8(@ptradd(b.ptr, b.len as i64), v)
+    }
+    b.len = b.len + 1
+}
+
+pub fn (Buf) put_u16_le(b: mut self, v: u16) void = {
+    Buf.put_u8(b, (v & 255) as u8)
+    Buf.put_u8(b, ((v >> 8) & 255) as u8)
+}
+
+pub fn (Buf) put_u32_le(b: mut self, v: u32) void = {
+    Buf.reserve(b, 4)
+    trust {
+        @store32(@ptradd(b.ptr, b.len as i64), v as i32)
+    }
+    b.len = b.len + 4
+}
+
+pub fn (Buf) put_u64_le(b: mut self, v: u64) void = {
+    Buf.reserve(b, 8)
+    trust {
+        @store64(@ptradd(b.ptr, b.len as i64), v)
+    }
+    b.len = b.len + 8
+}
+
+pub fn (Buf) put_i16_le(b: mut self, v: i16) void = {
+    Buf.put_u16_le(b, v as u16)
+}
+
+pub fn (Buf) put_i64_le(b: mut self, v: i64) void = {
+    Buf.put_u64_le(b, v as u64)
+}
+
+pub fn (Buf) put_raw(b: mut self, p: ref u8, n: usize) void = {
+    if n == 0 {
+        return
+    }
+    Buf.reserve(b, n)
+    trust {
+        @memcpy(@ptradd(b.ptr, b.len as i64), p as ref void, n)
+    }
+    b.len = b.len + n
+}
+
+pub fn (Buf) put_bytes(b: mut self, v: bytes.Bytes) void = {
+    Buf.put_raw(b, v.ptr, v.len)
+}
+
+pub fn (Buf) put_varint(b: mut self, value: u64) void = {
+    val v: mut u64 = value
+    for {
+        val low: u8 = (v & 127) as u8
+        v = v >> 7
+        if v == 0 {
+            Buf.put_u8(b, low)
+            break
+        }
+        Buf.put_u8(b, low | 128)
+    }
+}
+
+pub fn (Buf) put_length_prefixed(b: mut self, v: bytes.Bytes) void = {
+    Buf.put_varint(b, v.len as u64)
+    Buf.put_bytes(b, v)
+}
+
+pub fn (Buf) put_opt_id(b: mut self, p: ref u8) void = {
+    if p == none {
+        Buf.put_u8(b, 0)
+        return
+    }
+    Buf.put_u8(b, 1)
+    Buf.put_raw(b, p, 32)
+}
+
+pub fn (Buf) put_id(b: mut self, p: ref u8) void = {
+    pre {
+        present: p != none
+    }
+    Buf.put_raw(b, p, 32)
+}
+
+pub fn (Buf) put_sig(b: mut self, v: prim.Sig) void = {
+    Buf.put_length_prefixed(b, v.name)
+    Buf.put_length_prefixed(b, v.email)
+    Buf.put_i64_le(b, v.seconds)
+    Buf.put_i16_le(b, v.tz_min)
+}
+
+pub fn (Buf) put_time_ms(b: mut self, v: prim.TimeMs) void = {
+    Buf.put_i64_le(b, v.ms)
+    Buf.put_i16_le(b, v.tz_min)
+}
+
+pub fn (Buf) put_kv(b: mut self, v: prim.KeyValue) void = {
+    Buf.put_length_prefixed(b, v.key)
+    Buf.put_length_prefixed(b, v.value)
+}

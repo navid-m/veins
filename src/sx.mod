@@ -4,9 +4,15 @@ spectre_version "v0.0.18"
 
 build release {
     flags "-release"
-    output "./vein"
+    output "./vn"
+    windows {
+        output "vn.exe"
+    }
 }
 
 build dev {
-    output "./vein-dev"
+    output "./vn-dev"
+    windows {
+        output "vn-dev.exe"
+    }
 }

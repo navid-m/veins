@@ -1,0 +1,81 @@
+/// Name and path validation from the data model.
+
+val bytes = use("../core/bytes.sx")
+val prim = use("../core/primitives.sx")
+
+fn is_dot_name(b: bytes.Bytes) bool = {
+    if b.len == 1 && bytes.Bytes.at(b, 0) == 46 {
+        return true
+    }
+    if b.len == 2 && bytes.Bytes.at(b, 0) == 46 && bytes.Bytes.at(b, 1) == 46 {
+        return true
+    }
+    return false
+}
+
+/// A tree entry name: non-empty, not `.` or `..`, no `/` or NUL, and not
+/// `.vein` in any case.
+pub fn valid_name(b: bytes.Bytes) bool = {
+    if b.len == 0 || b.len > prim.MAX_NAME_LEN {
+        return false
+    }
+    val i: mut usize = 0
+    for i < b.len {
+        val c: u8 = bytes.Bytes.at(b, i)
+        if c == 0 || c == 47 {
+            return false
+        }
+        i = i + 1
+    }
+    if is_dot_name(b) {
+        return false
+    }
+    val vein: bytes.Bytes = bytes.bytes(c".vein", 5)
+    if bytes.Bytes.eql_ascii_ci(b, vein) {
+        return false
+    }
+    return true
+}
+
+fn valid_component(b: bytes.Bytes) bool = {
+    if b.len == 0 || b.len > prim.MAX_NAME_LEN {
+        return false
+    }
+    if is_dot_name(b) {
+        return false
+    }
+    val i: mut usize = 0
+    for i < b.len {
+        val c: u8 = bytes.Bytes.at(b, i)
+        if c == 0 || c == 47 {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
+/// A '/'-separated relative path with no empty, `.`, or `..` components.
+pub fn valid_path(p: bytes.Bytes) bool = {
+    if p.len == 0 || p.len > prim.MAX_PATH_LEN {
+        return false
+    }
+    if bytes.Bytes.at(p, 0) == 47 {
+        return false
+    }
+    val start: mut usize = 0
+    val i: mut usize = 0
+    for i <= p.len {
+        val at_end: bool = i == p.len
+        val sep: bool = !at_end && bytes.Bytes.at(p, i) == 47
+        if at_end || sep {
+            val comp: bytes.Bytes = bytes.Bytes.slice(p, start, i)
+            if !valid_component(comp) {
+                return false
+            }
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return true
+}

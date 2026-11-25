@@ -1,0 +1,312 @@
+/// In-memory view of a repository's packs, plus pack writing.
+
+val str = use("std/string")
+val bytes = use("../core/bytes.sx")
+val lists = use("../core/lists.sx")
+val derr = use("../core/error.sx")
+val objid = use("../object/id.sx")
+val raw = use("../object/raw.sx")
+val pack = use("pack.sx")
+val index = use("index.sx")
+val layout = use("layout.sx")
+val files = use("../io/files.sx")
+val native = use("../io/native.sx")
+
+pub type Handle = {
+    path: mut str.StringView
+    pack: mut ref pack.Pack
+    idx: mut ref index.Index
+}
+
+pub type Store = {
+    handles: mut list[ref Handle]
+}
+
+pub type Loc = {
+    pack_index: mut usize
+    record_index: mut usize
+    kind: mut u8
+}
+
+pub fn new_store() Store = {
+    return Store{handles: lists.new[ref Handle]()}
+}
+
+pub fn add_handle(
+    handles: mut list[ref Handle],
+    path: str.StringView,
+    p: ref pack.Pack,
+    idx: ref index.Index
+) void = {
+    val h: mut ref Handle = @alloc(@sizeof(Handle)) as ref Handle
+    h.path = path
+    h.pack = p
+    h.idx = idx
+    @append(handles, h)
+}
+
+pub fn add(store: mut Store, path: str.StringView, p: ref pack.Pack, idx: ref index.Index) void = {
+    add_handle(store.handles, path, p, idx)
+}
+
+pub fn close_handles(handles: list[ref Handle]) void = {
+    for h in handles {
+        pack.free_pack(h.pack)
+        index.free_index(h.idx)
+        files.free_path(h.path)
+        val p: mut ref void = h as ref void
+        trust @free(p)
+    }
+    @listfree(handles)
+}
+
+pub fn close(store: Store) void = {
+    close_handles(store.handles)
+}
+
+pub fn handle_at(store: Store, i: usize) ref Handle = {
+    val o = @get(store.handles, i)
+    if o is some h {
+        return h
+    }
+    assert false
+    return none
+}
+
+/// Find an object across a list of loaded packs. Returns true and fills `out`
+/// when found. Using an out-parameter avoids returning a large option payload
+/// across a function boundary.
+pub fn find_handles(
+    handles: list[ref Handle],
+    id: objid.Id,
+    out: mut Loc
+) bool = {
+    val i: mut usize = 0
+    for i < @len(handles) {
+        val h = handle_list_at(handles, i)
+        val found = index.Index.find(h.idx, id)
+        if found is some pos {
+            val off: u64 = index.Index.offset_at(h.idx, pos)
+            val rec = pack.Pack.find_by_offset(h.pack, off)
+            if rec is some r {
+                val pidx: usize = i
+                val ridx: usize = r
+                val kk: u8 = pack.Pack.kind_at(h.pack, ridx)
+                out.pack_index = pidx
+                out.record_index = ridx
+                out.kind = kk
+                return true
+            }
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// Compatibility wrapper for callers that prefer an option.
+pub fn lookup_handles(handles: list[ref Handle], id: objid.Id) option[Loc] = {
+    val out: mut Loc = Loc{pack_index: 0, record_index: 0, kind: 0}
+    if find_handles(handles, id, out) {
+        return some out
+    }
+    return none
+}
+
+/// Find an object across all loaded packs.
+pub fn lookup(store: Store, id: objid.Id) option[Loc] = {
+    return lookup_handles(store.handles, id)
+}
+
+pub fn handle_list_at(handles: list[ref Handle], i: usize) ref Handle = {
+    val o = @get(handles, i)
+    if o is some h {
+        return h
+    }
+    assert false
+    return none
+}
+
+pub fn get_handles(
+    handles: list[ref Handle],
+    loc: Loc
+) result[bytes.Bytes, derr.DecodeError] = {
+    pre {
+        pack_in_bounds: loc.pack_index < @len(handles)
+    }
+    val h = handle_list_at(handles, loc.pack_index)
+    return pack.get(h.pack, loc.record_index)
+}
+
+pub fn get(store: Store, loc: Loc) result[bytes.Bytes, derr.DecodeError] = {
+    return get_handles(store.handles, loc)
+}
+
+fn load_pair(
+    packs_dir: str.StringView,
+    name: str.StringView
+) option[Handle] = {
+    val pview: str.StringView = files.join(packs_dir, name)
+    val pdata_opt = files.read_all(pview)
+    if pdata_opt is none {
+        files.free_path(pview)
+        return none
+    }
+    val pdata: mut bytes.Bytes = bytes.empty()
+    match pdata_opt {
+        some d => {
+            pdata = d
+        }
+        none => {
+            files.free_path(pview)
+            return none
+        }
+    }
+    val p = trust pack.decode(pdata)
+    val pp: mut ref pack.Pack = none
+    match p {
+        ok x => {
+            pp = x
+        }
+        err _ => {
+            files.free_buffer(pdata)
+            files.free_path(pview)
+            return none
+        }
+    }
+    if name.len <= 6 {
+        pack.free_pack(pp)
+        files.free_path(pview)
+        return none
+    }
+    val base: str.StringView = str.view(name.ptr, name.len - 6)
+    val iname: str.StringView = files.with_suffix(base, ".vidx")
+    val iview: str.StringView = files.join(packs_dir, iname)
+    files.free_path(iname)
+    val idata_opt = files.read_all(iview)
+    if idata_opt is none {
+        pack.free_pack(pp)
+        files.free_path(pview)
+        files.free_path(iview)
+        return none
+    }
+    val idata: mut bytes.Bytes = bytes.empty()
+    match idata_opt {
+        some d => {
+            idata = d
+        }
+        none => {
+            pack.free_pack(pp)
+            files.free_path(pview)
+            files.free_path(iview)
+            return none
+        }
+    }
+    val idxr = index.decode(idata, pp.trailer)
+    val idx: mut ref index.Index = none
+    match idxr {
+        ok x => {
+            idx = x
+        }
+        err _ => {
+            files.free_buffer(idata)
+            pack.free_pack(pp)
+            files.free_path(pview)
+            files.free_path(iview)
+            return none
+        }
+    }
+    files.free_path(iview)
+    val h: mut ref Handle = @alloc(@sizeof(Handle)) as ref Handle
+    h.path = pview
+    h.pack = pp
+    h.idx = idx
+    return some h
+}
+
+/// Load every valid pack/index pair. Invalid pairs are skipped; `fsck` reports
+/// them in detail.
+pub fn open_all(repo: layout.Repo) Store = {
+    val store: mut Store = new_store()
+    val dir: str.StringView = layout.packs_dir(repo)
+    val names: list[ref u8] = files.list_dir(dir)
+    for n in names {
+        val nv: str.StringView = str.from_cstr(n)
+        if files.name_ends_with(n, c".vpack") {
+            val h = load_pair(dir, nv)
+            if h is some handle {
+                @append(store.handles, handle)
+            }
+        }
+    }
+    files.free_names(names)
+    files.free_path(dir)
+    return store
+}
+
+/// Write one pack and its index durably.
+pub fn write_pack(repo: layout.Repo, objects: list[ref raw.RawObject]) bool = {
+    val out: pack.PackOutput = pack.encode(objects)
+    val dir: str.StringView = layout.packs_dir(repo)
+    val tmpd: str.StringView = layout.tmp_dir(repo)
+    val base: str.StringView = str.view(out.name.ptr, out.name.len as i64)
+
+    val pack_suffix: str.StringView = files.with_suffix(base, ".vpack")
+    val idx_suffix: str.StringView = files.with_suffix(base, ".vidx")
+    val ptmp_suffix: str.StringView = files.with_suffix(base, ".vpack.tmp")
+    val itmp_suffix: str.StringView = files.with_suffix(base, ".vidx.tmp")
+
+    val pfinal: str.StringView = files.join(dir, pack_suffix)
+    val ifinal: str.StringView = files.join(dir, idx_suffix)
+    val ptmp: str.StringView = files.join(tmpd, ptmp_suffix)
+    val itmp: str.StringView = files.join(tmpd, itmp_suffix)
+
+    val wrote_pack: bool = native.write_atomic(ptmp, pfinal, tmpd, dir, out.pack)
+    val wrote_index: mut bool = false
+    if wrote_pack {
+        wrote_index = native.write_atomic(itmp, ifinal, tmpd, dir, out.index)
+        if !wrote_index {
+            files.delete(pfinal)
+        }
+    }
+
+    files.free_path(pfinal)
+    files.free_path(ifinal)
+    files.free_path(ptmp)
+    files.free_path(itmp)
+    files.free_path(pack_suffix)
+    files.free_path(idx_suffix)
+    files.free_path(ptmp_suffix)
+    files.free_path(itmp_suffix)
+    files.free_path(dir)
+    files.free_path(tmpd)
+    pack.free_output(out)
+    return wrote_pack && wrote_index
+}
+
+fn contains(hay: bytes.Bytes, needle: bytes.Bytes) bool = {
+    if needle.len > hay.len {
+        return false
+    }
+    val limit: usize = hay.len - needle.len
+    val i: mut usize = 0
+    for i <= limit {
+        if bytes.Bytes.eql(bytes.Bytes.slice(hay, i, i + needle.len), needle) {
+            return true
+        }
+        i = i + 1
+    }
+    return false
+}
+
+/// True when the local config names a promisor remote.
+pub fn has_promisor(repo: layout.Repo) bool = {
+    val cfgp: str.StringView = layout.config_path(repo)
+    val data = files.read_all(cfgp)
+    files.free_path(cfgp)
+    if data is some d {
+        val found: bool = contains(d, bytes.bytes(c"promisor", 8))
+        files.free_buffer(d)
+        return found
+    }
+    return false
+}

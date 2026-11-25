@@ -1,0 +1,359 @@
+/// Pack files (`vpack`): immutable, independently compressed object records.
+
+val bytes = use("../core/bytes.sx")
+val buf = use("../core/buf.sx")
+val reader = use("../core/reader.sx")
+val derr = use("../core/error.sx")
+val prim = use("../core/primitives.sx")
+val lists = use("../core/lists.sx")
+val objid = use("../object/id.sx")
+val types = use("../object/types.sx")
+val raw = use("../object/raw.sx")
+val records = use("records.sx")
+val index = use("index.sx")
+val zstd = use("zstd.sx")
+val b3 = use("../crypto/blake3.sx")
+
+pub val PACK_FORMAT_VERSION: u32 = 1
+pub val PACK_HEADER_LEN: usize = 16
+pub val RECORD_MIN: usize = 36
+
+pub type Pack = {
+    data: mut bytes.Bytes
+    count: mut usize
+    ids: mut ref u8
+    kinds: mut ref u8
+    comps: mut ref u8
+    raw_lens: mut ref u8
+    stored_lens: mut ref u8
+    data_offs: mut ref u8
+    rec_offs: mut ref u8
+    trailer: mut bytes.Bytes
+}
+
+pub type PackOutput = {
+    pack: bytes.Bytes
+    index: bytes.Bytes
+    name: bytes.Bytes
+    count: usize
+}
+
+pub fn (Pack) id_at(p: self, i: usize) objid.Id = {
+    pre {
+        in_bounds: i < p.count
+    }
+    return objid.id(trust @ptradd(p.ids, (i * 32) as i64))
+}
+
+pub fn (Pack) kind_at(p: self, i: usize) u8 = {
+    pre {
+        in_bounds: i < p.count
+    }
+    return trust @load8(@ptradd(p.kinds, i as i64))
+}
+
+pub fn (Pack) comp_at(p: self, i: usize) u8 = {
+    pre {
+        in_bounds: i < p.count
+    }
+    return trust @load8(@ptradd(p.comps, i as i64))
+}
+
+pub fn (Pack) raw_len_at(p: self, i: usize) u64 = {
+    pre {
+        in_bounds: i < p.count
+    }
+    return trust @load64(@ptradd(p.raw_lens, (i * 8) as i64)) as u64
+}
+
+pub fn (Pack) stored_len_at(p: self, i: usize) u64 = {
+    pre {
+        in_bounds: i < p.count
+    }
+    return trust @load64(@ptradd(p.stored_lens, (i * 8) as i64)) as u64
+}
+
+pub fn (Pack) data_off_at(p: self, i: usize) u64 = {
+    pre {
+        in_bounds: i < p.count
+    }
+    return trust @load64(@ptradd(p.data_offs, (i * 8) as i64)) as u64
+}
+
+pub fn (Pack) rec_off_at(p: self, i: usize) u64 = {
+    pre {
+        in_bounds: i < p.count
+    }
+    return trust @load64(@ptradd(p.rec_offs, (i * 8) as i64)) as u64
+}
+
+/// Find the record whose start offset is `off`. Record offsets are ascending.
+pub fn (Pack) find_by_offset(p: self, off: u64) option[usize] = {
+    val lo: mut usize = 0
+    val hi: mut usize = p.count
+    for lo < hi {
+        val mid: usize = lo + (hi - lo) / 2
+        val cur: u64 = Pack.rec_off_at(p, mid)
+        if cur == off {
+            return some mid
+        }
+        if cur < off {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return none
+}
+
+pub fn (Pack) stored(p: self, i: usize) bytes.Bytes = {
+    pre {
+        in_bounds: i < p.count
+    }
+    val off: usize = Pack.data_off_at(p, i) as usize
+    val n: usize = Pack.stored_len_at(p, i) as usize
+    return bytes.Bytes.slice(p.data, off, off + n)
+}
+
+pub fn free_pack(p: ref Pack) void = {
+    files_free(p.data)
+    trust @free(p.ids as ref void)
+    trust @free(p.kinds as ref void)
+    trust @free(p.comps as ref void)
+    trust @free(p.raw_lens as ref void)
+    trust @free(p.stored_lens as ref void)
+    trust @free(p.data_offs as ref void)
+    trust @free(p.rec_offs as ref void)
+    val q: mut ref void = p as ref void
+    trust @free(q)
+}
+
+fn files_free(b: bytes.Bytes) void = {
+    if b.ptr != none {
+        val p: mut ref void = b.ptr as ref void
+        trust @free(p)
+    }
+}
+
+fn type_limit(t: u8) usize = {
+    if t == types.CHUNK {
+        return prim.MAX_CHUNK_LEN
+    }
+    return prim.MAX_OBJECT_BODY
+}
+
+/// Decode and structurally verify a pack. Record hashes are verified by the
+/// caller (and by fsck); this function checks the container only.
+pub fn decode(data: bytes.Bytes) result[ref Pack, derr.DecodeError] = trust {
+    if data.len < PACK_HEADER_LEN + 32 {
+        return err derr.fail(derr.ErrorKind.UnexpectedEnd, 0)
+    }
+    if !bytes.Bytes.eql(bytes.Bytes.slice(data, 0, 4), bytes.bytes(c"VPK1", 4)) {
+        return err derr.fail(derr.ErrorKind.InvalidMagic, 0)
+    }
+    val version: u32 = @load32(@ptradd(data.ptr, 4)) as u32
+    if version != PACK_FORMAT_VERSION {
+        return err derr.fail(derr.ErrorKind.UnsupportedVersion, 4)
+    }
+    val count_u64: u64 = @load64(@ptradd(data.ptr, 8)) as u64
+    val body_end: usize = data.len - 32
+    val trailer: bytes.Bytes = bytes.Bytes.slice(data, body_end, data.len)
+
+    val digest: ref u8 = @alloc(32) as ref u8
+    b3.hash(data.ptr, body_end, digest)
+    val valid: bool = bytes.Bytes.eql(bytes.bytes(digest, 32), trailer)
+    @free(digest as ref void)
+    if !valid {
+        return err derr.fail(derr.ErrorKind.HashMismatch, body_end)
+    }
+
+    if count_u64 > (body_end as u64) / (RECORD_MIN as u64) {
+        return err derr.fail(derr.ErrorKind.LimitExceeded, 8)
+    }
+    val count: usize = count_u64 as usize
+    val ids: ref u8 = @alloc(count * 32) as ref u8
+    val kinds: ref u8 = @alloc(count) as ref u8
+    val comps: ref u8 = @alloc(count) as ref u8
+    val raw_lens: ref u8 = @alloc(count * 8) as ref u8
+    val stored_lens: ref u8 = @alloc(count * 8) as ref u8
+    val data_offs: ref u8 = @alloc(count * 8) as ref u8
+    val rec_offs: ref u8 = @alloc(count * 8) as ref u8
+
+    val r: mut reader.Reader = reader.new(data.ptr, body_end)
+    r.pos = PACK_HEADER_LEN
+    val i: mut usize = 0
+    for i < count {
+        val rec_off: usize = reader.Reader.offset(r)
+        val idp: ref u8 = reader.Reader.read_id(r)?
+        @memcpy(@ptradd(ids, (i * 32) as i64), idp as ref void, 32)
+        @store64(@ptradd(rec_offs, (i * 8) as i64), rec_off as u64)
+
+        val kind: u8 = reader.Reader.read_u8(r)?
+        if !types.is_valid(kind) {
+            return err derr.fail(derr.ErrorKind.InvalidValue, reader.Reader.offset(r) - 1)
+        }
+        val comp: u8 = reader.Reader.read_u8(r)?
+        if comp > 1 {
+            return err derr.fail(derr.ErrorKind.InvalidValue, reader.Reader.offset(r) - 1)
+        }
+        val at: usize = reader.Reader.offset(r)
+        val raw_len: u64 = reader.Reader.read_varint(r)?
+        val stored_len: u64 = reader.Reader.read_varint(r)?
+        if raw_len == 0 {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+        if raw_len > type_limit(kind) as u64 {
+            return err derr.fail(derr.ErrorKind.LimitExceeded, at)
+        }
+        if comp == 0 && raw_len != stored_len {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+        if stored_len > reader.Reader.remaining(r) as u64 {
+            return err derr.fail(derr.ErrorKind.UnexpectedEnd, at)
+        }
+        @store8(@ptradd(kinds, i as i64), kind)
+        @store8(@ptradd(comps, i as i64), comp)
+        @store64(@ptradd(raw_lens, (i * 8) as i64), raw_len)
+        @store64(@ptradd(stored_lens, (i * 8) as i64), stored_len)
+        @store64(@ptradd(data_offs, (i * 8) as i64), reader.Reader.offset(r) as u64)
+        val _ = reader.Reader.read_raw(r, stored_len as usize)?
+        i = i + 1
+    }
+    if reader.Reader.offset(r) != body_end {
+        return err derr.fail(derr.ErrorKind.TrailingBytes, reader.Reader.offset(r))
+    }
+
+    val p: mut ref Pack = @alloc(@sizeof(Pack)) as ref Pack
+    p.data = data
+    p.count = count
+    p.ids = ids
+    p.kinds = kinds
+    p.comps = comps
+    p.raw_lens = raw_lens
+    p.stored_lens = stored_lens
+    p.data_offs = data_offs
+    p.rec_offs = rec_offs
+    p.trailer = trailer
+    return ok p
+}
+
+/// Decompress or copy one record body. The returned buffer is owned.
+pub fn get(p: ref Pack, i: usize) result[bytes.Bytes, derr.DecodeError] = {
+    pre {
+        in_bounds: i < p.count
+    }
+    val raw_len: usize = Pack.raw_len_at(p, i) as usize
+    if raw_len == 0 {
+        return ok bytes.empty()
+    }
+    val comp: u8 = Pack.comp_at(p, i)
+    val stored: bytes.Bytes = Pack.stored(p, i)
+    if comp == 0 {
+        val out: ref u8 = @alloc(raw_len) as ref u8
+        trust @memcpy(out as ref void, stored.ptr as ref void, raw_len)
+        return ok bytes.bytes(out, raw_len)
+    }
+    val decoded = zstd.decompress(stored, raw_len)
+    if decoded is some d {
+        return ok d
+    }
+    return err derr.fail(derr.ErrorKind.Corrupt, Pack.data_off_at(p, i) as usize)
+}
+
+fn id_in(seen: list[objid.Id], id: objid.Id) bool = {
+    for x in seen {
+        if objid.Id.eql(x, id) {
+            return true
+        }
+    }
+    return false
+}
+
+fn free_id(id: objid.Id) void = {
+    if id.ptr != none {
+        val p: mut ref void = id.ptr as ref void
+        trust @free(p)
+    }
+}
+
+
+/// Build a pack and its index from a set of objects. Duplicate object IDs are
+/// written once. The caller owns the returned buffers.
+pub fn encode(objects: list[ref raw.RawObject]) PackOutput = {
+    val seen: mut list[objid.Id] = lists.new[objid.Id]()
+    val metas: mut list[ref records.RecordMeta] = lists.new[ref records.RecordMeta]()
+    val b: mut buf.Buf = buf.new(4096)
+    buf.Buf.put_raw(b, c"VPK1", 4)
+    buf.Buf.put_u32_le(b, PACK_FORMAT_VERSION)
+    buf.Buf.put_u64_le(b, 0)
+
+    for o in objects {
+        if !types.is_valid(o.type_byte) {
+            continue
+        }
+        val id: objid.Id = objid.object_id(o.type_byte, o.body)
+        if id_in(seen, id) {
+            free_id(id)
+            continue
+        }
+        @append(seen, id)
+        val offset: u64 = b.len as u64
+        val compressed: bytes.Bytes = zstd.compress(o.body, zstd.DEFAULT_LEVEL)
+        val comp: mut u8 = 0
+        val stored: mut bytes.Bytes = o.body
+        if compressed.len > 0 {
+            comp = 1
+            stored = compressed
+        }
+        buf.Buf.put_id(b, id.ptr)
+        buf.Buf.put_u8(b, o.type_byte)
+        buf.Buf.put_u8(b, comp)
+        buf.Buf.put_varint(b, o.body.len as u64)
+        buf.Buf.put_varint(b, stored.len as u64)
+        buf.Buf.put_bytes(b, stored)
+        if compressed.len > 0 {
+            val p: mut ref void = compressed.ptr as ref void
+            trust @free(p)
+        }
+        @append(metas, records.record_meta(id, offset, o.type_byte, o.body.len as u64))
+    }
+
+    trust @store64(@ptradd(b.ptr, 8), @len(metas) as u64)
+    val digest: ref u8 = @alloc(32) as ref u8
+    trust b3.hash(b.ptr, b.len, digest)
+    buf.Buf.put_raw(b, digest, 32)
+    trust @free(digest as ref void)
+
+    val pack_bytes: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    val pack_trailer: bytes.Bytes = bytes.Bytes.slice(pack_bytes, pack_bytes.len - 32, pack_bytes.len)
+    records.sort_by_id(metas)
+    val index_bytes: bytes.Bytes = index.encode(metas, pack_trailer)
+
+    val name_hex: ref u8 = @alloc(65) as ref u8
+    objid.hex_encode(pack_trailer.ptr, 32, name_hex)
+    trust @store8(@ptradd(name_hex, 64), 0)
+    val name: bytes.Bytes = bytes.bytes(name_hex, 64)
+
+    val n: usize = @len(metas)
+    buf.Buf.free(b)
+    for m in metas {
+        val p: mut ref void = m as ref void
+        trust @free(p)
+    }
+    @listfree(metas)
+    for x in seen {
+        free_id(x)
+    }
+    @listfree(seen)
+
+    return PackOutput{pack: pack_bytes, index: index_bytes, name: name, count: n}
+}
+
+pub fn free_output(o: PackOutput) void = {
+    val a: mut ref void = o.pack.ptr as ref void
+    trust @free(a)
+    val b: mut ref void = o.index.ptr as ref void
+    trust @free(b)
+    val c: mut ref void = o.name.ptr as ref void
+    trust @free(c)
+}

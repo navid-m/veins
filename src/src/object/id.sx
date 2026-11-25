@@ -1,0 +1,164 @@
+/// Content-addressed object identifiers and change identifiers.
+///
+/// IDs are borrowed views over 32 raw bytes (16 for change IDs). A decoder
+/// points into the object body; an encoder points into a caller-owned buffer.
+
+val bytes = use("../core/bytes.sx")
+val buf = use("../core/buf.sx")
+val b3 = use("../crypto/blake3.sx")
+
+pub type Id = {
+    ptr: ref u8
+}
+pub type ChangeId = {
+    ptr: ref u8
+}
+pub val ID_LEN: usize = 32
+pub val CHANGE_ID_LEN: usize = 16
+
+pub fn id_none() Id = {
+    return Id{ptr: none}
+}
+
+pub fn id(ptr: ref u8) Id = {
+    return Id{ptr: ptr}
+}
+
+pub fn change_id(ptr: ref u8) ChangeId = {
+    return ChangeId{ptr: ptr}
+}
+
+pub fn (Id) is_none(v: self) bool = {
+    return v.ptr == none
+}
+
+pub fn (Id) eql(a: self, b: Id) bool = {
+    if a.ptr == none || b.ptr == none {
+        return a.ptr == b.ptr
+    }
+    return bytes.Bytes.eql(bytes.bytes(a.ptr, ID_LEN), bytes.bytes(b.ptr, ID_LEN))
+}
+
+pub fn (Id) cmp(a: self, b: Id) i64 = {
+    if a.ptr == none {
+        if b.ptr == none {
+            return 0
+        }
+        return -1
+    }
+    if b.ptr == none {
+        return 1
+    }
+    return bytes.Bytes.cmp(bytes.bytes(a.ptr, ID_LEN), bytes.bytes(b.ptr, ID_LEN))
+}
+
+pub fn (ChangeId) eql(a: self, b: ChangeId) bool = {
+    if a.ptr == none || b.ptr == none {
+        return a.ptr == b.ptr
+    }
+    return bytes.Bytes.eql(bytes.bytes(a.ptr, CHANGE_ID_LEN), bytes.bytes(b.ptr, CHANGE_ID_LEN))
+}
+
+pub fn (ChangeId) cmp(a: self, b: ChangeId) i64 = {
+    if a.ptr == none {
+        if b.ptr == none {
+            return 0
+        }
+        return -1
+    }
+    if b.ptr == none {
+        return 1
+    }
+    return bytes.Bytes.cmp(bytes.bytes(a.ptr, CHANGE_ID_LEN), bytes.bytes(b.ptr, CHANGE_ID_LEN))
+}
+
+fn hex_digit(n: u8) u8 = {
+    if n < 10 {
+        return (48 + n) as u8
+    }
+    return (87 + n) as u8
+}
+
+pub fn hex_encode(src: ref u8, n: usize, out: ref u8) void = {
+    val i: mut usize = 0
+    for i < n {
+        trust {
+            val v: u8 = @load8(@ptradd(src, i as i64))
+            @store8(@ptradd(out, (i * 2) as i64), hex_digit(v >> 4))
+            @store8(@ptradd(out, (i * 2 + 1) as i64), hex_digit(v & 15))
+        }
+        i = i + 1
+    }
+}
+
+fn hex_value(c: u8) i32 = {
+    if c >= 48 && c <= 57 {
+        return (c - 48) as i32
+    }
+    if c >= 97 && c <= 102 {
+        return (c - 87) as i32
+    }
+    if c >= 65 && c <= 70 {
+        return (c - 55) as i32
+    }
+    return -1
+}
+
+/// Parse exactly `n * 2` hex characters into `n` bytes.
+pub fn hex_decode(s: ref u8, n: usize, out: ref u8) bool = {
+    val i: mut usize = 0
+    for i < n {
+        val hi: i32 = trust hex_value(@load8(@ptradd(s, (i * 2) as i64)))
+        val lo: i32 = trust hex_value(@load8(@ptradd(s, (i * 2 + 1) as i64)))
+        if hi < 0 || lo < 0 {
+            return false
+        }
+        trust @store8(@ptradd(out, i as i64), ((hi * 16 + lo) as u8))
+        i = i + 1
+    }
+    return true
+}
+
+/// Allocate a NUL-terminated 64-character hex string for an ID.
+pub fn (Id) hex(v: self) ref u8 = {
+    pre {
+        present: v.ptr != none
+    }
+    val out: ref u8 = @alloc(65) as ref u8
+    hex_encode(v.ptr, ID_LEN, out)
+    trust @store8(@ptradd(out, 64), 0)
+    return out
+}
+
+/// Allocate a NUL-terminated 32-character hex string for a change ID.
+pub fn (ChangeId) hex(v: self) ref u8 = {
+    pre {
+        present: v.ptr != none
+    }
+    val out: ref u8 = @alloc(33) as ref u8
+    hex_encode(v.ptr, CHANGE_ID_LEN, out)
+    trust @store8(@ptradd(out, 32), 0)
+    return out
+}
+
+/// Object ID domain separator and type byte, then the body.
+pub fn object_id_into(type_byte: u8, body: bytes.Bytes, out: ref u8) void = {
+    val b: mut buf.Buf = buf.new(body.len + 8)
+    buf.Buf.put_raw(b, c"vein/1", 6)
+    buf.Buf.put_u8(b, 0)
+    buf.Buf.put_u8(b, type_byte)
+    buf.Buf.put_bytes(b, body)
+    trust b3.hash(b.ptr, b.len, out)
+    buf.Buf.free(b)
+}
+
+/// Return a freshly allocated object ID. The caller owns the 32 bytes.
+pub fn object_id(type_byte: u8, body: bytes.Bytes) Id = {
+    val out: ref u8 = @alloc(ID_LEN) as ref u8
+    object_id_into(type_byte, body, out)
+    return Id{ptr: out}
+}
+
+pub fn id_from_bytes(type_byte: u8, body: bytes.Bytes) Id = {
+    return object_id(type_byte, body)
+}

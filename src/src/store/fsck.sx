@@ -1,0 +1,626 @@
+/// `vn fsck`: canonical-form, hash, referential-integrity, and op-log checks.
+
+val str = use("std/string")
+val stdio = use("std/stdio")
+val bytes = use("../core/bytes.sx")
+val lists = use("../core/lists.sx")
+val derr = use("../core/error.sx")
+val prim = use("../core/primitives.sx")
+val objid = use("../object/id.sx")
+val types = use("../object/types.sx")
+val blob = use("../object/blob.sx")
+val tree = use("../object/tree.sx")
+val conflict = use("../object/conflict.sx")
+val commit = use("../object/commit.sx")
+val operation = use("../object/operation.sx")
+val view = use("../object/view.sx")
+val pack = use("pack.sx")
+val index = use("index.sx")
+val store = use("store.sx")
+val layout = use("layout.sx")
+val files = use("../io/files.sx")
+
+pub type Ctx = {
+    repo: layout.Repo
+    promisor: mut bool
+    verbose: mut bool
+    errors: mut usize
+    warnings: mut usize
+}
+
+fn report(ctx: mut Ctx, path: str.StringView, msg: str.StringView) void = {
+    ctx.errors = ctx.errors + 1
+    trust stdio.eprint("fsck: {s}: {s}\n", {path, msg})
+}
+
+fn report_id(ctx: mut Ctx, path: str.StringView, msg: str.StringView, id: objid.Id) void = {
+    ctx.errors = ctx.errors + 1
+    val hx: ref u8 = objid.Id.hex(id)
+    trust stdio.eprint("fsck: {s}: {s} {s}\n", {path, msg, str.from_cstr(hx)})
+    val p: mut ref void = hx as ref void
+    trust @free(p)
+}
+
+fn warn(ctx: mut Ctx, path: str.StringView, msg: str.StringView) void = {
+    ctx.warnings = ctx.warnings + 1
+    if ctx.verbose {
+        trust stdio.eprint("fsck: warning: {s}: {s}\n", {path, msg})
+    }
+}
+
+fn format_ok(d: bytes.Bytes) bool = {
+    val expected: bytes.Bytes = bytes.bytes(c"vein-store 1", 12)
+    if bytes.Bytes.eql(d, expected) {
+        return true
+    }
+    if d.len == 13 && bytes.Bytes.eql(bytes.Bytes.slice(d, 0, 12), expected) {
+        return bytes.Bytes.at(d, 12) == 10
+    }
+    return false
+}
+
+fn check_format(ctx: mut Ctx) bool = trust {
+    val p: str.StringView = layout.format_path(ctx.repo)
+    val data = files.read_all(p)
+    files.free_path(p)
+    val d: mut bytes.Bytes = bytes.empty()
+    match data {
+        some x => {
+            d = x
+        }
+        none => {
+            report(ctx, layout.root_view(ctx.repo), "missing .vein/format")
+            return false
+        }
+    }
+    val valid_format: bool = format_ok(d)
+    files.free_buffer(d)
+    if !valid_format {
+        report(ctx, layout.root_view(ctx.repo), "unsupported .vein/format")
+        return false
+    }
+    return true
+}
+
+fn expected_type(value_kind: u8) u8 = {
+    if value_kind == 1 || value_kind == 2 || value_kind == 3 {
+        return types.BLOB
+    }
+    if value_kind == 4 {
+        return types.TREE
+    }
+    if value_kind == 6 {
+        return types.CONFLICT
+    }
+    return 0
+}
+
+fn check_ref(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    id: objid.Id,
+    expected: u8,
+    what: str.StringView
+) bool = trust {
+    if objid.Id.is_none(id) {
+        report(ctx, path, "absent reference where a value is required")
+        return false
+    }
+    val loc: mut store.Loc = store.Loc{pack_index: 0, record_index: 0, kind: 0}
+    val found: bool = store.find_handles(handles, id, loc)
+    if !found {
+        val promised: bool = ctx.promisor && (expected == types.CHUNK || expected == types.BLOB)
+        if promised {
+            warn(ctx, path, "missing promised object")
+        }
+        if !promised {
+            val msg: ref u8 = @fmtalloc("missing {s} object", {what})
+            report_id(ctx, path, str.from_cstr(msg), id)
+            val mp: mut ref void = msg as ref void
+            @free(mp)
+        }
+        return promised
+    }
+    if loc.kind != expected {
+        val msg2: ref u8 = @fmtalloc(
+            "object has type {s}, expected {s}",
+            {types.name(loc.kind), types.name(expected)}
+        )
+        report_id(ctx, path, str.from_cstr(msg2), id)
+        val mp2: mut ref void = msg2 as ref void
+        @free(mp2)
+        return false
+    }
+    return true
+}
+
+fn check_blob(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, b: ref blob.Blob) void = trust {
+    if b.form == blob.FORM_INLINE {
+        return
+    }
+    val expected: mut u8 = types.BLOB
+    if b.form == blob.FORM_LEAF {
+        expected = types.CHUNK
+    }
+    for e in b.entries {
+        val _ = check_ref(ctx, handles, path, e.id, expected, "blob")
+    }
+}
+
+fn check_tree(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, t: ref tree.Tree) void = trust {
+    for e in t.entries {
+        val expected: mut u8 = 0
+        if e.kind == tree.KIND_FILE || e.kind == tree.KIND_EXECUTABLE || e.kind == tree.KIND_SYMLINK {
+            expected = types.BLOB
+        }
+        if e.kind == tree.KIND_SUBTREE {
+            expected = types.TREE
+        }
+        if e.kind == tree.KIND_CONFLICT {
+            expected = types.CONFLICT
+        }
+        if expected != 0 {
+            val _ = check_ref(ctx, handles, path, e.target, expected, "tree")
+        }
+    }
+}
+
+fn check_conflict(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, c: ref conflict.Conflict) void = trust {
+    for v in c.adds {
+        val expected: u8 = expected_type(v.kind)
+        if expected != 0 {
+            val _ = check_ref(ctx, handles, path, v.target, expected, "conflict")
+        }
+    }
+    for v in c.removes {
+        val expected: u8 = expected_type(v.kind)
+        if expected != 0 {
+            val _ = check_ref(ctx, handles, path, v.target, expected, "conflict")
+        }
+    }
+}
+
+fn check_commit(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, c: ref commit.Commit) void = trust {
+    for p in c.parents {
+        val _ = check_ref(ctx, handles, path, p, types.COMMIT, "parent commit")
+    }
+    val _ = check_ref(ctx, handles, path, c.root_tree, types.TREE, "root tree")
+}
+
+fn check_operation(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, op: ref operation.Operation) void = trust {
+    for p in op.parents {
+        val _ = check_ref(ctx, handles, path, p, types.OPERATION, "parent operation")
+    }
+    val _ = check_ref(ctx, handles, path, op.view, types.VIEW, "view")
+}
+
+fn check_view(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, v: ref view.View) void = trust {
+    for h in v.heads {
+        val _ = check_ref(ctx, handles, path, h, types.COMMIT, "head commit")
+    }
+    for bm in v.bookmarks {
+        for a in bm.targets.adds {
+            if !objid.Id.is_none(a) {
+                val _ = check_ref(ctx, handles, path, a, types.COMMIT, "bookmark")
+            }
+        }
+        for r in bm.targets.removes {
+            if !objid.Id.is_none(r) {
+                val _ = check_ref(ctx, handles, path, r, types.COMMIT, "bookmark")
+            }
+        }
+    }
+    for t in v.tags {
+        val _ = check_ref(ctx, handles, path, t.target, types.COMMIT, "tag")
+    }
+    for rr in v.remote_refs {
+        val _ = check_ref(ctx, handles, path, rr.target, types.COMMIT, "remote ref")
+    }
+    for w in v.working_copies {
+        val _ = check_ref(ctx, handles, path, w.target, types.COMMIT, "working copy")
+    }
+}
+
+fn check_object(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    id: objid.Id,
+    kind: u8,
+    body: bytes.Bytes
+) void = trust {
+    val computed: objid.Id = objid.object_id(kind, body)
+    val hash_ok: bool = objid.Id.eql(computed, id)
+    val cp: mut ref void = computed.ptr as ref void
+    @free(cp)
+    if !hash_ok {
+        report_id(ctx, path, "hash mismatch for", id)
+        return
+    }
+
+    if kind == types.CHUNK {
+        if body.len == 0 || body.len > prim.MAX_CHUNK_LEN {
+            report_id(ctx, path, "invalid chunk length for", id)
+        }
+        return
+    }
+    if kind == types.BLOB {
+        match blob.decode(body) {
+            ok x => {
+                check_blob(ctx, handles, path, x)
+                blob.free_blob(x)
+            }
+            err e => {
+                report_decode(ctx, path, "blob", e)
+            }
+        }
+        return
+    }
+    if kind == types.TREE {
+        match tree.decode(body) {
+            ok x => {
+                check_tree(ctx, handles, path, x)
+                tree.free_tree(x)
+            }
+            err e => {
+                report_decode(ctx, path, "tree", e)
+            }
+        }
+        return
+    }
+    if kind == types.CONFLICT {
+        match conflict.decode(body) {
+            ok x => {
+                check_conflict(ctx, handles, path, x)
+                conflict.free_conflict(x)
+            }
+            err e => {
+                report_decode(ctx, path, "conflict", e)
+            }
+        }
+        return
+    }
+    if kind == types.COMMIT {
+        match commit.decode(body) {
+            ok x => {
+                check_commit(ctx, handles, path, x)
+                commit.free_commit(x)
+            }
+            err e => {
+                report_decode(ctx, path, "commit", e)
+            }
+        }
+        return
+    }
+    if kind == types.OPERATION {
+        match operation.decode(body) {
+            ok x => {
+                check_operation(ctx, handles, path, x)
+                operation.free_operation(x)
+            }
+            err e => {
+                report_decode(ctx, path, "operation", e)
+            }
+        }
+        return
+    }
+    if kind == types.VIEW {
+        match view.decode(body) {
+            ok x => {
+                check_view(ctx, handles, path, x)
+                view.free_view(x)
+            }
+            err e => {
+                report_decode(ctx, path, "view", e)
+            }
+        }
+    }
+}
+
+fn report_decode(ctx: mut Ctx, path: str.StringView, what: str.StringView, e: derr.DecodeError) void = {
+    val msg: ref u8 = trust @fmtalloc("invalid {s} at byte {d}: {s}", {what, e.offset, derr.ErrorKind.name(e.kind)})
+    report(ctx, path, str.from_cstr(msg))
+    val p: mut ref void = msg as ref void
+    trust @free(p)
+}
+
+/// Verify one pack/index pair and add the validated pair to the store.
+fn load_pack(ctx: mut Ctx, handles: mut list[ref store.Handle], dir: str.StringView, name: str.StringView) void = trust {
+    val pview: str.StringView = files.join(dir, name)
+    val pdata_opt = files.read_all(pview)
+    val pdata: mut bytes.Bytes = bytes.empty()
+    match pdata_opt {
+        some x => {
+            pdata = x
+        }
+        none => {
+            report(ctx, pview, "cannot read pack")
+            files.free_path(pview)
+            return
+        }
+    }
+    val pr = pack.decode(pdata)
+    val p: mut ref pack.Pack = none
+    match pr {
+        ok x => {
+            p = x
+        }
+        err e => {
+            report_decode(ctx, pview, "pack", e)
+            files.free_buffer(pdata)
+            files.free_path(pview)
+            return
+        }
+    }
+
+    if name.len <= 6 {
+        report(ctx, pview, "malformed pack file name")
+        pack.free_pack(p)
+        files.free_path(pview)
+        return
+    }
+    val base: str.StringView = str.view(name.ptr, name.len - 6)
+    val iname: str.StringView = files.with_suffix(base, ".vidx")
+    val iview: str.StringView = files.join(dir, iname)
+    files.free_path(iname)
+    val idata_opt = files.read_all(iview)
+    val idata: mut bytes.Bytes = bytes.empty()
+    match idata_opt {
+        some x => {
+            idata = x
+        }
+        none => {
+            report(ctx, pview, "pack has no index")
+            pack.free_pack(p)
+            files.free_path(pview)
+            files.free_path(iview)
+            return
+        }
+    }
+    val ir = index.decode(idata, p.trailer)
+    val idx: mut ref index.Index = none
+    match ir {
+        ok x => {
+            idx = x
+        }
+        err e => {
+            report_decode(ctx, iview, "index", e)
+            files.free_buffer(idata)
+            pack.free_pack(p)
+            files.free_path(pview)
+            files.free_path(iview)
+            return
+        }
+    }
+    files.free_path(iview)
+
+    val eligible: mut bool = true
+    if idx.count != p.count {
+        report(ctx, pview, "pack and index object counts differ")
+        eligible = false
+    }
+    if eligible {
+        val visited: ref u8 = @alloc(p.count + 1) as ref u8
+        @memset(visited as ref void, 0, p.count + 1)
+        val j: mut usize = 0
+        for j < idx.count {
+            val iid: objid.Id = index.Index.id_at(idx, j)
+            val off: u64 = index.Index.offset_at(idx, j)
+            match pack.Pack.find_by_offset(p, off) {
+                some r => {
+                    if !objid.Id.eql(pack.Pack.id_at(p, r), iid) {
+                        report_id(ctx, pview, "index id does not match record for", iid)
+                        eligible = false
+                    }
+                    if @load8(@ptradd(visited, r as i64)) != 0 {
+                        report_id(ctx, pview, "record indexed more than once", iid)
+                        eligible = false
+                    }
+                    @store8(@ptradd(visited, r as i64), 1)
+                }
+                none => {
+                    report_id(ctx, pview, "index offset names no record for", iid)
+                }
+            }
+            j = j + 1
+        }
+        val k: mut usize = 0
+        for k < p.count {
+            if @load8(@ptradd(visited, k as i64)) == 0 {
+                report_id(ctx, pview, "record is not indexed", pack.Pack.id_at(p, k))
+                eligible = false
+            }
+            k = k + 1
+        }
+        @free(visited as ref void)
+    }
+
+    if eligible {
+        store.add_handle(handles, pview, p, idx)
+    } else {
+        index.free_index(idx)
+        pack.free_pack(p)
+        files.free_path(pview)
+    }
+}
+
+fn scan_packs(ctx: mut Ctx, handles: mut list[ref store.Handle]) void = trust {
+    val dir: str.StringView = layout.packs_dir(ctx.repo)
+    if !files.exists_dir(dir) {
+        report(ctx, dir, "missing store/packs directory")
+        files.free_path(dir)
+        return
+    }
+    val names: list[ref u8] = files.list_dir(dir)
+    for n in names {
+        val nv: str.StringView = str.from_cstr(n)
+        if files.name_ends_with(n, c".vidx") {
+            val pack_name: str.StringView = str.view(nv.ptr, nv.len - 5)
+            val pn: str.StringView = files.with_suffix(pack_name, ".vpack")
+            val ppath: str.StringView = files.join(dir, pn)
+            if !files.exists_file(ppath) {
+                report(ctx, ppath, "index has no pack")
+            }
+            files.free_path(ppath)
+            files.free_path(pn)
+        }
+    }
+    for n in names {
+        val nv2: str.StringView = str.from_cstr(n)
+        if files.name_ends_with(n, c".vpack") {
+            load_pack(ctx, handles, dir, nv2)
+        }
+    }
+    files.free_names(names)
+    files.free_path(dir)
+}
+
+/// Verify every object body in the loaded packs.
+fn verify_objects(ctx: mut Ctx, handles: list[ref store.Handle]) void = trust {
+    val i: mut usize = 0
+    for i < @len(handles) {
+        val h = store.handle_list_at(handles, i)
+        val j: mut usize = 0
+        for j < h.pack.count {
+            match pack.get(h.pack, j) {
+                ok body => {
+                    check_object(ctx, handles, h.path, pack.Pack.id_at(h.pack, j), pack.Pack.kind_at(h.pack, j), body)
+                    val bp: mut ref void = body.ptr as ref void
+                    if body.ptr != none {
+                        @free(bp)
+                    }
+                }
+                err e => {
+                    report_decode(ctx, h.path, "record", e)
+                }
+            }
+            j = j + 1
+        }
+        i = i + 1
+    }
+}
+
+fn seen_contains(seen: list[objid.Id], id: objid.Id) bool = {
+    for x in seen {
+        if objid.Id.eql(x, id) {
+            return true
+        }
+    }
+    return false
+}
+
+fn load_op(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    id: objid.Id,
+    seen: mut list[objid.Id],
+    frontier: mut list[objid.Id]
+) void = trust {
+    if seen_contains(seen, id) {
+        return
+    }
+    @append(seen, id)
+    val loc: mut store.Loc = store.Loc{pack_index: 0, record_index: 0, kind: 0}
+    if !store.find_handles(handles, id, loc) {
+        report_id(ctx, path, "operation head or parent is missing:", id)
+        return
+    }
+    if loc.kind != types.OPERATION {
+        report_id(ctx, path, "op-log entry is not an operation:", id)
+        return
+    }
+    val bodyr = store.get_handles(handles, loc)
+    val body: mut bytes.Bytes = bytes.empty()
+    match bodyr {
+        ok x => {
+            body = x
+        }
+        err e => {
+            report_decode(ctx, path, "operation", e)
+            return
+        }
+    }
+    match operation.decode(body) {
+        ok o => {
+            for p in o.parents {
+                @append(frontier, p)
+            }
+            val _ = check_ref(ctx, handles, path, o.view, types.VIEW, "operation view")
+            operation.free_operation(o)
+        }
+        err e => {
+            report_decode(ctx, path, "operation", e)
+        }
+    }
+    val bp: mut ref void = body.ptr as ref void
+    if body.ptr != none {
+        @free(bp)
+    }
+}
+
+fn check_op_log(ctx: mut Ctx, handles: list[ref store.Handle]) void = trust {
+    val dir: str.StringView = layout.op_heads_dir(ctx.repo)
+    if !files.exists_dir(dir) {
+        report(ctx, dir, "missing op_heads directory")
+        files.free_path(dir)
+        return
+    }
+    val names: list[ref u8] = files.list_dir(dir)
+    val frontier: mut list[objid.Id] = lists.new[objid.Id]()
+    for n in names {
+        val nv: str.StringView = str.from_cstr(n)
+        if nv.len != 64 {
+            report(ctx, dir, "op_heads entry is not a 64-character id")
+            continue
+        }
+        val raw_id: ref u8 = @alloc(32) as ref u8
+        val parsed: bool = objid.hex_decode(n, 32, raw_id)
+        if !parsed {
+            report(ctx, dir, "op_heads entry is not hexadecimal")
+            @free(raw_id as ref void)
+            continue
+        }
+        @append(frontier, objid.id(raw_id))
+    }
+    val seen: mut list[objid.Id] = lists.new[objid.Id]()
+    for @len(frontier) > 0 {
+        val last: usize = @len(frontier) - 1
+        val id: objid.Id = @remove(frontier, last)
+        load_op(ctx, handles, dir, id, seen, frontier)
+    }
+    @listfree(seen)
+    @listfree(frontier)
+    files.free_names(names)
+    files.free_path(dir)
+}
+
+/// Run all M0 structural checks. Returns a process exit status.
+pub fn check(repo: layout.Repo, verbose: bool) i32 = trust {
+    val handles: mut list[ref store.Handle] = lists.new[ref store.Handle]()
+    val ctx: mut Ctx = Ctx{
+        repo: repo,
+        promisor: false,
+        verbose: verbose,
+        errors: 0,
+        warnings: 0
+    }
+    val format_valid: bool = check_format(ctx)
+    if format_valid {
+        ctx.promisor = store.has_promisor(repo)
+        scan_packs(ctx, handles)
+        verify_objects(ctx, handles)
+        check_op_log(ctx, handles)
+    }
+    store.close_handles(handles)
+    if ctx.warnings > 0 && verbose {
+        stdio.eprint("fsck: {d} warning(s)\n", {ctx.warnings})
+    }
+    if ctx.errors == 0 {
+        stdio.eprint("fsck: clean\n", {})
+        return 0
+    }
+    stdio.eprint("fsck: {d} error(s)\n", {ctx.errors})
+    return 1
+}

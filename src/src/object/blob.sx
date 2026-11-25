@@ -1,0 +1,290 @@
+/// Blob objects: inline data or a tree of chunk/child references.
+///
+/// The builder applies the canonical rules in the specification: files up to
+/// 16 KiB are inline, larger files are chunked with FastCDC, and manifest
+/// levels are grouped by the ID-dependent boundary rule.
+
+val bytes = use("../core/bytes.sx")
+val buf = use("../core/buf.sx")
+val reader = use("../core/reader.sx")
+val derr = use("../core/error.sx")
+val prim = use("../core/primitives.sx")
+val lists = use("../core/lists.sx")
+val objid = use("id.sx")
+val types = use("types.sx")
+val raw = use("raw.sx")
+val fastcdc = use("../chunking/fastcdc.sx")
+
+pub val FORM_INLINE: u8 = 0
+pub val FORM_LEAF: u8 = 1
+pub val FORM_INTERIOR: u8 = 2
+
+pub type BlobEntry = {
+    id: mut objid.Id
+    length: mut u64
+}
+
+pub type Blob = {
+    form: mut u8
+    data: mut bytes.Bytes
+    entries: mut list[ref BlobEntry]
+}
+
+pub type NodeRef = {
+    id: mut ref u8
+    length: mut u64
+}
+
+pub type BlobBuild = {
+    root: mut ref u8
+    root_body: mut bytes.Bytes
+    objects: mut list[ref raw.RawObject]
+}
+
+/// The root blob ID. Stored as a raw pointer in `BlobBuild` so that returning
+/// the build result does not depend on the representation of one-field structs.
+pub fn root_id(b: ref BlobBuild) objid.Id = {
+    return objid.id(b.root)
+}
+
+fn new_build(root: ref u8, root_body: bytes.Bytes, objects: list[ref raw.RawObject]) ref BlobBuild = {
+    val b: mut ref BlobBuild = @alloc(@sizeof(BlobBuild)) as ref BlobBuild
+    b.root = root
+    b.root_body = root_body
+    b.objects = objects
+    return b
+}
+
+pub fn free_build(b: ref BlobBuild) void = {
+    raw.free_objects(b.objects)
+    val p: mut ref void = b as ref void
+    trust @free(p)
+}
+
+fn new_entry(id: objid.Id, length: u64) ref BlobEntry = {
+    val e: mut ref BlobEntry = @alloc(@sizeof(BlobEntry)) as ref BlobEntry
+    e.id = id
+    e.length = length
+    return e
+}
+
+fn new_node(id: objid.Id, length: u64) ref NodeRef = {
+    val n: mut ref NodeRef = @alloc(@sizeof(NodeRef)) as ref NodeRef
+    n.id = id.ptr
+    n.length = length
+    return n
+}
+
+fn node_at(nodes: list[ref NodeRef], i: usize) ref NodeRef = {
+    val o = @get(nodes, i)
+    if o is some n {
+        return n
+    }
+    assert false
+    return none
+}
+
+pub fn free_blob(b: ref Blob) void = {
+    for e in b.entries {
+        val p: mut ref void = e as ref void
+        trust @free(p)
+    }
+    @listfree(b.entries)
+    trust @free(b as ref void)
+}
+
+/// Decode and validate a blob body.
+pub fn decode(body: bytes.Bytes) result[ref Blob, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(body.ptr, body.len)
+    val form: u8 = reader.Reader.read_u8(r)?
+    if form > FORM_INTERIOR {
+        return err derr.fail(derr.ErrorKind.InvalidValue, 0)
+    }
+    val b: mut ref Blob = @alloc(@sizeof(Blob)) as ref Blob
+    b.form = form
+    b.data = bytes.empty()
+    b.entries = lists.new[ref BlobEntry]()
+
+    if form == FORM_INLINE {
+        b.data = reader.Reader.read_bytes(r, prim.INLINE_THRESHOLD)?
+        reader.Reader.finish(r)?
+        return ok b
+    }
+
+    val count: usize = reader.Reader.read_list_len(r, prim.MAX_MANIFEST_ENTRIES)?
+    if count == 0 {
+        return err derr.fail(derr.ErrorKind.InvalidValue, 1)
+    }
+    val total: mut u64 = 0
+    val i: mut usize = 0
+    for i < count {
+        val at: usize = reader.Reader.offset(r)
+        val cid: ref u8 = reader.Reader.read_id(r)?
+        val length: u64 = reader.Reader.read_varint(r)?
+        if length == 0 {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+        if form == FORM_LEAF {
+            if length > prim.MAX_CHUNK_LEN as u64 {
+                return err derr.fail(derr.ErrorKind.LimitExceeded, at)
+            }
+        }
+        val next_total: u64 = total + length
+        if next_total < total {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+        total = next_total
+        @append(b.entries, new_entry(objid.id(cid), length))
+        i = i + 1
+    }
+    reader.Reader.finish(r)?
+    return ok b
+}
+
+/// True when a manifest node must end after an entry.
+fn cut_after(entry_id: ref u8, current_len: usize) bool = {
+    if current_len >= prim.MAX_MANIFEST_ENTRIES {
+        return true
+    }
+    if current_len < 16 {
+        return false
+    }
+    val first: u8 = trust @load8(entry_id)
+    return first == 0
+}
+
+pub type Group = {
+    start: mut usize
+    count: mut usize
+}
+
+fn new_group(start: usize, count: usize) ref Group = {
+    val g: mut ref Group = @alloc(@sizeof(Group)) as ref Group
+    g.start = start
+    g.count = count
+    return g
+}
+
+fn group_nodes(nodes: list[ref NodeRef]) list[ref Group] = {
+    val out: mut list[ref Group] = lists.new[ref Group]()
+    val n: usize = @len(nodes)
+    if n == 0 {
+        return out
+    }
+    val start: mut usize = 0
+    val i: mut usize = 0
+    for i < n {
+        val node = node_at(nodes, i)
+        val current: usize = i - start + 1
+        if cut_after(node.id, current) || i + 1 == n {
+            @append(out, new_group(start, current))
+            start = i + 1
+        }
+        i = i + 1
+    }
+    return out
+}
+
+fn build_node_body(nodes: list[ref NodeRef], group: ref Group, form: u8) buf.Buf = {
+    val b: mut buf.Buf = buf.new(group.count * 40 + 8)
+    buf.Buf.put_u8(b, form)
+    buf.Buf.put_varint(b, group.count as u64)
+    val i: mut usize = 0
+    for i < group.count {
+        val node = node_at(nodes, group.start + i)
+        buf.Buf.put_id(b, node.id)
+        buf.Buf.put_varint(b, node.length)
+        i = i + 1
+    }
+    return b
+}
+
+fn sum_group(nodes: list[ref NodeRef], group: ref Group) u64 = {
+    val total: mut u64 = 0
+    val i: mut usize = 0
+    for i < group.count {
+        total = total + node_at(nodes, group.start + i).length
+        i = i + 1
+    }
+    return total
+}
+
+fn free_groups(groups: list[ref Group]) void = {
+    for g in groups {
+        val p: mut ref void = g as ref void
+        trust @free(p)
+    }
+    @listfree(groups)
+}
+
+fn free_nodes(nodes: list[ref NodeRef]) void = {
+    for n in nodes {
+        val p: mut ref void = n as ref void
+        trust @free(p)
+    }
+    @listfree(nodes)
+}
+
+/// Chunk and manifest a file. All produced objects, including chunks, are
+/// returned in `objects`; the caller owns them.
+pub fn build(data: ref u8, len: usize) ref BlobBuild = {
+    val objects: mut list[ref raw.RawObject] = raw.empty_list()
+    if len <= prim.INLINE_THRESHOLD {
+        val b: mut buf.Buf = buf.new(len + 16)
+        buf.Buf.put_u8(b, FORM_INLINE)
+        buf.Buf.put_length_prefixed(b, bytes.bytes(data, len))
+        val body: bytes.Bytes = buf.Buf.view(b)
+        val root: objid.Id = objid.object_id(types.BLOB, body)
+        val owned: bytes.Bytes = bytes.Bytes.dup(body)
+        @append(objects, raw.raw(types.BLOB, owned))
+        buf.Buf.free(b)
+        return new_build(root.ptr, owned, objects)
+    }
+
+    val level: mut list[ref NodeRef] = lists.new[ref NodeRef]()
+    val off: mut usize = 0
+    for off < len {
+        val n: usize = fastcdc.next_len(trust @ptradd(data, off as i64), len - off)
+        val chunk: bytes.Bytes = bytes.Bytes.slice(bytes.bytes(data, len), off, off + n)
+        val cid: objid.Id = objid.object_id(types.CHUNK, chunk)
+        @append(objects, raw.raw(types.CHUNK, chunk))
+        @append(level, new_node(cid, n as u64))
+        off = off + n
+    }
+
+    val root_id: mut objid.Id = objid.id_none()
+    val root_body: mut bytes.Bytes = bytes.empty()
+    val leaf_level: mut bool = true
+    for {
+        val groups: list[ref Group] = group_nodes(level)
+        val next: mut list[ref NodeRef] = lists.new[ref NodeRef]()
+        val last_body: mut bytes.Bytes = bytes.empty()
+        for g in groups {
+            val node_form: mut u8 = FORM_INTERIOR
+            if leaf_level {
+                node_form = FORM_LEAF
+            }
+            val b: mut buf.Buf = build_node_body(level, g, node_form)
+            val body: bytes.Bytes = buf.Buf.view(b)
+            val nid: objid.Id = objid.object_id(types.BLOB, body)
+            val owned: bytes.Bytes = bytes.Bytes.dup(body)
+            @append(objects, raw.raw(types.BLOB, owned))
+            @append(next, new_node(nid, sum_group(level, g)))
+            last_body = owned
+            buf.Buf.free(b)
+        }
+        free_groups(groups)
+        free_nodes(level)
+        if @len(next) == 1 {
+            val only = node_at(next, 0)
+            root_id = objid.id(only.id)
+            root_body = last_body
+            free_nodes(next)
+            break
+        }
+        level = next
+        leaf_level = false
+    }
+
+    return new_build(root_id.ptr, root_body, objects)
+}

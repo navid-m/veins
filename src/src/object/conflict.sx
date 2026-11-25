@@ -1,0 +1,168 @@
+/// Conflict objects: a simplified signed sum of tree-entry values.
+
+val bytes = use("../core/bytes.sx")
+val buf = use("../core/buf.sx")
+val reader = use("../core/reader.sx")
+val derr = use("../core/error.sx")
+val prim = use("../core/primitives.sx")
+val lists = use("../core/lists.sx")
+val objid = use("id.sx")
+
+pub val VALUE_ABSENT: u8 = 0
+
+pub type ConflictValue = {
+    kind: mut u8
+    target: mut objid.Id
+}
+
+pub type Conflict = {
+    adds: mut list[ref ConflictValue]
+    removes: mut list[ref ConflictValue]
+}
+
+pub fn value_absent() ref ConflictValue = {
+    val v: mut ref ConflictValue = @alloc(@sizeof(ConflictValue)) as ref ConflictValue
+    v.kind = VALUE_ABSENT
+    v.target = objid.id_none()
+    return v
+}
+
+pub fn value(kind: u8, target: objid.Id) ref ConflictValue = {
+    val v: mut ref ConflictValue = @alloc(@sizeof(ConflictValue)) as ref ConflictValue
+    v.kind = kind
+    v.target = target
+    return v
+}
+
+pub fn (ConflictValue) eql(a: self, b: ref ConflictValue) bool = {
+    if a.kind != b.kind {
+        return false
+    }
+    if a.kind == VALUE_ABSENT {
+        return true
+    }
+    return objid.Id.eql(a.target, b.target)
+}
+
+fn value_kind_valid(k: u8) bool = {
+    return k == 0 || (k >= 1 && k <= 6)
+}
+
+fn read_value(r: mut reader.Reader) result[ref ConflictValue, derr.DecodeError] = {
+    val at: usize = reader.Reader.offset(r)
+    val kind: u8 = reader.Reader.read_u8(r)?
+    if !value_kind_valid(kind) {
+        return err derr.fail(derr.ErrorKind.InvalidValue, at)
+    }
+    if kind == VALUE_ABSENT {
+        return ok value_absent()
+    }
+    val target: ref u8 = reader.Reader.read_id(r)?
+    return ok value(kind, objid.id(target))
+}
+
+fn read_values(
+    r: mut reader.Reader,
+    max: usize
+) result[list[ref ConflictValue], derr.DecodeError] = {
+    val n: usize = reader.Reader.read_list_len(r, max)?
+    val out: mut list[ref ConflictValue] = lists.new[ref ConflictValue]()
+    val i: mut usize = 0
+    for i < n {
+        @append(out, read_value(r)?)
+        i = i + 1
+    }
+    return ok out
+}
+
+fn contains(vals: list[ref ConflictValue], v: ref ConflictValue) bool = {
+    for x in vals {
+        if ConflictValue.eql(x, v) {
+            return true
+        }
+    }
+    return false
+}
+
+fn all_same(vals: list[ref ConflictValue]) bool = {
+    if @len(vals) <= 1 {
+        return true
+    }
+    val first = @get(vals, 0)
+    if first is some f {
+        for x in vals {
+            if !ConflictValue.eql(f, x) {
+                return false
+            }
+        }
+        return true
+    }
+    return true
+}
+
+pub fn decode(body: bytes.Bytes) result[ref Conflict, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(body.ptr, body.len)
+    val c: mut ref Conflict = @alloc(@sizeof(Conflict)) as ref Conflict
+    c.adds = read_values(r, prim.MAX_CONFLICT_TERMS)?
+    c.removes = read_values(r, prim.MAX_CONFLICT_TERMS)?
+    val at: usize = reader.Reader.offset(r)
+    reader.Reader.finish(r)?
+
+    if @len(c.removes) == 0 {
+        return err derr.fail(derr.ErrorKind.InvalidValue, at)
+    }
+    if @len(c.adds) != @len(c.removes) + 1 {
+        return err derr.fail(derr.ErrorKind.InvalidValue, at)
+    }
+    if @len(c.adds) + @len(c.removes) > prim.MAX_CONFLICT_TERMS {
+        return err derr.fail(derr.ErrorKind.LimitExceeded, at)
+    }
+    for a in c.adds {
+        if contains(c.removes, a) {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+    }
+    if all_same(c.adds) {
+        return err derr.fail(derr.ErrorKind.InvalidValue, at)
+    }
+    return ok c
+}
+
+pub fn encode(
+    adds: list[ref ConflictValue],
+    removes: list[ref ConflictValue]
+) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new((@len(adds) + @len(removes)) * 40 + 16)
+    buf.Buf.put_varint(b, @len(adds) as u64)
+    for v in adds {
+        buf.Buf.put_u8(b, v.kind)
+        if v.kind != VALUE_ABSENT {
+            buf.Buf.put_id(b, v.target.ptr)
+        }
+    }
+    buf.Buf.put_varint(b, @len(removes) as u64)
+    for v in removes {
+        buf.Buf.put_u8(b, v.kind)
+        if v.kind != VALUE_ABSENT {
+            buf.Buf.put_id(b, v.target.ptr)
+        }
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn free_conflict(c: ref Conflict) void = {
+    for v in c.adds {
+        val p: mut ref void = v as ref void
+        trust @free(p)
+    }
+    for v in c.removes {
+        val p: mut ref void = v as ref void
+        trust @free(p)
+    }
+    @listfree(c.adds)
+    @listfree(c.removes)
+    val p2: mut ref void = c as ref void
+    trust @free(p2)
+}

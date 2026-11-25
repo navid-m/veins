@@ -1,0 +1,222 @@
+/// Commit objects.
+
+val bytes = use("../core/bytes.sx")
+val buf = use("../core/buf.sx")
+val reader = use("../core/reader.sx")
+val derr = use("../core/error.sx")
+val prim = use("../core/primitives.sx")
+val lists = use("../core/lists.sx")
+val objid = use("id.sx")
+val names = use("names.sx")
+
+pub val RENAMES_UNKNOWN: u8 = 0
+pub val RENAMES_RECORDED: u8 = 1
+
+pub type Rename = {
+    parent_index: mut u64
+    kind: mut u8
+    from_path: mut bytes.Bytes
+    to_path: mut bytes.Bytes
+}
+
+pub type Commit = {
+    version: mut u8
+    parents: mut list[objid.Id]
+    root_tree: mut objid.Id
+    change_id: mut objid.ChangeId
+    author: mut prim.Sig
+    committer: mut prim.Sig
+    message: mut bytes.Bytes
+    renames_state: mut u8
+    renames: mut list[ref Rename]
+    extra: mut list[ref prim.KeyValue]
+}
+
+pub fn new_rename(
+    parent_index: u64,
+    kind: u8,
+    from_path: bytes.Bytes,
+    to_path: bytes.Bytes
+) ref Rename = {
+    val r: mut ref Rename = @alloc(@sizeof(Rename)) as ref Rename
+    r.parent_index = parent_index
+    r.kind = kind
+    r.from_path = from_path
+    r.to_path = to_path
+    return r
+}
+
+pub fn new_kv(key: bytes.Bytes, value: bytes.Bytes) ref prim.KeyValue = {
+    val kv: mut ref prim.KeyValue = @alloc(@sizeof(prim.KeyValue)) as ref prim.KeyValue
+    kv.key = key
+    kv.value = value
+    return kv
+}
+
+fn id_at(ids: list[objid.Id], i: usize) objid.Id = {
+    val o = @get(ids, i)
+    if o is some v {
+        return v
+    }
+    assert false
+    return objid.id_none()
+}
+
+fn read_parents(r: mut reader.Reader) result[list[objid.Id], derr.DecodeError] = {
+    val n: usize = reader.Reader.read_list_len(r, 1024)?
+    val out: mut list[objid.Id] = lists.new[objid.Id]()
+    val i: mut usize = 0
+    for i < n {
+        val p: ref u8 = reader.Reader.read_id(r)?
+        @append(out, objid.id(p))
+        i = i + 1
+    }
+    return ok out
+}
+
+fn read_renames(
+    r: mut reader.Reader,
+    parent_count: usize,
+    state: u8
+) result[list[ref Rename], derr.DecodeError] = {
+    val n: usize = reader.Reader.read_list_len(r, 1000000)?
+    val out: mut list[ref Rename] = lists.new[ref Rename]()
+    if state == RENAMES_UNKNOWN {
+        if n != 0 {
+            return err derr.fail(derr.ErrorKind.InvalidValue, reader.Reader.offset(r))
+        }
+        return ok out
+    }
+    val prev_parent: mut u64 = 0
+    val prev_path: mut bytes.Bytes = bytes.empty()
+    val have_prev: mut bool = false
+    val i: mut usize = 0
+    for i < n {
+        val at: usize = reader.Reader.offset(r)
+        val parent_index: u64 = reader.Reader.read_varint(r)?
+        val kind: u8 = reader.Reader.read_u8(r)?
+        val from: bytes.Bytes = reader.Reader.read_bytes(r, prim.MAX_PATH_LEN)?
+        val to: bytes.Bytes = reader.Reader.read_bytes(r, prim.MAX_PATH_LEN)?
+        if parent_index >= parent_count as u64 {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+        if kind > 1 {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+        if !names.valid_path(from) || !names.valid_path(to) {
+            return err derr.fail(derr.ErrorKind.InvalidName, at)
+        }
+        if have_prev {
+            if parent_index < prev_parent {
+                return err derr.fail(derr.ErrorKind.Unsorted, at)
+            }
+            if parent_index == prev_parent && bytes.Bytes.cmp(prev_path, to) >= 0 {
+                return err derr.fail(derr.ErrorKind.Unsorted, at)
+            }
+        }
+        @append(out, new_rename(parent_index, kind, from, to))
+        prev_parent = parent_index
+        prev_path = to
+        have_prev = true
+        i = i + 1
+    }
+    return ok out
+}
+
+fn read_extra(r: mut reader.Reader) result[list[ref prim.KeyValue], derr.DecodeError] = {
+    val n: usize = reader.Reader.read_list_len(r, 1024)?
+    val out: mut list[ref prim.KeyValue] = lists.new[ref prim.KeyValue]()
+    val i: mut usize = 0
+    for i < n {
+        val at: usize = reader.Reader.offset(r)
+        val key: bytes.Bytes = reader.Reader.read_bytes(r, prim.MAX_NAME_LEN)?
+        val value: bytes.Bytes = reader.Reader.read_bytes(r, prim.MAX_MESSAGE_LEN)?
+        if key.len == 0 {
+            return err derr.fail(derr.ErrorKind.InvalidValue, at)
+        }
+        @append(out, new_kv(key, value))
+        i = i + 1
+    }
+    return ok out
+}
+
+pub fn decode(body: bytes.Bytes) result[ref Commit, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(body.ptr, body.len)
+    val c: mut ref Commit = @alloc(@sizeof(Commit)) as ref Commit
+    c.version = reader.Reader.read_u8(r)?
+    if c.version != 1 {
+        return err derr.fail(derr.ErrorKind.UnsupportedVersion, 0)
+    }
+    c.parents = read_parents(r)?
+    val root: ref u8 = reader.Reader.read_id(r)?
+    c.root_tree = objid.id(root)
+    val cid: bytes.Bytes = reader.Reader.read_raw(r, 16)?
+    c.change_id = objid.change_id(cid.ptr)
+    c.author = reader.Reader.read_sig(r, prim.MAX_NAME_LEN, prim.MAX_NAME_LEN)?
+    c.committer = reader.Reader.read_sig(r, prim.MAX_NAME_LEN, prim.MAX_NAME_LEN)?
+    c.message = reader.Reader.read_bytes(r, prim.MAX_MESSAGE_LEN)?
+    c.renames_state = reader.Reader.read_u8(r)?
+    if c.renames_state > 1 {
+        return err derr.fail(derr.ErrorKind.InvalidValue, reader.Reader.offset(r) - 1)
+    }
+    c.renames = read_renames(r, @len(c.parents), c.renames_state)?
+    c.extra = read_extra(r)?
+    reader.Reader.finish(r)?
+    return ok c
+}
+
+pub fn encode(c: ref Commit) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(256)
+    buf.Buf.put_u8(b, c.version)
+    buf.Buf.put_varint(b, @len(c.parents) as u64)
+    val i: mut usize = 0
+    for i < @len(c.parents) {
+        buf.Buf.put_id(b, id_at(c.parents, i).ptr)
+        i = i + 1
+    }
+    buf.Buf.put_id(b, c.root_tree.ptr)
+    buf.Buf.put_raw(b, c.change_id.ptr, 16)
+    buf.Buf.put_sig(b, c.author)
+    buf.Buf.put_sig(b, c.committer)
+    buf.Buf.put_length_prefixed(b, c.message)
+    buf.Buf.put_u8(b, c.renames_state)
+    buf.Buf.put_varint(b, @len(c.renames) as u64)
+    for rn in c.renames {
+        buf.Buf.put_varint(b, rn.parent_index)
+        buf.Buf.put_u8(b, rn.kind)
+        buf.Buf.put_length_prefixed(b, rn.from_path)
+        buf.Buf.put_length_prefixed(b, rn.to_path)
+    }
+    buf.Buf.put_varint(b, @len(c.extra) as u64)
+    for kv in c.extra {
+        buf.Buf.put_length_prefixed(b, kv.key)
+        buf.Buf.put_length_prefixed(b, kv.value)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+fn free_renames(rs: list[ref Rename]) void = {
+    for r in rs {
+        val p: mut ref void = r as ref void
+        trust @free(p)
+    }
+    @listfree(rs)
+}
+
+fn free_kvs(xs: list[ref prim.KeyValue]) void = {
+    for kv in xs {
+        val p: mut ref void = kv as ref void
+        trust @free(p)
+    }
+    @listfree(xs)
+}
+
+pub fn free_commit(c: ref Commit) void = {
+    @listfree(c.parents)
+    free_renames(c.renames)
+    free_kvs(c.extra)
+    val p: mut ref void = c as ref void
+    trust @free(p)
+}

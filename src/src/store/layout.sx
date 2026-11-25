@@ -1,0 +1,186 @@
+/// Repository layout and discovery.
+
+val str = use("std/string")
+val path = use("std/path")
+val fs = use("std/fs")
+val bytes = use("../core/bytes.sx")
+val files = use("../io/files.sx")
+
+pub val FORMAT_TEXT_LEN: usize = 12
+
+fn format_text() bytes.Bytes = {
+    return bytes.bytes(c"vein-store 1", 12)
+}
+
+pub type Repo = {
+    root: bytes.Bytes
+}
+
+pub fn root_view(r: Repo) str.StringView = {
+    return str.view(r.root.ptr, r.root.len as i64)
+}
+
+pub fn free_repo(r: Repo) void = {
+    files.free_buffer(r.root)
+}
+
+fn canonical(p: str.StringView) ref u8 = {
+    return trust path.canonicalize_path(p)
+}
+
+/// Find the nearest ancestor (or `start` itself) containing `.vein/format`.
+pub fn discover(start: str.StringView) option[Repo] = {
+    val abs: mut str.StringView = start
+    val joined: mut str.StringView = str.view(none, 0)
+    val absolute: bool = start.len > 0 && trust @load8(start.ptr) == 47
+    if !absolute {
+        val cwd = trust fs.cwd_cstr()
+        if cwd is some c {
+            joined = files.join(str.from_cstr(c), start)
+            abs = joined
+            val cp: mut ref void = c as ref void
+            trust @free(cp)
+        }
+    }
+    val cpath: mut ref u8 = canonical(abs)
+    if joined.ptr != none {
+        files.free_path(joined)
+    }
+    if cpath == none {
+        return none
+    }
+    for {
+        val root_b: bytes.Bytes = bytes.from_cstr(cpath)
+        val marker: str.StringView = files.join(str.view(cpath, @strlen(cpath)), ".vein/format")
+        val found: bool = files.exists_file(marker)
+        files.free_path(marker)
+        if found {
+            return some Repo{root: root_b}
+        }
+        val last: mut i64 = (@strlen(cpath) as i64) - 1
+        for last >= 0 {
+            val c: u8 = trust @load8(@ptradd(cpath, last))
+            if c == 47 {
+                break
+            }
+            last = last - 1
+        }
+        if last <= 0 {
+            val p: mut ref void = cpath as ref void
+            trust @free(p)
+            return none
+        }
+        trust @store8(@ptradd(cpath, last), 0)
+    }
+    return none
+}
+
+pub fn vein_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein")
+}
+
+pub fn packs_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/store/packs")
+}
+
+pub fn tmp_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/store/tmp")
+}
+
+pub fn op_heads_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/op_heads")
+}
+
+pub fn config_path(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/config")
+}
+
+pub fn format_path(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/format")
+}
+
+fn mkdirs_under(r: Repo, sub: str.StringView) bool = {
+    val p: str.StringView = files.join(root_view(r), sub)
+    val created: bool = files.mkdir_all(p)
+    files.free_path(p)
+    return created
+}
+
+/// Create a repository at `root`. Idempotent when the format file exists.
+pub fn init(root: str.StringView) result[Repo, i32] = {
+    if !files.exists_dir(root) {
+        if !files.mkdir_all(root) {
+            return err 12
+        }
+    }
+    val cpath: ref u8 = canonical(root)
+    if cpath == none {
+        return err 1
+    }
+    val repo: Repo = Repo{root: bytes.from_cstr(cpath)}
+    val format: str.StringView = format_path(repo)
+    if files.exists_file(format) {
+        val existing = files.read_all(format)
+        files.free_path(format)
+        if existing is some data {
+            val same: bool = bytes.Bytes.eql(data, format_text())
+            files.free_buffer(data)
+            if !same {
+                free_repo(repo)
+                return err 2
+            }
+            return ok repo
+        }
+        free_repo(repo)
+        return err 3
+    }
+    files.free_path(format)
+
+    if !mkdirs_under(repo, ".vein") {
+        free_repo(repo)
+        return err 4
+    }
+    if !mkdirs_under(repo, ".vein/store") {
+        free_repo(repo)
+        return err 13
+    }
+    if !mkdirs_under(repo, ".vein/store/packs") {
+        free_repo(repo)
+        return err 5
+    }
+    if !mkdirs_under(repo, ".vein/store/tmp") {
+        free_repo(repo)
+        return err 6
+    }
+    if !mkdirs_under(repo, ".vein/op_heads") {
+        free_repo(repo)
+        return err 7
+    }
+    if !mkdirs_under(repo, ".vein/git-map") {
+        free_repo(repo)
+        return err 8
+    }
+    if !mkdirs_under(repo, ".vein/working_copy") {
+        free_repo(repo)
+        return err 9
+    }
+    if !mkdirs_under(repo, ".vein/resolutions") {
+        free_repo(repo)
+        return err 10
+    }
+
+    val fp: str.StringView = format_path(repo)
+    val wrote: bool = files.write_all(fp, format_text())
+    files.free_path(fp)
+    if !wrote {
+        free_repo(repo)
+        return err 11
+    }
+    val cp: str.StringView = config_path(repo)
+    if !files.exists_file(cp) {
+        val empty: bytes.Bytes = bytes.empty()
+        files.write_all(cp, empty)
+    }
+    files.free_path(cp)
+    return ok repo
+}

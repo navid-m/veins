@@ -1,0 +1,20 @@
+/// `vn init`: create the on-disk repository skeleton.
+
+val str = use("std/string")
+val stdio = use("std/stdio")
+val layout = use("../store/layout.sx")
+
+pub fn run(path: str.StringView) i32 = {
+    val result = layout.init(path)
+    match result {
+        ok repo => {
+            trust stdio.print("initialized vein repository at {s}\n", {layout.root_view(repo)})
+            layout.free_repo(repo)
+            return 0
+        }
+        err code => {
+            trust stdio.eprint("vn: init failed with code {d}\n", {code})
+            return 1
+        }
+    }
+}
