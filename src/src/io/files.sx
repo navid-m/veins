@@ -36,7 +36,7 @@ pub fn join(a: str.StringView, b: str.StringView) str.StringView = {
     val p: ref u8 = @alloc(n + 1) as ref u8
     trust {
         if a.len > 0 {
-            @memcpy(p, a.ptr as ref void, a.len as usize)
+            @memcpy(p as ref void, a.ptr as ref void, a.len as usize)
         }
         if need_sep == 1 {
             @store8(@ptradd(p, a.len), 47)
@@ -70,7 +70,7 @@ pub fn with_suffix(p: str.StringView, suffix: str.StringView) str.StringView = {
     val out: ref u8 = @alloc(n + 1) as ref u8
     trust {
         if p.len > 0 {
-            @memcpy(out, p.ptr as ref void, p.len as usize)
+            @memcpy(out as ref void, p.ptr as ref void, p.len as usize)
         }
         if suffix.len > 0 {
             @memcpy(@ptradd(out, p.len), suffix.ptr as ref void, suffix.len as usize)
@@ -87,7 +87,7 @@ pub fn basename(p: str.StringView) str.StringView = {
         if c == 47 {
             return trust str.slice(p, i + 1, p.len)
         }
-        i--
+        i = i - 1
     }
     return p
 }
@@ -152,11 +152,11 @@ pub fn free_buffer(b: bytes.Bytes) void = {
 }
 
 pub fn write_all(p: str.StringView, data: bytes.Bytes) bool = {
-    return trust fs.write_all_bytes(p, data.ptr, data.len as i64)
+    return trust fs.write_all_bytes(p, data.ptr as ref void, data.len as i64)
 }
 
 pub fn append_all(p: str.StringView, data: bytes.Bytes) bool = {
-    return trust fs.append_all_bytes(p, data.ptr, data.len as i64)
+    return trust fs.append_all_bytes(p, data.ptr as ref void, data.len as i64)
 }
 
 pub fn mkdir_all(p: str.StringView) bool = {
@@ -188,7 +188,7 @@ pub fn list_dir(p: str.StringView) list[ref u8] = {
 
 pub fn free_names(names: list[ref u8]) void = {
     for n in names {
-        val p: mut usize = n
+        val p: mut ref void = n as ref void
         trust @free(p)
     }
     @listfree(names)
@@ -209,7 +209,7 @@ pub fn name_ends_with(name: ref u8, suffix: ref u8) bool = {
         if a != b {
             return false
         }
-        i++
+        i = i + 1
     }
     return true
 }

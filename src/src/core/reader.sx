@@ -43,7 +43,7 @@ pub fn (Reader) read_u8(r: mut self) result[u8, derr.DecodeError] = {
         return err derr.fail(derr.ErrorKind.UnexpectedEnd, r.pos)
     }
     val v: u8 = trust @load8(@ptradd(r.data, r.pos as i64))
-    r.pos++
+    r.pos = r.pos + 1
     return ok v
 }
 
@@ -52,7 +52,7 @@ pub fn (Reader) read_u16_le(r: mut self) result[u16, derr.DecodeError] = {
         return err derr.fail(derr.ErrorKind.UnexpectedEnd, r.pos)
     }
     val v: u16 = trust @load16(@ptradd(r.data, r.pos as i64))
-    r.pos += 2
+    r.pos = r.pos + 2
     return ok v
 }
 
@@ -61,7 +61,7 @@ pub fn (Reader) read_u32_le(r: mut self) result[u32, derr.DecodeError] = {
         return err derr.fail(derr.ErrorKind.UnexpectedEnd, r.pos)
     }
     val v: u32 = trust (@load32(@ptradd(r.data, r.pos as i64)) as u32)
-    r.pos += 4
+    r.pos = r.pos + 4
     return ok v
 }
 
@@ -70,7 +70,7 @@ pub fn (Reader) read_u64_le(r: mut self) result[u64, derr.DecodeError] = {
         return err derr.fail(derr.ErrorKind.UnexpectedEnd, r.pos)
     }
     val v: u64 = trust (@load64(@ptradd(r.data, r.pos as i64)) as u64)
-    r.pos += 8
+    r.pos = r.pos + 8
     return ok v
 }
 
@@ -102,8 +102,8 @@ pub fn (Reader) read_varint(r: mut self) result[u64, derr.DecodeError] = {
             }
             return ok value
         }
-        shift += 7
-        i++
+        shift = shift + 7
+        i = i + 1
     }
     return err derr.fail(derr.ErrorKind.VarintOverflow, start)
 }
@@ -146,7 +146,7 @@ pub fn (Reader) read_id(r: mut self) result[ref u8, derr.DecodeError] = {
         return err derr.fail(derr.ErrorKind.UnexpectedEnd, r.pos)
     }
     val start: usize = r.pos
-    r.pos += 32
+    r.pos = r.pos + 32
     return ok trust @ptradd(r.data, start as i64)
 }
 

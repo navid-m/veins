@@ -46,7 +46,7 @@ fn run_fsck(args: list[ref u8], start: usize) i32 = trust {
                 mut_path = str.from_cstr(a)
             }
         }
-        i++
+        i = i + 1
     }
     return fsck_cmd.run(mut_path, verbose)
 }

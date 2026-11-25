@@ -61,11 +61,11 @@ pub fn sort_by_id(records: list[ref RecordMeta]) void = {
             if objid.Id.cmp(rj.id, rmin.id) < 0 {
                 min = j
             }
-            j++
+            j = j + 1
         }
         if min != i {
             swap(at(records, i), at(records, min))
         }
-        i++
+        i = i + 1
     }
 }

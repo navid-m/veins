@@ -69,7 +69,7 @@ fn read_parents(r: mut reader.Reader) result[list[objid.Id], derr.DecodeError] =
     for i < n {
         val p: ref u8 = reader.Reader.read_id(r)?
         @append(out, objid.id(p))
-        i++
+        i = i + 1
     }
     return ok out
 }
@@ -118,7 +118,7 @@ fn read_renames(
         prev_parent = parent_index
         prev_path = to
         have_prev = true
-        i++
+        i = i + 1
     }
     return ok out
 }
@@ -135,7 +135,7 @@ fn read_extra(r: mut reader.Reader) result[list[ref prim.KeyValue], derr.DecodeE
             return err derr.fail(derr.ErrorKind.InvalidValue, at)
         }
         @append(out, new_kv(key, value))
-        i++
+        i = i + 1
     }
     return ok out
 }
@@ -172,7 +172,7 @@ pub fn encode(c: ref Commit) bytes.Bytes = {
     val i: mut usize = 0
     for i < @len(c.parents) {
         buf.Buf.put_id(b, id_at(c.parents, i).ptr)
-        i++
+        i = i + 1
     }
     buf.Buf.put_id(b, c.root_tree.ptr)
     buf.Buf.put_raw(b, c.change_id.ptr, 16)
@@ -199,7 +199,7 @@ pub fn encode(c: ref Commit) bytes.Bytes = {
 
 fn free_renames(rs: list[ref Rename]) void = {
     for r in rs {
-        val p: mut reader.Reader = r
+        val p: mut ref void = r as ref void
         trust @free(p)
     }
     @listfree(rs)
@@ -207,7 +207,7 @@ fn free_renames(rs: list[ref Rename]) void = {
 
 fn free_kvs(xs: list[ref prim.KeyValue]) void = {
     for kv in xs {
-        val p: mut ref prim.KeyValue = kv
+        val p: mut ref void = kv as ref void
         trust @free(p)
     }
     @listfree(xs)
@@ -217,6 +217,6 @@ pub fn free_commit(c: ref Commit) void = {
     @listfree(c.parents)
     free_renames(c.renames)
     free_kvs(c.extra)
-    val p: mut ref Commit = c
+    val p: mut ref void = c as ref void
     trust @free(p)
 }

@@ -33,7 +33,7 @@ fn fill_pattern(p: ref u8, n: usize, seed: usize) void = trust {
     for i < n {
         val v: u8 = ((i * 31 + seed * 17) % 251) as u8
         @store8(@ptradd(p, i as i64), v)
-        i++
+        i = i + 1
     }
 }
 
@@ -43,15 +43,15 @@ fn check_hash(data: ref u8, n: usize, expected_hex: ref u8) bool = trust {
     val want: ref u8 = @alloc(32) as ref u8
     val parsed: bool = objid.hex_decode(expected_hex, 32, want)
     val same: bool = parsed && bytes.Bytes.eql(bytes.bytes(out, 32), bytes.bytes(want, 32))
-    @free(out)
-    @free(want)
+    @free(out as ref void)
+    @free(want as ref void)
     return same
 }
 
 fn assert_id(id: objid.Id, expected_hex: ref u8) void = trust {
     val hx: ref u8 = objid.Id.hex(id)
     val same: bool = bytes.Bytes.eql(bytes.from_cstr(hx), bytes.from_cstr(expected_hex))
-    @free(hx)
+    @free(hx as ref void)
     assert same
 }
 
@@ -60,7 +60,7 @@ fn assert_bytes_hex(data: bytes.Bytes, expected_hex: ref u8) void = trust {
     objid.hex_encode(data.ptr, data.len, hx)
     @store8(@ptradd(hx, (data.len * 2) as i64), 0)
     val same: bool = bytes.Bytes.eql(bytes.from_cstr(hx), bytes.from_cstr(expected_hex))
-    @free(hx)
+    @free(hx as ref void)
     assert same
 }
 
@@ -68,7 +68,7 @@ fn assert_bytes_hash(data: bytes.Bytes, expected_hex: ref u8) void = trust {
     val digest: ref u8 = @alloc(32) as ref u8
     b3.hash(data.ptr, data.len, digest)
     assert_bytes_hex(bytes.bytes(digest, 32), expected_hex)
-    @free(digest)
+    @free(digest as ref void)
 }
 
 fn fuzz_once(data: bytes.Bytes) void = trust {
@@ -168,12 +168,12 @@ fn test_fuzz() void = trust {
             state = state ^ (state >> 7)
             state = state ^ (state << 17)
             @store8(@ptradd(data, j as i64), (state & 255) as u8)
-            j++
+            j = j + 1
         }
         fuzz_once(bytes.bytes(data, n))
-        i++
+        i = i + 1
     }
-    @free(data)
+    @free(data as ref void)
 }
 
 fn test_pack_layout() void = trust {
@@ -275,7 +275,7 @@ fn test_chunker() void = trust {
     @free(p1)
     @free(p2)
     @listfree(lens)
-    @free(data)
+    @free(data as ref void)
 }
 
 fn write_one(repo: layout.Repo, kind: u8, body: bytes.Bytes) objid.Id = {
@@ -322,7 +322,7 @@ fn make_commit(repo: layout.Repo, root: objid.Id) objid.Id = {
     val i: mut usize = 0
     for i < 16 {
         trust @store8(@ptradd(change, i as i64), (i + 11) as u8)
-        i++
+        i = i + 1
     }
     val sig: prim.Sig = prim.Sig{
         name: bytes.bytes(c"Alice", 5),
@@ -362,7 +362,7 @@ fn make_commit(repo: layout.Repo, root: objid.Id) objid.Id = {
     val id: objid.Id = write_one(repo, types.COMMIT, body)
     val bp: mut ref void = body.ptr as ref void
     trust @free(bp)
-    trust @free(change)
+    trust @free(change as ref void)
     @listfree(parents)
     @listfree(renames)
     @listfree(extra)
@@ -394,11 +394,11 @@ fn make_conflict(repo: layout.Repo) objid.Id = {
     val bp: mut ref void = body.ptr as ref void
     trust @free(bp)
     for v in adds {
-        val vp: mut u8 = v
+        val vp: mut ref void = v as ref void
         trust @free(vp)
     }
     for v in removes {
-        val vp2: mut u8 = v
+        val vp2: mut ref void = v as ref void
         trust @free(vp2)
     }
     @listfree(adds)
@@ -454,8 +454,8 @@ fn make_view(repo: layout.Repo, head: objid.Id) objid.Id = {
     @listfree(tags)
     @listfree(remotes)
     @listfree(wcs)
-    trust @free(bm)
-    trust @free(wc)
+    trust @free(bm as ref void)
+    trust @free(wc as ref void)
     return id
 }
 
@@ -500,7 +500,7 @@ fn mark_op_head(repo: layout.Repo, id: objid.Id) void = {
     assert files.write_all(p, bytes.empty())
     files.free_path(p)
     files.free_path(dir)
-    trust @free(hx)
+    trust @free(hx as ref void)
 }
 
 fn test_repository(repo: layout.Repo) void = trust {
@@ -534,14 +534,14 @@ pub fn run() i32 = trust {
         }
         err e => {
             stdio.eprint("selftest: cannot create repo ({d})\n", {e})
-            @free(path)
+            @free(path as ref void)
             return 1
         }
     }
     test_repository(repo)
     val status: i32 = fsck.check(repo, false)
     layout.free_repo(repo)
-    @free(path)
+    @free(path as ref void)
     if status != 0 {
         stdio.eprint("selftest: fsck failed\n", {})
         return 1

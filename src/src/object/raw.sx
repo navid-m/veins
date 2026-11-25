@@ -21,7 +21,7 @@ pub fn free_objects(objects: list[ref RawObject]) void = {
             val body_ptr: mut ref void = o.body.ptr as ref void
             trust @free(body_ptr)
         }
-        val obj_ptr: mut ref RawObject = o
+        val obj_ptr: mut ref void = o as ref void
         trust @free(obj_ptr)
     }
     @listfree(objects)
