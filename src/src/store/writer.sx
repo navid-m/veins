@@ -1,0 +1,276 @@
+/// Streaming pack writer used by the git importer.
+///
+/// Records are appended to a temporary file as they are produced. At finish,
+/// the header count is patched, the pack trailer is hashed by streaming over
+/// the file, and the index is written from the collected record metadata.
+
+val str      = use("std/string")
+val time     = use("std/time")
+val bytes    = use("../core/bytes.sx")
+val buf      = use("../core/buf.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val records  = use("records.sx")
+val idmap    = use("idmap.sx")
+val index    = use("index.sx")
+val zstd     = use("zstd.sx")
+val layout   = use("../store/layout.sx")
+val files    = use("../io/files.sx")
+val native   = use("../io/native.sx")
+val b3       = use("../crypto/blake3.sx")
+
+pub type Writer = {
+    tmp_path: mut str.StringView
+    tmp_dir: mut str.StringView
+    packs_dir: mut str.StringView
+    fd: mut i32
+    count: mut usize
+    offset: mut u64
+    metas: mut list[ref records.RecordMeta]
+    failed: mut bool
+    seen: mut idmap.IdSet
+}
+
+fn copy_id(id: objid.Id) objid.Id = trust {
+    val out: ref u8 = @alloc(32) as ref u8
+    @memcpy(out as ref void, id.ptr as ref void, 32)
+    return objid.id(out)
+}
+
+fn free_meta_list(metas: list[ref records.RecordMeta]) void = trust {
+    for m in metas {
+        if m.id.ptr != none {
+            val ip: mut ref void = m.id.ptr as ref void
+            @free(ip)
+        }
+        val mp: mut ref void = m as ref void
+        @free(mp)
+    }
+    @listfree(metas)
+}
+
+pub fn open(repo: layout.Repo) option[ref Writer] = trust {
+    val tmpdir: str.StringView = layout.tmp_dir(repo)
+    val packs: str.StringView = layout.packs_dir(repo)
+    val name_c: ref u8 = @fmtalloc("import-{d}.vpack", {time.now_ns()})
+    val name: str.StringView = str.from_cstr(name_c)
+    val tmp: str.StringView = files.join(tmpdir, name)
+    @free(name_c as ref void)
+    val fd: i32 = native.open_rw(tmp)
+    if fd < 0 {
+        files.free_path(tmpdir)
+        files.free_path(packs)
+        files.free_path(tmp)
+        return none
+    }
+    val header: mut buf.Buf = buf.new(16)
+    buf.Buf.put_raw(header, c"VPK1", 4)
+    buf.Buf.put_u32_le(header, 1)
+    buf.Buf.put_u64_le(header, 0)
+    val wrote: bool = native.write_fd_all(fd, buf.Buf.view(header))
+    buf.Buf.free(header)
+    if !wrote {
+        native.close_fd(fd)
+        val _ = native.delete_file(tmp)
+        files.free_path(tmpdir)
+        files.free_path(packs)
+        files.free_path(tmp)
+        return none
+    }
+    val w: mut ref Writer = @alloc(@sizeof(Writer)) as ref Writer
+    w.tmp_path = tmp
+    w.tmp_dir = tmpdir
+    w.packs_dir = packs
+    w.fd = fd
+    w.count = 0
+    w.offset = 16
+    w.metas = lists.new[ref records.RecordMeta]()
+    w.failed = false
+    w.seen = idmap.new(1024)
+    return some w
+}
+
+/// Append one object. Takes ownership of `body`.
+pub fn add(w: mut Writer, kind: u8, body: bytes.Bytes) objid.Id = trust {
+    val id: objid.Id = objid.object_id(kind, body)
+    if w.failed {
+        if body.ptr != none {
+            val bp: mut ref void = body.ptr as ref void
+            @free(bp)
+        }
+        return id
+    }
+    val id_view: bytes.Bytes = bytes.bytes(id.ptr, 32)
+    if idmap.contains(w.seen, id_view) {
+        if body.ptr != none {
+            val bp2: mut ref void = body.ptr as ref void
+            @free(bp2)
+        }
+        return id
+    }
+    val _ = idmap.put(w.seen, id_view)
+    val compressed: bytes.Bytes = zstd.compress(body, zstd.DEFAULT_LEVEL)
+    val comp: mut u8 = 0
+    val stored: mut bytes.Bytes = body
+    if compressed.len > 0 {
+        comp = 1
+        stored = compressed
+    }
+    val header: mut buf.Buf = buf.new(64)
+    buf.Buf.put_id(header, id.ptr)
+    buf.Buf.put_u8(header, kind)
+    buf.Buf.put_u8(header, comp)
+    buf.Buf.put_varint(header, body.len as u64)
+    buf.Buf.put_varint(header, stored.len as u64)
+    val start: u64 = w.offset
+    val wrote_header: bool = native.write_fd_all(w.fd, buf.Buf.view(header))
+    val wrote_body: mut bool = false
+    if wrote_header {
+        wrote_body = native.write_fd_all(w.fd, stored)
+    }
+    if wrote_header && wrote_body {
+        @append(w.metas, records.record_meta(copy_id(id), start, kind, body.len as u64))
+        w.count++
+        w.offset = start + header.len as u64 + stored.len as u64
+    } else {
+        w.failed = true
+    }
+    buf.Buf.free(header)
+    if compressed.len > 0 {
+        val cp: mut ref void = compressed.ptr as ref void
+        @free(cp)
+    }
+    if body.ptr != none {
+        val bp: mut ref void = body.ptr as ref void
+        @free(bp)
+    }
+    return id
+}
+
+fn free_writer(w: mut ref Writer) void = trust {
+    if w.fd >= 0 {
+        native.close_fd(w.fd)
+        w.fd = -1
+    }
+    free_meta_list(w.metas)
+    idmap.free(w.seen)
+    if w.tmp_path.ptr != none {
+        files.free_path(w.tmp_path)
+    }
+    if w.tmp_dir.ptr != none {
+        files.free_path(w.tmp_dir)
+    }
+    if w.packs_dir.ptr != none {
+        files.free_path(w.packs_dir)
+    }
+    @free(w as ref void)
+}
+
+pub fn abort(w: mut ref Writer) void = trust {
+    if !w.failed {
+        w.failed = true
+    }
+    if w.fd >= 0 {
+        native.close_fd(w.fd)
+        w.fd = -1
+    }
+    val _ = native.delete_file(w.tmp_path)
+    free_writer(w)
+}
+
+/// Finish the pack and write its index. `w` is consumed.
+pub fn finish(w: mut ref Writer) bool = trust {
+    if w.failed {
+        abort(w)
+        return false
+    }
+    val count_buf: mut buf.Buf = buf.new(8)
+    buf.Buf.put_u64_le(count_buf, w.count as u64)
+    val patched: bool = native.pwrite_fd_all(w.fd, 8, buf.Buf.view(count_buf))
+    buf.Buf.free(count_buf)
+    if !patched {
+        abort(w)
+        return false
+    }
+    if !native.seek_set(w.fd, 0) {
+        abort(w)
+        return false
+    }
+
+    val state_size: usize = b3.hasher_state_size()
+    val state: ref void = @alloc(state_size) as ref void
+    b3.hasher_init(state)
+    val chunk: ref u8 = @alloc(1048576) as ref u8
+    val hashed: mut bool = true
+    for {
+        val n: i64 = native.read_fd(w.fd, chunk, 1048576)
+        if n < 0 {
+            hashed = false
+            break
+        }
+        if n == 0 {
+            break
+        }
+        b3.hasher_update(state, chunk, n as usize)
+    }
+    val digest: ref u8 = @alloc(32) as ref u8
+    b3.hasher_final(state, digest)
+    @free(state)
+    @free(chunk as ref void)
+    if !hashed {
+        @free(digest as ref void)
+        abort(w)
+        return false
+    }
+    val trailer: bytes.Bytes = bytes.bytes(digest, 32)
+    val wrote_trailer: bool = native.pwrite_fd_all(w.fd, w.offset as i64, trailer)
+    val synced: bool = native.fsync_fd(w.fd)
+    native.close_fd(w.fd)
+    w.fd = -1
+    if !wrote_trailer || !synced {
+        @free(digest as ref void)
+        val _ = native.delete_file(w.tmp_path)
+        free_writer(w)
+        return false
+    }
+
+    val hex: ref u8 = @alloc(65) as ref u8
+    objid.hex_encode(digest, 32, hex)
+    @store8(@ptradd(hex, 64), 0)
+    val pack_name: str.StringView = str.from_cstr(hex)
+    val pack_file: str.StringView = files.with_suffix(pack_name, str.from_cstr(c".vpack"))
+    val idx_file: str.StringView = files.with_suffix(pack_name, str.from_cstr(c".vidx"))
+    val pack_final: str.StringView = files.join(w.packs_dir, pack_file)
+    val idx_final: str.StringView = files.join(w.packs_dir, idx_file)
+    val renamed: bool = native.rename_file(w.tmp_path, pack_final)
+    if !renamed {
+        @free(hex as ref void)
+        @free(digest as ref void)
+        files.free_path(pack_file)
+        files.free_path(idx_file)
+        files.free_path(pack_final)
+        files.free_path(idx_final)
+        val _ = native.delete_file(w.tmp_path)
+        free_writer(w)
+        return false
+    }
+    val _ = native.sync_dir_path(w.packs_dir)
+
+    records.sort_by_id(w.metas)
+    val index_bytes: bytes.Bytes = index.encode(w.metas, trailer)
+    val idx_tmp_name: str.StringView = files.with_suffix(pack_name, str.from_cstr(c".vidx.tmp"))
+    val idx_tmp: str.StringView = files.join(w.tmp_dir, idx_tmp_name)
+    val wrote_index: bool = native.write_atomic(idx_tmp, idx_final, w.tmp_dir, w.packs_dir, index_bytes)
+    val idx_buf: mut ref void = index_bytes.ptr as ref void
+    @free(idx_buf)
+    files.free_path(idx_tmp_name)
+    files.free_path(idx_tmp)
+    files.free_path(pack_file)
+    files.free_path(idx_file)
+    files.free_path(pack_final)
+    files.free_path(idx_final)
+    @free(hex as ref void)
+    @free(digest as ref void)
+    free_writer(w)
+    return wrote_index
+}

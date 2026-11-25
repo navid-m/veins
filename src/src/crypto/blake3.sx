@@ -231,6 +231,26 @@ fn pop_cv(stack: ref u64, depth: usize, out: ref u64) void = trust {
 }
 
 extern (C) fn vein_blake3(data: ref u8, len: usize, out: ref u8) void = "vein_blake3"
+extern (C) fn vein_blake3_state_size() usize = "vein_blake3_state_size"
+extern (C) fn vein_blake3_init(state: ref void) void = "vein_blake3_init"
+extern (C) fn vein_blake3_update(state: ref void, data: ref u8, len: usize) void = "vein_blake3_update"
+extern (C) fn vein_blake3_final(state: ref void, out: ref u8) void = "vein_blake3_final"
+
+pub fn hasher_state_size() usize = trust {
+    return vein_blake3_state_size()
+}
+
+pub fn hasher_init(state: ref void) void = trust {
+    vein_blake3_init(state)
+}
+
+pub fn hasher_update(state: ref void, data: ref u8, len: usize) void = trust {
+    vein_blake3_update(state, data, len)
+}
+
+pub fn hasher_final(state: ref void, out: ref u8) void = trust {
+    vein_blake3_final(state, out)
+}
 
 /// Hash `len` bytes at `data` and write the 32-byte digest to `out`.
 ///

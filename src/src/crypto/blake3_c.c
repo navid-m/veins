@@ -203,3 +203,90 @@ void vein_blake3(const uint8_t *data, size_t len, uint8_t out[32]) {
         out[i * 4 + 3] = (uint8_t)((state[i] >> 24) & 255);
     }
 }
+
+
+typedef struct {
+    uint32_t stack[54][8];
+    int depth;
+    uint8_t buf[1024];
+    size_t buf_len;
+    uint64_t chunk_counter;
+} vein_b3_state;
+
+size_t vein_blake3_state_size(void) {
+    return sizeof(vein_b3_state);
+}
+
+static void state_merge(vein_b3_state *st, uint32_t cv[8]) {
+    uint64_t total = st->chunk_counter + 1;
+    while ((total & 1) == 0) {
+        st->depth--;
+        parent_cv(st->stack[st->depth], cv, cv);
+        total >>= 1;
+    }
+    memcpy(st->stack[st->depth], cv, sizeof(uint32_t) * 8);
+    st->depth++;
+    st->chunk_counter++;
+}
+
+static void state_process_full(vein_b3_state *st, const uint8_t *data) {
+    uint32_t cv[8], block[16], flags, block_len;
+    uint64_t counter;
+    chunk_cv(data, 1024, st->chunk_counter, cv, block, &flags, &block_len, &counter);
+    uint32_t out_cv[8];
+    output_cv(cv, block, counter, block_len, flags, out_cv);
+    state_merge(st, out_cv);
+}
+
+void vein_blake3_init(void *opaque) {
+    vein_b3_state *st = (vein_b3_state *)opaque;
+    st->depth = 0;
+    st->buf_len = 0;
+    st->chunk_counter = 0;
+}
+
+void vein_blake3_update(void *opaque, const uint8_t *data, size_t len) {
+    vein_b3_state *st = (vein_b3_state *)opaque;
+    while (len > 0) {
+        if (st->buf_len == 1024) {
+            state_process_full(st, st->buf);
+            st->buf_len = 0;
+        }
+        size_t room = 1024 - st->buf_len;
+        size_t take = len < room ? len : room;
+        memcpy(st->buf + st->buf_len, data, take);
+        st->buf_len += take;
+        data += take;
+        len -= take;
+    }
+}
+
+void vein_blake3_final(void *opaque, uint8_t out[32]) {
+    vein_b3_state *st = (vein_b3_state *)opaque;
+    uint32_t cv[8], block[16], flags, block_len;
+    uint64_t counter;
+    chunk_cv(st->buf, st->buf_len, st->chunk_counter, cv, block, &flags, &block_len, &counter);
+
+    uint32_t cur_cv[8];
+    while (st->depth > 0) {
+        output_cv(cv, block, counter, block_len, flags, cur_cv);
+        st->depth--;
+        for (int i = 0; i < 8; i++) {
+            block[i] = st->stack[st->depth][i];
+            block[i + 8] = cur_cv[i];
+            cv[i] = IV[i];
+        }
+        flags = PARENT;
+        block_len = 64;
+        counter = 0;
+    }
+
+    uint32_t state[16];
+    compress_into(cv, block, counter, block_len, flags | ROOT, state);
+    for (int i = 0; i < 8; i++) {
+        out[i * 4] = (uint8_t)(state[i] & 255);
+        out[i * 4 + 1] = (uint8_t)((state[i] >> 8) & 255);
+        out[i * 4 + 2] = (uint8_t)((state[i] >> 16) & 255);
+        out[i * 4 + 3] = (uint8_t)((state[i] >> 24) & 255);
+    }
+}

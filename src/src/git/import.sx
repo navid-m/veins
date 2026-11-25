@@ -18,9 +18,9 @@ val blob      = use("../object/blob.sx")
 val commit    = use("../object/commit.sx")
 val operation = use("../object/operation.sx")
 val view      = use("../object/view.sx")
-val raw       = use("../object/raw.sx")
 val layout    = use("../store/layout.sx")
 val store     = use("../store/store.sx")
+val writer    = use("../store/writer.sx")
 val state     = use("../store/state.sx")
 val files     = use("../io/files.sx")
 val object    = use("object.sx")
@@ -29,9 +29,6 @@ val refs      = use("refs.sx")
 val oidmap    = use("oidmap.sx")
 val gitmap    = use("map.sx")
 
-when linux {
-    extern (C) fn malloc_trim(pad: usize) i32 = "malloc_trim"
-}
 
 pub type ImportStats = {
     commits: mut usize
@@ -60,12 +57,11 @@ type ImportCtx = {
     commits_map: mut oidmap.OidMap
     trees_map: mut oidmap.OidMap
     blobs_map: mut oidmap.OidMap
-    objects: mut list[ref raw.RawObject]
     raw_saves: mut list[ref ImportRawSave]
     new_commits: mut usize
     new_trees: mut usize
     new_blobs: mut usize
-    object_bytes: mut usize
+    writer: mut ref writer.Writer
 }
 
 fn put_usize(map: mut oidmap.OidMap, oid: bytes.Bytes, value: usize) void = trust {
@@ -110,10 +106,7 @@ fn dup_id(id: objid.Id) objid.Id = trust {
 }
 
 fn append_object(ctx: mut ImportCtx, kind: u8, body: bytes.Bytes) objid.Id = trust {
-    val id: objid.Id = objid.object_id(kind, body)
-    ctx.object_bytes = ctx.object_bytes + body.len
-    @append(ctx.objects, raw.raw(kind, body))
-    return id
+    return writer.add(ctx.writer, kind, body)
 }
 
 fn derive_change_id(oid: bytes.Bytes) objid.ChangeId = trust {
@@ -202,8 +195,9 @@ fn import_blob(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
     val built: ref blob.BlobBuild = blob.build(obj.body.ptr, obj.body.len)
     val root: objid.Id = blob.root_id(built)
     for ro in built.objects {
-        ctx.object_bytes = ctx.object_bytes + ro.body.len
-        @append(ctx.objects, ro)
+        val _ = writer.add(ctx.writer, ro.type_byte, ro.body)
+        val rp: mut ref void = ro as ref void
+        @free(rp)
     }
     @listfree(built.objects)
     put_id(ctx.blobs_map, oid, root)
@@ -575,31 +569,8 @@ fn free_raw_saves(xs: list[ref ImportRawSave]) void = trust {
     @listfree(xs)
 }
 
-fn free_objects(list: list[ref raw.RawObject]) void = trust {
-    raw.free_objects(list)
-}
 
 /// Flush object batches as packs during large imports to bound peak memory.
-val IMPORT_BATCH_BYTES: usize = 67108864
-
-fn should_flush(ctx: ImportCtx) bool = {
-    return ctx.object_bytes >= IMPORT_BATCH_BYTES
-}
-
-fn flush_batch(ctx: mut ImportCtx, repo: layout.Repo) bool = trust {
-    if @len(ctx.objects) == 0 {
-        return true
-    }
-    val wrote: bool = store.write_pack(repo, ctx.objects)
-    raw.free_objects(ctx.objects)
-    ctx.objects = raw.empty_list()
-    ctx.object_bytes = 0
-    when linux {
-        val _ = malloc_trim(0)
-    }
-    return wrote
-}
-
 pub fn run(repo: layout.Repo) i32 = trust {
     val git_path: str.StringView = layout.git_dir(repo)
     val git_opt = object.open(git_path)
@@ -653,17 +624,32 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
 
     val refset: refs.RefSet = refs.read(git.git_dir)
+    val writer_opt = writer.open(repo)
+    val wref: mut ref writer.Writer = none
+    match writer_opt {
+        some w => {
+            wref = w
+        }
+        none => {
+            stdio.eprint("vn: cannot create import pack\n", {})
+            refs.free(refset)
+            oidmap.free(commits_map)
+            oidmap.free(trees_map)
+            oidmap.free(blobs_map)
+            object.free(git)
+            return 1
+        }
+    }
     val ctx: mut ImportCtx = ImportCtx{
         git: git,
         commits_map: commits_map,
         trees_map: trees_map,
         blobs_map: blobs_map,
-        objects: raw.empty_list(),
         raw_saves: lists.new[ref ImportRawSave](),
         new_commits: 0,
         new_trees: 0,
         new_blobs: 0,
-        object_bytes: 0
+        writer: wref
     }
 
     val branches: mut list[ref ImportNamedTarget] = lists.new[ref ImportNamedTarget]()
@@ -866,7 +852,6 @@ pub fn run(repo: layout.Repo) i32 = trust {
             @free(hp)
         }
         refs.free(refset)
-        free_objects(ctx.objects)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -889,12 +874,6 @@ pub fn run(repo: layout.Repo) i32 = trust {
             if tr is some tid {
                 val tp: mut ref void = tid.ptr as ref void
                 @free(tp)
-            }
-            if should_flush(ctx) {
-                if !flush_batch(ctx, repo) {
-                    build_failed = true
-                    break
-                }
             }
         }
         ci++
@@ -999,7 +978,6 @@ pub fn run(repo: layout.Repo) i32 = trust {
             @free(hp2)
         }
         refs.free(refset)
-        free_objects(ctx.objects)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -1018,7 +996,6 @@ pub fn run(repo: layout.Repo) i32 = trust {
             @free(hp3)
         }
         refs.free(refset)
-        free_objects(ctx.objects)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -1131,7 +1108,6 @@ pub fn run(repo: layout.Repo) i32 = trust {
             @free(hp4)
         }
         refs.free(refset)
-        free_objects(ctx.objects)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -1180,7 +1156,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
         @free(up)
     }
 
-    val wrote: bool = store.write_pack(repo, ctx.objects)
+    val wrote: bool = writer.finish(ctx.writer)
     if !wrote {
         stdio.eprint("vn: failed to write object pack\n", {})
         if old_encoded.ptr != none {
@@ -1203,7 +1179,6 @@ pub fn run(repo: layout.Repo) i32 = trust {
             @free(hp6)
         }
         refs.free(refset)
-        free_objects(ctx.objects)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -1253,7 +1228,6 @@ pub fn run(repo: layout.Repo) i32 = trust {
         @free(hp7)
     }
     refs.free(refset)
-    free_objects(ctx.objects)
     free_raw_saves(ctx.raw_saves)
     oidmap.free(ctx.commits_map)
     oidmap.free(ctx.trees_map)

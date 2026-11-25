@@ -23,9 +23,9 @@ fn usage() void = trust {
     stdio.puts("usage: vn <command> [arguments]")
     stdio.puts("")
     stdio.puts("commands:")
-    stdio.puts("  init [path] [--git-import <gitdir>]")
+    stdio.puts("  init [path] [-git-import:<gitdir>]")
     stdio.puts("                       create a repository, optionally importing git")
-    stdio.puts("  git import [--source <gitdir>] [path]")
+    stdio.puts("  git import [-source:<gitdir>] [path]")
     stdio.puts("                       import reachable git commits and refs")
     stdio.puts("  checkout [rev]       write a revision into the working directory")
     stdio.puts("  fsck [path] [-v]     verify pack, index, object, and op-log integrity")
@@ -40,20 +40,22 @@ fn run_init(args: list[ref u8], start: usize) i32 = trust {
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
-            if cmd_is(a, c"--git-import", 12) {
-                if i + 1 >= @len(args) {
-                    stdio.eprint("vn: --git-import requires a path\n", {})
+            val av: bytes.Bytes = bytes.from_cstr(a)
+            val prefix: bytes.Bytes = bytes.bytes(c"-git-import:", 12)
+            if bytes.Bytes.starts_with(av, prefix) {
+                if av.len == 12 {
+                    stdio.eprint("vn: -git-import: requires a path\n", {})
                     return 1
                 }
-                val s_opt = @get(args, i + 1)
-                if s_opt is some s {
-                    source = some str.from_cstr(s)
-                }
-                i = i + 2
+                val value: bytes.Bytes = bytes.Bytes.slice(av, 12, av.len)
+                source = some str.view(value.ptr, value.len as i64)
+            } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
             } else {
                 mut_path = str.from_cstr(a)
-                i++
             }
+            i++
         } else {
             i++
         }

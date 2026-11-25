@@ -12,8 +12,13 @@ extern (C) fn write(fd: i32, buf: ref void, n: usize) i64 = "write"
 extern (C) fn fsync(fd: i32) i32 = "fsync"
 extern (C) fn close(fd: i32) i32 = "close"
 extern (C) fn rename(oldpath: ref u8, newpath: ref u8) i32 = "rename"
+extern (C) fn lseek(fd: i32, offset: i64, whence: i32) i64 = "lseek"
+extern (C) fn pwrite(fd: i32, buf: ref void, n: usize, offset: i64) i64 = "pwrite"
+extern (C) fn read(fd: i32, buf: ref void, n: usize) i64 = "read"
+extern (C) fn unlink(path: ref u8) i32 = "unlink"
 
 val O_WRONLY: i32 = 1
+val O_RDWR: i32 = 2
 val O_CREAT: i32 = 64
 val O_TRUNC: i32 = 512
 val OPEN_FLAGS: i32 = 577
@@ -47,6 +52,77 @@ fn write_all_fd(fd: i32, data: bytes.Bytes) bool = trust {
 /// Write all of `data` to an already-open descriptor.
 pub fn write_fd_all(fd: i32, data: bytes.Bytes) bool = trust {
     return write_all_fd(fd, data)
+}
+
+/// Open a file for reading and writing, creating or truncating it.
+pub fn open_rw(path: str.StringView) i32 = trust {
+    val z: str.ZString = zstr(path)
+    if z.ptr == none {
+        return -1
+    }
+    val fd: i32 = open(z.ptr, O_RDWR | O_CREAT | O_TRUNC, MODE)
+    free_z(z)
+    return fd
+}
+
+/// Write at an absolute offset, retrying short writes.
+pub fn pwrite_fd_all(fd: i32, offset: i64, data: bytes.Bytes) bool = trust {
+    val done: mut usize = 0
+    for done < data.len {
+        val p: ref void = @ptradd(data.ptr, done as i64) as ref void
+        val n: i64 = pwrite(fd, p, data.len - done, offset + done as i64)
+        if n <= 0 {
+            return false
+        }
+        done = done + n as usize
+    }
+    return true
+}
+
+/// Read up to `n` bytes into `buf`.
+pub fn read_fd(fd: i32, buf: ref u8, n: usize) i64 = trust {
+    return read(fd, buf as ref void, n)
+}
+
+pub fn seek_set(fd: i32, offset: i64) bool = trust {
+    return lseek(fd, offset, 0) == offset
+}
+
+pub fn fsync_fd(fd: i32) bool = trust {
+    return fsync(fd) == 0
+}
+
+pub fn close_fd(fd: i32) void = trust {
+    val _ = close(fd)
+}
+
+pub fn rename_file(oldp: str.StringView, newp: str.StringView) bool = trust {
+    val oz: str.ZString = zstr(oldp)
+    val nz: str.ZString = zstr(newp)
+    if oz.ptr == none || nz.ptr == none {
+        free_z(oz)
+        free_z(nz)
+        return false
+    }
+    val rc: i32 = rename(oz.ptr, nz.ptr)
+    free_z(oz)
+    free_z(nz)
+    return rc == 0
+}
+
+pub fn delete_file(path: str.StringView) bool = trust {
+    val z: str.ZString = zstr(path)
+    if z.ptr == none {
+        return false
+    }
+    val rc: i32 = unlink(z.ptr)
+    free_z(z)
+    return rc == 0
+}
+
+/// Flush a directory entry change.
+pub fn sync_dir_path(dir: str.StringView) bool = trust {
+    return sync_dir(dir)
 }
 
 fn sync_dir(dir: str.StringView) bool = {

@@ -1,0 +1,139 @@
+/// Membership set keyed by 32-byte vein object IDs.
+
+val bytes = use("../core/bytes.sx")
+
+pub val ID_LEN: usize = 32
+pub val SLOT_LEN: usize = 40
+
+pub type IdSet = {
+    slots: mut ref u8
+    cap: mut usize
+    len: mut usize
+}
+
+fn round_cap(n: usize) usize = {
+    val c: mut usize = 16
+    for c < n {
+        c = c * 2
+    }
+    return c
+}
+
+fn key_ptr(set: IdSet, i: usize) ref u8 = trust {
+    return @ptradd(set.slots, (i * SLOT_LEN + 1) as i64)
+}
+
+fn used_at(set: IdSet, i: usize) bool = trust {
+    return @load8(@ptradd(set.slots, (i * SLOT_LEN) as i64)) != 0
+}
+
+fn set_used(set: IdSet, i: usize) void = trust {
+    @store8(@ptradd(set.slots, (i * SLOT_LEN) as i64), 1)
+}
+
+fn hash_id(id: bytes.Bytes) u64 = {
+    val h: mut u64 = 1469598103934665603
+    val k: mut usize = 0
+    for k < ID_LEN {
+        h = (h ^ (bytes.Bytes.at(id, k) as u64)) * 1099511628211
+        k++
+    }
+    return h
+}
+
+fn slot_eql(set: IdSet, i: usize, id: bytes.Bytes) bool = trust {
+    return bytes.Bytes.eql(bytes.bytes(key_ptr(set, i), ID_LEN), id)
+}
+
+fn copy_key(set: IdSet, i: usize, id: bytes.Bytes) void = trust {
+    @memcpy(key_ptr(set, i) as ref void, id.ptr as ref void, ID_LEN)
+}
+
+pub fn new(initial: usize) IdSet = trust {
+    val cap: usize = round_cap(initial)
+    val p: ref u8 = @alloc(cap * SLOT_LEN) as ref u8
+    @memset(p as ref void, 0, cap * SLOT_LEN)
+    return IdSet{slots: p, cap: cap, len: 0}
+}
+
+pub fn free(set: mut IdSet) void = trust {
+    if set.slots != none {
+        @free(set.slots as ref void)
+    }
+    set.slots = none
+    set.cap = 0
+    set.len = 0
+}
+
+fn grow(set: mut IdSet) void = trust {
+    val old_slots: mut ref u8 = set.slots
+    val old_cap: usize = set.cap
+    val new_cap: usize = old_cap * 2
+    val p: ref u8 = @alloc(new_cap * SLOT_LEN) as ref u8
+    @memset(p as ref void, 0, new_cap * SLOT_LEN)
+    set.slots = p
+    set.cap = new_cap
+    set.len = 0
+    val i: mut usize = 0
+    for i < old_cap {
+        if @load8(@ptradd(old_slots, (i * SLOT_LEN) as i64)) != 0 {
+            val id: bytes.Bytes = bytes.bytes(
+                @ptradd(old_slots, (i * SLOT_LEN + 1) as i64),
+                ID_LEN
+            )
+            val _ = insert_existing(set, id)
+        }
+        i++
+    }
+    @free(old_slots as ref void)
+}
+
+fn insert_existing(set: mut IdSet, id: bytes.Bytes) bool = trust {
+    val mask: usize = set.cap - 1
+    val idx: mut usize = (hash_id(id) as usize) & mask
+    for {
+        if !used_at(set, idx) {
+            set_used(set, idx)
+            copy_key(set, idx, id)
+            set.len++
+            return true
+        }
+        if slot_eql(set, idx, id) {
+            return false
+        }
+        idx = (idx + 1) & mask
+    }
+    return false
+}
+
+/// Insert `id`. Returns true when it was not already present.
+pub fn put(set: mut IdSet, id: bytes.Bytes) bool = trust {
+    pre {
+        id_len: id.len == ID_LEN
+    }
+    if (set.len + 1) * 10 >= set.cap * 7 {
+        grow(set)
+    }
+    return insert_existing(set, id)
+}
+
+pub fn contains(set: IdSet, id: bytes.Bytes) bool = trust {
+    pre {
+        id_len: id.len == ID_LEN
+    }
+    if set.cap == 0 {
+        return false
+    }
+    val mask: usize = set.cap - 1
+    val idx: mut usize = (hash_id(id) as usize) & mask
+    for {
+        if !used_at(set, idx) {
+            return false
+        }
+        if slot_eql(set, idx, id) {
+            return true
+        }
+        idx = (idx + 1) & mask
+    }
+    return false
+}

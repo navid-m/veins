@@ -1033,7 +1033,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 |===
 | Command | Description
 
-| `vn init [--git-import <path>]` | Create a repository, optionally importing an existing git repo.
+| `vn init [path] [-git-import:<gitdir>]` | Create a repository, optionally importing an existing git repo.
 | `vn clone <url> [--blobs head\|none\|all]` | Clone via the native protocol.
 | `vn status` | Working-copy changes, conflicts, files needing regeneration.
 | `vn log [-r <revset>]` | Show history, flagging conflicted and divergent changes.
@@ -1049,7 +1049,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
 | `vn bookmark set\|list\|delete`, `vn tag` | Manage named pointers.
 | `vn fetch`, `vn push` | Native protocol.
-| `vn git import`, `vn git export`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
+| `vn git import [-source:<gitdir>] [path]`, `vn git export`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
 | `vn serve --stdio <repo>`, `vn serve --listen <addr:port> --root <dir> ...` | Run the native server over stdio or TLS.
 | `vn key generate\|list\|show\|import` | Manage client keys.
 | `vn access add\|list\|remove\|anonymous` | Manage a served repository's access file (server side, local only).

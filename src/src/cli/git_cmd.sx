@@ -1,6 +1,7 @@
 /// `vn git`: the git bridge. M1 provides `import`.
 
 val str    = use("std/string")
+val bytes  = use("../core/bytes.sx")
 val stdio  = use("std/stdio")
 val layout = use("../store/layout.sx")
 val mirror = use("../git/mirror.sx")
@@ -32,21 +33,22 @@ fn run_import(args: list[ref u8], start: usize) i32 = trust {
     for i < @len(args) {
         val arg_opt = @get(args, i)
         if arg_opt is some a {
-            val av: str.StringView = str.from_cstr(a)
-            if @strcmp(av.ptr, c"--source") == 0 {
-                if i + 1 >= @len(args) {
-                    stdio.eprint("vn: --source requires a path\n", {})
+            val av: bytes.Bytes = bytes.from_cstr(a)
+            val prefix: bytes.Bytes = bytes.bytes(c"-source:", 8)
+            if bytes.Bytes.starts_with(av, prefix) {
+                if av.len == 8 {
+                    stdio.eprint("vn: -source: requires a path\n", {})
                     return 1
                 }
-                val src_opt = @get(args, i + 1)
-                if src_opt is some s {
-                    source = some str.from_cstr(s)
-                }
-                i = i + 2
+                val value: bytes.Bytes = bytes.Bytes.slice(av, 8, av.len)
+                source = some str.view(value.ptr, value.len as i64)
+            } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
             } else {
-                repo_path = av
-                i++
+                repo_path = str.from_cstr(a)
             }
+            i++
         } else {
             i++
         }
