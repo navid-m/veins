@@ -525,7 +525,7 @@ pub fn run() i32 = trust {
     test_chunker()
     test_fuzz()
 
-    val path: ref u8 = @fmtalloc("/tmp/opencode/vein-selftest-{d}", {time.unix_now_micros()})
+    val path: ref u8 = @fmtalloc("/tmp/vein-selftest-{d}", {time.unix_now_micros()})
     val repo_r = layout.init(str.from_cstr(path))
     val repo: mut layout.Repo = layout.Repo{root: bytes.empty()}
     match repo_r {
