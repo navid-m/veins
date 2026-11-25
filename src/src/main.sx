@@ -13,7 +13,7 @@ fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = {
 }
 
 fn usage() void = trust {
-    stdio.puts("vein - content-addressed version control")
+    stdio.puts("vein is a tool for managing source code")
     stdio.puts("")
     stdio.puts("usage: vn <command> [arguments]")
     stdio.puts("")
