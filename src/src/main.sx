@@ -9,28 +9,13 @@ val fsck_cmd     = use("cli/fsck_cmd.sx")
 val selftest_cmd = use("cli/selftest_cmd.sx")
 val git_cmd      = use("cli/git_cmd.sx")
 val checkout_cmd = use("cli/checkout_cmd.sx")
+val help_cmd     = use("cli/help_cmd.sx")
 
 fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = {
     if a == none {
         return false
     }
     return bytes.Bytes.eql(bytes.from_cstr(a), bytes.bytes(text, len))
-}
-
-fn usage() void = trust {
-    stdio.puts("vein is a tool for managing source code")
-    stdio.puts("")
-    stdio.puts("usage: vn <command> [arguments]")
-    stdio.puts("")
-    stdio.puts("commands:")
-    stdio.puts("  init [path] [-git-import:<gitdir>]")
-    stdio.puts("                       create a repository, optionally importing git")
-    stdio.puts("  git import [-source:<gitdir>] [path]")
-    stdio.puts("                       import reachable git commits and refs")
-    stdio.puts("  checkout [rev]       write a revision into the working directory")
-    stdio.puts("  fsck [path] [-v]     verify pack, index, object, and op-log integrity")
-    stdio.puts("  self-test            run the format self-tests")
-    stdio.puts("  version              print version information")
 }
 
 fn run_init(args: list[ref u8], start: usize) i32 = trust {
@@ -84,7 +69,7 @@ fn run_fsck(args: list[ref u8], start: usize) i32 = trust {
 pub fn main() i32 = trust {
     val args: list[ref u8] = @args()
     if @len(args) < 2 {
-        usage()
+        help_cmd.usage()
         return 1
     }
     val cmd_opt = @get(args, 1)
@@ -94,7 +79,7 @@ pub fn main() i32 = trust {
             cmd = c
         }
         none => {
-            usage()
+            help_cmd.usage()
             return 1
         }
     }
@@ -118,12 +103,11 @@ pub fn main() i32 = trust {
         stdio.puts("vn 0.0.1 (vein-store 1)")
         return 0
     }
-    if cmd_is(cmd, c"help", 4) || cmd_is(cmd, c"--help", 6) {
-        usage()
-        return 0
+    if cmd_is(cmd, c"help", 4) || cmd_is(cmd, c"--help", 6) || cmd_is(cmd, c"-h", 2) {
+        return help_cmd.run(args, 2)
     }
 
     stdio.eprint("vn: unknown command: {s}\n", {str.from_cstr(cmd)})
-    usage()
+    help_cmd.usage()
     return 1
 }

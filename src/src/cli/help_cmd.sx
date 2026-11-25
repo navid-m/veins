@@ -1,0 +1,161 @@
+/// `vn help`: show usage for the program or one of its commands.
+
+val str   = use("std/string")
+val stdio = use("std/stdio")
+
+fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = trust {
+    return str.eql(str.from_cstr(a), str.view(text, len as i64))
+}
+
+pub fn usage() void = trust {
+    stdio.puts("vein is a tool for managing source code")
+    stdio.puts("")
+    stdio.puts("commands:")
+    stdio.puts("  init       create a repository")
+    stdio.puts("  git        import from git")
+    stdio.puts("  checkout   write a revision into the working directory")
+    stdio.puts("  fsck       verify repository integrity")
+    stdio.puts("  self-test  run the format self-tests")
+    stdio.puts("  version    print version information")
+    stdio.puts("  help       show help for a command")
+    stdio.puts("")
+    stdio.puts("run 'vn help <command>' for details")
+}
+
+fn show_init() void = trust {
+    stdio.puts("usage: vn init [path] [-git-import:<gitdir>]")
+    stdio.puts("")
+    stdio.puts("create a vein repository, optionally importing an existing git repository")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [path]                    directory to create (default: .)")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -git-import:<gitdir>      import reachable commits and refs from <gitdir>")
+}
+
+fn show_git() void = trust {
+    stdio.puts("usage: vn git <subcommand> [arguments]")
+    stdio.puts("")
+    stdio.puts("git bridge commands:")
+    stdio.puts("  import [-source:<gitdir>] [path]")
+    stdio.puts("                            import reachable git commits and refs")
+    stdio.puts("")
+    stdio.puts("run 'vn help git <subcommand>' for details")
+}
+
+fn show_git_import() void = trust {
+    stdio.puts("usage: vn git import [-source:<gitdir>] [path]")
+    stdio.puts("")
+    stdio.puts("import commits and refs reachable from a git repository")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [path]                    vein repository (default: .)")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -source:<gitdir>          prepare the mirror from <gitdir> before importing")
+}
+
+fn show_checkout() void = trust {
+    stdio.puts("usage: vn checkout [rev]")
+    stdio.puts("")
+    stdio.puts("write a revision into the working directory")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [rev]                     revision to check out")
+}
+
+fn show_fsck() void = trust {
+    stdio.puts("usage: vn fsck [path] [-v]")
+    stdio.puts("")
+    stdio.puts("verify pack, index, object, and operation-log integrity")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [path]                    repository to check (default: .)")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -v, --verbose             print verbose output")
+}
+
+fn show_selftest() void = trust {
+    stdio.puts("usage: vn self-test")
+    stdio.puts("")
+    stdio.puts("run the format self-tests")
+}
+
+fn show_version() void = trust {
+    stdio.puts("usage: vn version")
+    stdio.puts("")
+    stdio.puts("print version information")
+}
+
+fn show_help() void = trust {
+    stdio.puts("usage: vn help [command]")
+    stdio.puts("")
+    stdio.puts("show help for the program or a command")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [command]                 command to describe")
+}
+
+pub fn run(args: list[ref u8], start: usize) i32 = trust {
+    if start >= @len(args) {
+        usage()
+        return 0
+    }
+    val cmd_opt = @get(args, start)
+    val cmd: mut ref u8 = none
+    match cmd_opt {
+        some c => {
+            cmd = c
+        }
+        none => {
+            usage()
+            return 0
+        }
+    }
+
+    if cmd_is(cmd, c"init", 4) {
+        show_init()
+        return 0
+    }
+    if cmd_is(cmd, c"git", 3) {
+        if start + 1 < @len(args) {
+            val sub_opt = @get(args, start + 1)
+            if sub_opt is some sub {
+                if cmd_is(sub, c"import", 6) {
+                    show_git_import()
+                    return 0
+                }
+                stdio.eprint("vn: unknown git subcommand: {s}\n", {str.from_cstr(sub)})
+                return 1
+            }
+        }
+        show_git()
+        return 0
+    }
+    if cmd_is(cmd, c"checkout", 8) {
+        show_checkout()
+        return 0
+    }
+    if cmd_is(cmd, c"fsck", 4) {
+        show_fsck()
+        return 0
+    }
+    if cmd_is(cmd, c"self-test", 9) {
+        show_selftest()
+        return 0
+    }
+    if cmd_is(cmd, c"version", 7) {
+        show_version()
+        return 0
+    }
+    if cmd_is(cmd, c"help", 4) {
+        show_help()
+        return 0
+    }
+
+    stdio.eprint("vn: unknown command: {s}\n", {str.from_cstr(cmd)})
+    usage()
+    return 1
+}
