@@ -10,6 +10,8 @@
 val gear  = use("gear.sx")
 val lists = use("../core/lists.sx")
 
+extern (C) fn vn_fastcdc_next(data: ref u8, len: usize, gear: ref u8) usize = "vn_fastcdc_next"
+
 pub val (
     MIN_SIZE: usize      = 16384
     AVG_SIZE: usize      = 65536
@@ -17,52 +19,13 @@ pub val (
     NORMALIZATION: usize = 2
 )
 
-val (
-    MASK_S: u64 = 0x3ffff
-    MASK_L: u64 = 0x3fff
-)
-
-fn gear_at(c: u8) u64 = inline trust {
-    return @load64(@ptradd(gear.GEAR_RAW, (c as i64) * 8)) as u64
-}
-
-fn min_usize(a: usize, b: usize) usize = {
-    if a < b {
-        return a
-    }
-    return b
-}
-
 /// Return the length of the next chunk at `data`, given that at least
 /// `len` bytes remain. The result is in `1..=min(len, MAX_SIZE)`.
 pub fn next_len(data: ref u8, len: usize) usize = trust {
     pre {
         progress: len > 0
     }
-    if len <= MIN_SIZE {
-        return len
-    }
-    val limit: usize = min_usize(len, MAX_SIZE)
-    val normal: usize = min_usize(AVG_SIZE, limit)
-    val fp: mut u64 = 0
-    val i: mut usize = MIN_SIZE
-    for i < normal {
-        val c: u8 = @load8(@ptradd(data, i as i64))
-        fp = (fp >> 1) + gear_at(c)
-        if (fp & MASK_S) == 0 {
-            return i + 1
-        }
-        i++
-    }
-    for i < limit {
-        val c2: u8 = @load8(@ptradd(data, i as i64))
-        fp = (fp >> 1) + gear_at(c2)
-        if (fp & MASK_L) == 0 {
-            return i + 1
-        }
-        i++
-    }
-    return limit
+    return vn_fastcdc_next(data, len, gear.GEAR_RAW)
 }
 
 /// Split a byte span into chunk lengths.

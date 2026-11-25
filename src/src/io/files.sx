@@ -122,7 +122,7 @@ pub fn read_all(p: str.StringView) option[bytes.Bytes] = {
             return none
         }
     }
-    if size < 0 || size > 1073741824 {
+    if size < 0 || size > 8589934592 {
         return none
     }
     if size == 0 {

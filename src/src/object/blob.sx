@@ -240,7 +240,9 @@ pub fn build(data: ref u8, len: usize) ref BlobBuild = trust {
         val body: bytes.Bytes = buf.Buf.view(b)
         val root: objid.Id = objid.object_id(types.BLOB, body)
         val owned: bytes.Bytes = bytes.Bytes.dup(body)
-        @append(objects, raw.raw(types.BLOB, owned))
+        val ro: mut ref raw.RawObject = raw.raw(types.BLOB, owned)
+        ro.id = root.ptr
+        @append(objects, ro)
         buf.Buf.free(b)
         return new_build(root.ptr, owned, objects)
     }
@@ -251,7 +253,9 @@ pub fn build(data: ref u8, len: usize) ref BlobBuild = trust {
         val n: usize = fastcdc.next_len(@ptradd(data, off as i64), len - off)
         val chunk: bytes.Bytes = bytes.Bytes.slice(bytes.bytes(data, len), off, off + n)
         val cid: objid.Id = objid.object_id(types.CHUNK, chunk)
-        @append(objects, raw.raw(types.CHUNK, bytes.Bytes.dup(chunk)))
+        val ro: mut ref raw.RawObject = raw.raw(types.CHUNK, bytes.Bytes.dup(chunk))
+        ro.id = cid.ptr
+        @append(objects, ro)
         @append(level, new_node(cid, n as u64))
         off = off + n
     }
@@ -272,7 +276,9 @@ pub fn build(data: ref u8, len: usize) ref BlobBuild = trust {
             val body: bytes.Bytes = buf.Buf.view(b)
             val nid: objid.Id = objid.object_id(types.BLOB, body)
             val owned: bytes.Bytes = bytes.Bytes.dup(body)
-            @append(objects, raw.raw(types.BLOB, owned))
+            val ro: mut ref raw.RawObject = raw.raw(types.BLOB, owned)
+            ro.id = nid.ptr
+            @append(objects, ro)
             @append(next, new_node(nid, sum_group(level, g)))
             last_body = owned
             buf.Buf.free(b)

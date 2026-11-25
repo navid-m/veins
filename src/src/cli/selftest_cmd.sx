@@ -265,8 +265,6 @@ fn test_chunker() void = trust {
         blob.root_id(built),
         c"34bb8e7c00665b61c882fe1cae0a51a44d6ad1719fd44a1b22c991ae6a3c24bc"
     )
-    val brp: mut ref void = built.root as ref void
-    @free(brp)
     blob.free_build(built)
     val p0: mut ref void = c0.ptr as ref void
     val p1: mut ref void = c1.ptr as ref void

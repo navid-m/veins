@@ -24,7 +24,7 @@ extern (C) fn ZSTD_decompress(
 ) usize = "ZSTD_decompress"
 extern (C) fn ZSTD_isError(code: usize) u32 = "ZSTD_isError"
 
-pub val DEFAULT_LEVEL: i32 = 3
+pub val DEFAULT_LEVEL: i32 = 1
 
 /// Compress `src`. Returns an empty span when compression fails or does not
 /// reduce the size.

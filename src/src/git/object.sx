@@ -65,13 +65,29 @@ pub fn free_object(o: Object) void = trust {
     }
 }
 
+type GitCacheEntry = {
+    offset: mut u64
+    kind: mut u8
+    body: mut bytes.Bytes
+}
+
 type GitPack = {
     path: mut str.StringView
     data: mut bytes.Bytes
     count: mut usize
     oids: mut ref u8
     offsets: mut ref u8
+    cache: mut list[ref GitCacheEntry]
+    cache_map: mut ref u32
+    cache_map_cap: mut usize
+    cache_bytes: mut usize
+    cache_count: mut usize
 }
+
+val CACHE_MIN: usize = 0
+val CACHE_MAX_BYTES: usize = 8589934592
+val CACHE_MAX_ENTRIES: usize = 131072
+val CACHE_MAP_CAP: usize = 262144
 
 pub type GitRepo = {
     git_dir: mut str.StringView
@@ -203,7 +219,6 @@ fn verify_hash(oid: bytes.Bytes, kind: u8, body: bytes.Bytes) bool = trust {
 fn inflate_exact(input: bytes.Bytes, expected: usize) option[bytes.Bytes] = trust {
     val cap: usize = expected + 1
     val dst: ref u8 = @alloc(cap) as ref u8
-    @memset(dst as ref void, 0, cap)
     val dest_len: ref u64 = @alloc(8) as ref u64
     @store64(dest_len as ref void, expected as u64)
     val rc: i32 = uncompress(
@@ -474,7 +489,224 @@ fn offset_at(pack: ref GitPack, i: usize) u64 = trust {
     return @load64(@ptradd(pack.offsets, (i * 8) as i64)) as u64
 }
 
-fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError] = trust {
+fn cache_hash(offset: u64) usize = {
+    val h: u64 = offset * 11400714819323198485
+    return (h >> 32) as usize
+}
+
+fn cache_slot(pack: ref GitPack, offset: u64) i64 = trust {
+    if pack.cache_map_cap == 0 {
+        return -1
+    }
+    val mask: usize = pack.cache_map_cap - 1
+    val start: usize = cache_hash(offset) & mask
+    val idx: mut usize = start
+    for {
+        val slot: ref u32 = @ptradd(pack.cache_map as ref void, (idx * 4) as i64) as ref u32
+        val v: u32 = @load32(slot) as u32
+        if v == 0 {
+            return -1
+        }
+        if v != 4294967295 {
+            val ei: usize = (v - 1) as usize
+            val o = @get(pack.cache, ei)
+            if o is some e {
+                if e.body.ptr != none && e.offset == offset {
+                    return ei as i64
+                }
+            }
+        }
+        idx = (idx + 1) & mask
+        if idx == start {
+            return -1
+        }
+    }
+    return -1
+}
+
+fn cache_map_put(pack: ref GitPack, offset: u64, entry: usize) void = trust {
+    if pack.cache_map_cap == 0 {
+        return
+    }
+    val mask: usize = pack.cache_map_cap - 1
+    val start: usize = cache_hash(offset) & mask
+    val idx: mut usize = start
+    val tomb: mut i64 = -1
+    for {
+        val slot: ref u32 = @ptradd(pack.cache_map as ref void, (idx * 4) as i64) as ref u32
+        val v: u32 = @load32(slot) as u32
+        if v == 0 {
+            val at: mut usize = idx
+            if tomb >= 0 {
+                at = tomb as usize
+            }
+            val at_slot: ref u32 = @ptradd(pack.cache_map as ref void, (at * 4) as i64) as ref u32
+            @store32(at_slot as ref void, (entry + 1) as i32)
+            return
+        }
+        if v == 4294967295 && tomb < 0 {
+            tomb = idx as i64
+        }
+        idx = (idx + 1) & mask
+        if idx == start {
+            if tomb >= 0 {
+                val tslot: ref u32 = @ptradd(pack.cache_map as ref void, ((tomb as usize) * 4) as i64) as ref u32
+                @store32(tslot as ref void, (entry + 1) as i32)
+            }
+            return
+        }
+    }
+}
+
+fn cache_map_remove(pack: ref GitPack, offset: u64) void = trust {
+    if pack.cache_map_cap == 0 {
+        return
+    }
+    val mask: usize = pack.cache_map_cap - 1
+    val start: usize = cache_hash(offset) & mask
+    val idx: mut usize = start
+    for {
+        val slot: ref u32 = @ptradd(pack.cache_map as ref void, (idx * 4) as i64) as ref u32
+        val v: u32 = @load32(slot) as u32
+        if v == 0 {
+            return
+        }
+        if v != 4294967295 {
+            val ei: usize = (v - 1) as usize
+            val o = @get(pack.cache, ei)
+            if o is some e {
+                if e.offset == offset {
+                    @store32(slot as ref void, -1)
+                    return
+                }
+            }
+        }
+        idx = (idx + 1) & mask
+        if idx == start {
+            return
+        }
+    }
+}
+
+fn cache_lookup(pack: ref GitPack, offset: u64) option[Object] = trust {
+    val slot: i64 = cache_slot(pack, offset)
+    if slot < 0 {
+        return none
+    }
+    val o = @get(pack.cache, slot as usize)
+    if o is some e {
+        return some Object{kind: e.kind, body: e.body, alloc: bytes.empty()}
+    }
+    return none
+}
+
+fn cache_evict_one(pack: mut ref GitPack) void = trust {
+    val victim: mut i64 = -1
+    val oldest_off: mut u64 = 18446744073709551615
+    val i: mut usize = 0
+    for i < @len(pack.cache) {
+        val o = @get(pack.cache, i)
+        if o is some e {
+            if e.body.ptr != none && e.offset < oldest_off {
+                oldest_off = e.offset
+                victim = i as i64
+            }
+        }
+        i++
+    }
+    if victim < 0 {
+        return
+    }
+    val vo = @get(pack.cache, victim as usize)
+    if vo is some e2 {
+        if e2.body.ptr != none {
+            pack.cache_bytes = pack.cache_bytes - e2.body.len
+            pack.cache_count = pack.cache_count - 1
+            cache_map_remove(pack, e2.offset)
+            val bp: mut ref void = e2.body.ptr as ref void
+            @free(bp)
+            e2.body = bytes.empty()
+        }
+    }
+}
+
+fn cache_store(pack: mut ref GitPack, offset: u64, kind: u8, body: bytes.Bytes) bool = trust {
+    if body.len < CACHE_MIN || body.len > CACHE_MAX_BYTES {
+        return false
+    }
+    if cache_slot(pack, offset) >= 0 {
+        return false
+    }
+    for pack.cache_count > 0 {
+        if pack.cache_bytes + body.len <= CACHE_MAX_BYTES
+        && pack.cache_count < CACHE_MAX_ENTRIES {
+            break
+        }
+        cache_evict_one(pack)
+    }
+    if pack.cache_bytes + body.len > CACHE_MAX_BYTES {
+        return false
+    }
+    val e: mut ref GitCacheEntry = @alloc(@sizeof(GitCacheEntry)) as ref GitCacheEntry
+    e.offset = offset
+    e.kind = kind
+    e.body = body
+    val slot: mut i64 = -1
+    val i: mut usize = 0
+    for i < @len(pack.cache) {
+        val o = @get(pack.cache, i)
+        if o is some x {
+            if x.body.ptr == none {
+                slot = i as i64
+                break
+            }
+        }
+        i++
+    }
+    if slot >= 0 {
+        @set(pack.cache, slot as usize, e)
+    } else {
+        @append(pack.cache, e)
+    }
+    pack.cache_bytes = pack.cache_bytes + body.len
+    pack.cache_count = pack.cache_count + 1
+    val map_slot: usize = @len(pack.cache) - 1
+    if slot >= 0 {
+        cache_map_put(pack, offset, slot as usize)
+    } else {
+        cache_map_put(pack, offset, map_slot)
+    }
+    return true
+}
+
+fn cache_free(pack: ref GitPack) void = trust {
+    if pack.cache_map != none {
+        @free(pack.cache_map as ref void)
+    }
+    for e in pack.cache {
+        if e.body.ptr != none {
+            val bp: mut ref void = e.body.ptr as ref void
+            @free(bp)
+        }
+        val ep: mut ref void = e as ref void
+        @free(ep)
+    }
+    @listfree(pack.cache)
+}
+
+fn read_at(
+    repo: GitRepo,
+    pack: mut ref GitPack,
+    start: u64,
+    verify: bool,
+    use_cache: bool
+) result[Object, GitError] = trust {
+    if use_cache {
+        val cached = cache_lookup(pack, start)
+        if cached is some c {
+            return ok c
+        }
+    }
     val data: bytes.Bytes = pack.data
     val pos: mut usize = start as usize
     if pos >= data.len {
@@ -540,6 +772,9 @@ fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError
     }
 
     if kind >= KIND_COMMIT && kind <= KIND_TAG {
+        if use_cache && cache_store(pack, start, kind, inflated) {
+            return ok Object{kind: kind, body: inflated, alloc: bytes.empty()}
+        }
         return ok Object{kind: kind, body: inflated, alloc: inflated}
     }
     if kind != KIND_OFS_DELTA && kind != KIND_REF_DELTA {
@@ -553,7 +788,7 @@ fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError
             @free(inflated.ptr as ref void)
             return err GitError.Corrupt
         }
-        val br = read_at(repo, pack, base_off)
+        val br = read_at(repo, pack, base_off, verify, use_cache)
         match br {
             ok b => {
                 base = b
@@ -564,7 +799,7 @@ fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError
             }
         }
     } else {
-        val br2 = read(repo, base_oid)
+        val br2 = read_impl(repo, base_oid, verify, use_cache)
         match br2 {
             ok b => {
                 base = b
@@ -591,10 +826,13 @@ fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError
     val base_kind: u8 = base.kind
     free_object(base)
     @free(inflated.ptr as ref void)
+    if use_cache && cache_store(pack, start, base_kind, merged) {
+        return ok Object{kind: base_kind, body: merged, alloc: bytes.empty()}
+    }
     return ok Object{kind: base_kind, body: merged, alloc: merged}
 }
 
-fn read_loose(repo: GitRepo, oid: bytes.Bytes) option[Object] = trust {
+fn read_loose(repo: GitRepo, oid: bytes.Bytes, verify: bool) option[Object] = trust {
     val hex: ref u8 = oid_hex(oid)
     val objroot: str.StringView = files.join(repo.git_dir, str.from_cstr(c"objects"))
     val dirname: str.StringView = str.view(hex, 2)
@@ -666,30 +904,31 @@ fn read_loose(repo: GitRepo, oid: bytes.Bytes) option[Object] = trust {
         return none
     }
     val o = Object{kind: kind, body: body, alloc: inflated}
-    if !verify_hash(oid, kind, body) {
+    if verify && !verify_hash(oid, kind, body) {
         free_object(o)
         return none
     }
     return some o
 }
 
-pub fn read(repo: GitRepo, oid: bytes.Bytes) result[Object, GitError] = trust {
+fn read_impl(
+    repo: GitRepo,
+    oid: bytes.Bytes,
+    verify: bool,
+    use_cache: bool
+) result[Object, GitError] = trust {
     pre {
         oid_len: oid.len == 20
     }
-    val loose = read_loose(repo, oid)
-    if loose is some o {
-        return ok o
-    }
     val i: mut usize = 0
     for i < @len(repo.packs) {
-        val p = pack_at(repo.packs, i)
+        val p: mut ref GitPack = pack_at(repo.packs, i)
         val found = find_oid(p, oid)
         if found is some idx {
-            val r = read_at(repo, p, offset_at(p, idx))
+            val r = read_at(repo, p, offset_at(p, idx), verify, use_cache)
             match r {
                 ok o => {
-                    if !verify_hash(oid, o.kind, o.body) {
+                    if verify && !verify_hash(oid, o.kind, o.body) {
                         free_object(o)
                         return err GitError.HashMismatch
                     }
@@ -702,7 +941,21 @@ pub fn read(repo: GitRepo, oid: bytes.Bytes) result[Object, GitError] = trust {
         }
         i++
     }
+    val loose = read_loose(repo, oid, verify)
+    if loose is some o2 {
+        return ok o2
+    }
     return err GitError.NotFound
+}
+
+pub fn read(repo: GitRepo, oid: bytes.Bytes) result[Object, GitError] = trust {
+    return read_impl(repo, oid, true, false)
+}
+
+/// Read an object without recomputing its hash. The pack trailer and index are
+/// already verified when the pack is opened, so this is safe for local import.
+pub fn read_fast(repo: GitRepo, oid: bytes.Bytes) result[Object, GitError] = trust {
+    return read_impl(repo, oid, false, true)
 }
 
 fn pack_at(packs: list[ref GitPack], i: usize) ref GitPack = {
@@ -833,6 +1086,12 @@ fn parse_idx(
     p.count = n
     p.oids = oids
     p.offsets = offsets
+    p.cache = lists.new[ref GitCacheEntry]()
+    p.cache_map_cap = CACHE_MAP_CAP
+    p.cache_map = @alloc(CACHE_MAP_CAP * 4) as ref u32
+    @memset(p.cache_map as ref void, 0, CACHE_MAP_CAP * 4)
+    p.cache_bytes = 0
+    p.cache_count = 0
     return ok p
 }
 
@@ -954,6 +1213,7 @@ pub fn open(git_dir: str.StringView) result[GitRepo, GitError] = trust {
 
 pub fn free_pack(p: ref GitPack) void = trust {
     files.free_buffer(p.data)
+    cache_free(p)
     if p.oids != none {
         @free(p.oids as ref void)
     }

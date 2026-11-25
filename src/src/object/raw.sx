@@ -6,12 +6,14 @@ val lists = use("../core/lists.sx")
 pub type RawObject = {
     type_byte: mut u8
     body: mut bytes.Bytes
+    id: mut ref u8
 }
 
 pub fn raw(type_byte: u8, body: bytes.Bytes) ref RawObject = {
     val o: mut ref RawObject = @alloc(@sizeof(RawObject)) as ref RawObject
     o.type_byte = type_byte
     o.body = body
+    o.id = none
     return o
 }
 
@@ -20,6 +22,10 @@ pub fn free_objects(objects: list[ref RawObject]) void = {
         if o.body.ptr != none {
             val body_ptr: mut ref void = o.body.ptr as ref void
             trust @free(body_ptr)
+        }
+        if o.id != none {
+            val id_ptr: mut ref void = o.id as ref void
+            trust @free(id_ptr)
         }
         val obj_ptr: mut ref void = o as ref void
         trust @free(obj_ptr)

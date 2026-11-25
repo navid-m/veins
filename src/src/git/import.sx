@@ -62,6 +62,9 @@ type ImportCtx = {
     new_trees: mut usize
     new_blobs: mut usize
     writer: mut ref writer.Writer
+    time_read: mut i64
+    time_chunk: mut i64
+    time_write: mut i64
 }
 
 fn put_usize(map: mut oidmap.OidMap, oid: bytes.Bytes, value: usize) void = trust {
@@ -122,7 +125,7 @@ fn derive_change_id(oid: bytes.Bytes) objid.ChangeId = trust {
 fn peel_to_commit(git: object.GitRepo, start: bytes.Bytes) option[bytes.Bytes] = trust {
     val current: mut bytes.Bytes = bytes.Bytes.dup(start)
     for {
-        val obj_opt = object.read(git, current)
+        val obj_opt = object.read_fast(git, current)
         val obj: mut object.Object = object.Object{
             kind: 0,
             body: bytes.empty(),
@@ -182,7 +185,10 @@ fn import_blob(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
     if existing is some id {
         return some dup_id(id)
     }
-    val obj_opt = object.read(ctx.git, oid)
+    val blob_t0: i64 = time.now_ns()
+    val obj_opt = object.read_fast(ctx.git, oid)
+    val blob_t1: i64 = time.now_ns()
+    ctx.time_read = ctx.time_read + (blob_t1 - blob_t0)
     val obj: mut object.Object = object.Object{kind: 0, body: bytes.empty(), alloc: bytes.empty()}
     match obj_opt {
         ok o => {
@@ -197,18 +203,31 @@ fn import_blob(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
         return none
     }
     val built: ref blob.BlobBuild = blob.build(obj.body.ptr, obj.body.len)
-    val root: objid.Id = blob.root_id(built)
+    val blob_t2: i64 = time.now_ns()
+    ctx.time_chunk = ctx.time_chunk + (blob_t2 - blob_t1)
+    val root: objid.Id = dup_id(blob.root_id(built))
     for ro in built.objects {
-        val _ = writer.add(ctx.writer, ro.type_byte, ro.body)
+        if ro.id != none {
+            val rid: objid.Id = objid.id(ro.id)
+            val _ = writer.add_known(ctx.writer, ro.type_byte, rid, ro.body)
+            val rip: mut ref void = ro.id as ref void
+            @free(rip)
+        } else {
+            val rid2: objid.Id = writer.add(ctx.writer, ro.type_byte, ro.body)
+            val rp2: mut ref void = rid2.ptr as ref void
+            @free(rp2)
+        }
         val rp: mut ref void = ro as ref void
         @free(rp)
     }
     @listfree(built.objects)
+    val blob_t3: i64 = time.now_ns()
+    ctx.time_write = ctx.time_write + (blob_t3 - blob_t2)
     put_id(ctx.blobs_map, oid, root)
     ctx.new_blobs++
     val out: objid.Id = dup_id(root)
-    val root_ptr: mut ref void = built.root as ref void
-    @free(root_ptr)
+    val rp3: mut ref void = root.ptr as ref void
+    @free(rp3)
     @free(built as ref void)
     object.free_object(obj)
     return some out
@@ -219,7 +238,7 @@ fn import_tree(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
     if existing is some id {
         return some dup_id(id)
     }
-    val obj_opt = object.read(ctx.git, oid)
+    val obj_opt = object.read_fast(ctx.git, oid)
     val obj: mut object.Object = object.Object{kind: 0, body: bytes.empty(), alloc: bytes.empty()}
     match obj_opt {
         ok o => {
@@ -632,6 +651,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
 
     val refset: refs.RefSet = refs.read(git.git_dir)
+    val timing_start: i64 = time.now_ns()
     val writer_opt = writer.open(repo)
     val wref: mut ref writer.Writer = none
     match writer_opt {
@@ -657,7 +677,10 @@ pub fn run(repo: layout.Repo) i32 = trust {
         new_commits: 0,
         new_trees: 0,
         new_blobs: 0,
-        writer: wref
+        writer: wref,
+        time_read: 0,
+        time_chunk: 0,
+        time_write: 0
     }
 
     val branches: mut list[ref ImportNamedTarget] = lists.new[ref ImportNamedTarget]()
@@ -703,7 +726,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
             continue
         }
         oidmap.put(seen, oid, bytes.empty())
-        val obj_opt = object.read(ctx.git, oid)
+        val obj_opt = object.read_fast(ctx.git, oid)
         val obj: mut object.Object = object.Object{
             kind: 0,
             body: bytes.empty(),
@@ -754,6 +777,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
     @listfree(stack)
     oidmap.free(seen)
+    val timing_collect: i64 = time.now_ns()
+    stdio.eprint("timing: collect {d} ms\n", {(timing_collect - timing_start) / 1000000})
 
     val n: usize = @len(records)
     val indegree: ref u32 = @alloc(n * 4 + 1) as ref u32
@@ -863,11 +888,19 @@ pub fn run(repo: layout.Repo) i32 = trust {
         return 1
     }
 
+    val timing_topo: i64 = time.now_ns()
+    stdio.eprint("timing: topo {d} ms\n", {(timing_topo - timing_collect) / 1000000})
     val build_failed: mut bool = false
-    // Import all trees and blobs reachable from the new commits.
+    // Import trees and blobs in topological order so git delta bases are read
+    // before the objects that depend on them.
     val ci: mut usize = 0
-    for ci < @len(records) {
-        val rec_opt4 = @get(records, ci)
+    for ci < @len(order) {
+        val idx_opt = @get(order, ci)
+        val tree_idx: mut usize = 0
+        if idx_opt is some tv {
+            tree_idx = tv
+        }
+        val rec_opt4 = @get(records, tree_idx)
         if rec_opt4 is some rec4 {
             val tr = import_tree(ctx, rec4.parsed.tree)
             if tr is none {
@@ -881,6 +914,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
         ci++
     }
+    val timing_trees: i64 = time.now_ns()
+    stdio.eprint("timing: trees {d} ms\n", {(timing_trees - timing_topo) / 1000000})
 
     val oi: mut usize = 0
     for oi < @len(order) {
@@ -963,6 +998,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
         oi++
     }
+    val timing_commits: i64 = time.now_ns()
+    stdio.eprint("timing: commits {d} ms\n", {(timing_commits - timing_trees) / 1000000})
     @listfree(order)
     for cl4 in children {
         @listfree(cl4)
@@ -1143,7 +1180,10 @@ pub fn run(repo: layout.Repo) i32 = trust {
         @free(up)
     }
 
+    stdio.eprint("timing: blob read {d} ms, chunk {d} ms, write {d} ms\n", {ctx.time_read / 1000000, ctx.time_chunk / 1000000, ctx.time_write / 1000000})
+    val timing_before_finish: i64 = time.now_ns()
     val wrote: bool = writer.finish(ctx.writer)
+    stdio.eprint("timing: state {d} ms, finish {d} ms\n", {(timing_before_finish - timing_commits) / 1000000, (time.now_ns() - timing_before_finish) / 1000000})
     if !wrote {
         stdio.eprint("vn: failed to write object pack\n", {})
         if old_encoded.ptr != none {
