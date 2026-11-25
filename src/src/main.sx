@@ -20,7 +20,7 @@ fn usage() void = trust {
     stdio.puts("commands:")
     stdio.puts("  init [path]          create a repository")
     stdio.puts("  fsck [path] [-v]     verify pack, index, object, and op-log integrity")
-    stdio.puts("  selftest             run the M0 format self-tests")
+    stdio.puts("  self-test            run the M0 format self-tests")
     stdio.puts("  version              print version information")
 }
 
@@ -75,7 +75,7 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"fsck", 4) {
         return run_fsck(args, 2)
     }
-    if cmd_is(cmd, c"selftest", 8) {
+    if cmd_is(cmd, c"self-test", 9) {
         return selftest_cmd.run()
     }
     if cmd_is(cmd, c"version", 7) || cmd_is(cmd, c"--version", 9) {

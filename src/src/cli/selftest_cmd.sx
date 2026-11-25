@@ -533,7 +533,7 @@ pub fn run() i32 = trust {
             repo = r
         }
         err e => {
-            stdio.eprint("selftest: cannot create repo ({d})\n", {e})
+            stdio.eprint("self-test: cannot create repo ({d})\n", {e})
             @free(path as ref void)
             return 1
         }
@@ -543,9 +543,9 @@ pub fn run() i32 = trust {
     layout.free_repo(repo)
     @free(path as ref void)
     if status != 0 {
-        stdio.eprint("selftest: fsck failed\n", {})
+        stdio.eprint("self-test: fsck failed\n", {})
         return 1
     }
-    stdio.puts("selftest: OK")
+    stdio.puts("self-test: OK")
     return 0
 }

@@ -6,7 +6,7 @@ This document publishes the format-version-1 test vectors for milestone M0:
 BLAKE3, canonical varints, FastCDC chunk boundaries, object IDs and bodies,
 and the pack/index container. They were generated with an independent Python
 implementation using the reference `blake3` package and are checked by
-`vn selftest`.
+`vn self-test`.
 
 Object IDs use the domain separator from the specification:
 
@@ -189,7 +189,7 @@ Full body hex:
 === Operation
 
 No parents; view above; start = end = 1700000000000 +0000; hostname `host`,
-username `alice`, description `selftest operation`; no tags.
+username `alice`, description `self-test operation`; no tags.
 
 [source,text]
 ----
@@ -250,6 +250,6 @@ reproducing 1136 bytes here, the published checks are:
 
 == Verification
 
-`vn selftest` checks every vector in this document, including the exact pack
+`vn self-test` checks every vector in this document, including the exact pack
 bytes and the index checksum, and then runs `vn fsck` on a repository
 constructed from the vectors.
