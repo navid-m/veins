@@ -33,7 +33,7 @@ fn fill_pattern(p: ref u8, n: usize, seed: usize) void = trust {
     for i < n {
         val v: u8 = ((i * 31 + seed * 17) % 251) as u8
         @store8(@ptradd(p, i as i64), v)
-        i = i + 1
+        i++
     }
 }
 
@@ -168,10 +168,10 @@ fn test_fuzz() void = trust {
             state = state ^ (state >> 7)
             state = state ^ (state << 17)
             @store8(@ptradd(data, j as i64), (state & 255) as u8)
-            j = j + 1
+            j++
         }
         fuzz_once(bytes.bytes(data, n))
-        i = i + 1
+        i++
     }
     @free(data as ref void)
 }
@@ -322,7 +322,7 @@ fn make_commit(repo: layout.Repo, root: objid.Id) objid.Id = {
     val i: mut usize = 0
     for i < 16 {
         trust @store8(@ptradd(change, i as i64), (i + 11) as u8)
-        i = i + 1
+        i++
     }
     val sig: prim.Sig = prim.Sig{
         name: bytes.bytes(c"Alice", 5),

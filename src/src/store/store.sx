@@ -98,7 +98,7 @@ pub fn find_handles(
                 return true
             }
         }
-        i = i + 1
+        i++
     }
     return false
 }
@@ -293,7 +293,7 @@ fn contains(hay: bytes.Bytes, needle: bytes.Bytes) bool = {
         if bytes.Bytes.eql(bytes.Bytes.slice(hay, i, i + needle.len), needle) {
             return true
         }
-        i = i + 1
+        i++
     }
     return false
 }

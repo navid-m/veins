@@ -93,7 +93,7 @@ pub fn decode(
         }
         prev = v
         last = v
-        i = i + 1
+        i++
     }
 
     val base: usize = 1032 + 64
@@ -153,7 +153,7 @@ pub fn decode(
         val slot: ref u32 = trust @ptradd(counts as ref void, (first as i64) * 4) as ref u32
         val c0: u32 = @load32(slot) as u32
         @store32(slot, (c0 + 1) as i32)
-        j = j + 1
+        j++
     }
     val running: mut u32 = 0
     val k: mut usize = 0
@@ -165,7 +165,7 @@ pub fn decode(
             trust @free(counts as ref void)
             return err derr.fail(derr.ErrorKind.Corrupt, 8 + k * 4)
         }
-        k = k + 1
+        k++
     }
     trust @free(counts as ref void)
 
@@ -200,7 +200,7 @@ pub fn encode(recs: list[ref records.RecordMeta], pack_trailer: bytes.Bytes) byt
         val slot2: ref u32 = trust @ptradd(counts as ref void, (k as i64) * 4) as ref u32
         running = running + (@load32(slot2) as u32)
         buf.Buf.put_u32_le(b, running)
-        k = k + 1
+        k++
     }
     for r in recs {
         buf.Buf.put_id(b, r.id.ptr)

@@ -139,7 +139,7 @@ pub fn decode(body: bytes.Bytes) result[ref Blob, derr.DecodeError] = {
         }
         total = next_total
         @append(b.entries, new_entry(objid.id(cid), length))
-        i = i + 1
+        i++
     }
     reader.Reader.finish(r)?
     return ok b
@@ -184,7 +184,7 @@ fn group_nodes(nodes: list[ref NodeRef]) list[ref Group] = {
             @append(out, new_group(start, current))
             start = i + 1
         }
-        i = i + 1
+        i++
     }
     return out
 }
@@ -198,7 +198,7 @@ fn build_node_body(nodes: list[ref NodeRef], group: ref Group, form: u8) buf.Buf
         val node = node_at(nodes, group.start + i)
         buf.Buf.put_id(b, node.id)
         buf.Buf.put_varint(b, node.length)
-        i = i + 1
+        i++
     }
     return b
 }
@@ -208,7 +208,7 @@ fn sum_group(nodes: list[ref NodeRef], group: ref Group) u64 = {
     val i: mut usize = 0
     for i < group.count {
         total = total + node_at(nodes, group.start + i).length
-        i = i + 1
+        i++
     }
     return total
 }

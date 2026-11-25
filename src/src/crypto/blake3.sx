@@ -115,7 +115,7 @@ fn compress_into(
         g(out, 1, 6, 11, 12, block_word(block, msg_word(r, 10)), block_word(block, msg_word(r, 11)))
         g(out, 2, 7, 8, 13, block_word(block, msg_word(r, 12)), block_word(block, msg_word(r, 13)))
         g(out, 3, 4, 9, 14, block_word(block, msg_word(r, 14)), block_word(block, msg_word(r, 15)))
-        r = r + 1
+        r++
     }
 
     val i: mut usize = 0
@@ -124,7 +124,7 @@ fn compress_into(
         val hi: u64 = ldw(out, i + 8)
         stw(out, i, mask32(lo ^ hi))
         stw(out, i + 8, mask32(hi ^ ldw(cv, i)))
-        i = i + 1
+        i++
     }
 }
 
@@ -132,7 +132,7 @@ fn copy_words(dst: ref u64, src: ref u64, n: usize) void = trust {
     val i: mut usize = 0
     for i < n {
         stw(dst, i, ldw(src, i))
-        i = i + 1
+        i++
     }
 }
 
@@ -188,7 +188,7 @@ fn chunk_finalize(
         }
         compress_into(out_cv, blk, counter, 64, cf, state)
         copy_words(out_cv, state, 8)
-        i = i + 1
+        i++
     }
 
     @memset(out_block, 0, 64)
@@ -216,7 +216,7 @@ fn parent_output(left: ref u64, right: ref u64, out_cv: ref u64, out_block: ref 
     for i < 8 {
         @store32(@ptradd(out_block as ref void, (i * 4) as i64), ldw(left, i) as i32)
         @store32(@ptradd(out_block as ref void, ((i + 8) * 4) as i64), ldw(right, i) as i32)
-        i = i + 1
+        i++
     }
 }
 
@@ -267,7 +267,7 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
         val total_so_far: mut u64 = i + 1
         for mask32(total_so_far & 1) == 0 {
             pop_cv(stack, depth - 1, left)
-            depth = depth - 1
+            depth--
             parent_output(left, new_cv, out_cv, out_block)
             @store64(out_flags, PARENT)
             @store64(out_counter, 0)
@@ -276,8 +276,8 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
             total_so_far = total_so_far >> 1
         }
         push_cv(stack, depth, new_cv)
-        depth = depth + 1
-        i = i + 1
+        depth++
+        i++
     }
 
     val last_off: usize = (i as usize) * 1024
@@ -295,7 +295,7 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
 
     for depth > 0 {
         pop_cv(stack, depth - 1, left)
-        depth = depth - 1
+        depth--
         output_cv(
             out_cv,
             out_block,
@@ -324,7 +324,7 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
         val word: u64 = ldw(scratch, j / 4)
         val byte: u8 = ((word >> ((j % 4) * 8)) & 255) as u8
         @store8(@ptradd(out, j as i64), byte)
-        j = j + 1
+        j++
     }
 
     @free(stack as ref void)

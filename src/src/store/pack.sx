@@ -217,7 +217,7 @@ pub fn decode(data: bytes.Bytes) result[ref Pack, derr.DecodeError] = trust {
         @store64(@ptradd(stored_lens, (i * 8) as i64), stored_len)
         @store64(@ptradd(data_offs, (i * 8) as i64), reader.Reader.offset(r) as u64)
         val _ = reader.Reader.read_raw(r, stored_len as usize)?
-        i = i + 1
+        i++
     }
     if reader.Reader.offset(r) != body_end {
         return err derr.fail(derr.ErrorKind.TrailingBytes, reader.Reader.offset(r))

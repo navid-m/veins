@@ -70,7 +70,7 @@ fn read_values(
     val i: mut usize = 0
     for i < n {
         @append(out, read_value(r)?)
-        i = i + 1
+        i++
     }
     return ok out
 }

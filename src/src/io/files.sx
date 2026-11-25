@@ -87,7 +87,7 @@ pub fn basename(p: str.StringView) str.StringView = {
         if c == 47 {
             return trust str.slice(p, i + 1, p.len)
         }
-        i = i - 1
+        i--
     }
     return p
 }
@@ -209,7 +209,7 @@ pub fn name_ends_with(name: ref u8, suffix: ref u8) bool = {
         if a != b {
             return false
         }
-        i = i + 1
+        i++
     }
     return true
 }

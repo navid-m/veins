@@ -59,7 +59,7 @@ pub fn (Bytes) cmp(a: self, b: Bytes) i64 = {
         if ca > cb {
             return 1
         }
-        i = i + 1
+        i++
     }
     if a.len < b.len {
         return -1
@@ -86,7 +86,7 @@ pub fn (Bytes) eql_ascii_ci(a: self, b: Bytes) bool = {
         if ca != cb {
             return false
         }
-        i = i + 1
+        i++
     }
     return true
 }
@@ -135,7 +135,7 @@ pub fn (Bytes) starts_with(b: self, prefix: Bytes) bool = {
         if trust @load8(@ptradd(b.ptr, i as i64)) != trust @load8(@ptradd(prefix.ptr, i as i64)) {
             return false
         }
-        i = i + 1
+        i++
     }
     return true
 }
