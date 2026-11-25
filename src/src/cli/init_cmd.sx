@@ -1,19 +1,37 @@
-/// `vn init`: create the on-disk repository skeleton.
+/// `vn init`: create the on-disk repository skeleton and optionally import git.
 
 val str    = use("std/string")
 val stdio  = use("std/stdio")
 val layout = use("../store/layout.sx")
+val mirror = use("../git/mirror.sx")
+val import = use("../git/import.sx")
 
-pub fn run(path: str.StringView) i32 = {
+pub fn run(path: str.StringView, source: option[str.StringView]) i32 = trust {
     val result = layout.init(path)
     match result {
         ok repo => {
-            trust stdio.print("initialized vein repository at {s}\n", {layout.root_view(repo)})
+            stdio.print("initialized vein repository at {s}\n", {layout.root_view(repo)})
+            val mut_source = source
+            match mut_source {
+                some src => {
+                    val prepared: i32 = mirror.prepare(repo, src)
+                    if prepared != 0 {
+                        stdio.eprint("vn: cannot prepare git mirror (code {d})\n", {prepared})
+                        layout.free_repo(repo)
+                        return 1
+                    }
+                    val status: i32 = import.run(repo)
+                    layout.free_repo(repo)
+                    return status
+                }
+                none => {
+                }
+            }
             layout.free_repo(repo)
             return 0
         }
         err code => {
-            trust stdio.eprint("vn: init failed with code {d}\n", {code})
+            stdio.eprint("vn: init failed with code {d}\n", {code})
             return 1
         }
     }

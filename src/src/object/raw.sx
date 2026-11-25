@@ -17,7 +17,7 @@ pub fn raw(type_byte: u8, body: bytes.Bytes) ref RawObject = {
 
 pub fn free_objects(objects: list[ref RawObject]) void = {
     for o in objects {
-        if o.type_byte != 1 {
+        if o.body.ptr != none {
             val body_ptr: mut ref void = o.body.ptr as ref void
             trust @free(body_ptr)
         }

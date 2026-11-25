@@ -44,6 +44,11 @@ fn write_all_fd(fd: i32, data: bytes.Bytes) bool = trust {
     return true
 }
 
+/// Write all of `data` to an already-open descriptor.
+pub fn write_fd_all(fd: i32, data: bytes.Bytes) bool = trust {
+    return write_all_fd(fd, data)
+}
+
 fn sync_dir(dir: str.StringView) bool = {
     val z: str.ZString = zstr(dir)
     if z.ptr == none {

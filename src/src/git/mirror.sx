@@ -1,0 +1,155 @@
+/// Prepare the `.vein/git` mirror from an existing git repository.
+
+val str    = use("std/string")
+val bytes  = use("../core/bytes.sx")
+val layout = use("../store/layout.sx")
+val files  = use("../io/files.sx")
+
+extern (C) fn c_link(oldpath: ref u8, newpath: ref u8) i32 = "link"
+
+fn has_git_dir(path: str.StringView) bool = {
+    val marker: str.StringView = files.join(path, str.from_cstr(c".git"))
+    val dir: bool = files.exists_dir(marker)
+    files.free_path(marker)
+    return dir
+}
+
+fn is_bare(path: str.StringView) bool = {
+    val head: str.StringView = files.join(path, str.from_cstr(c"HEAD"))
+    val objects: str.StringView = files.join(path, str.from_cstr(c"objects"))
+    val success: bool = files.exists_file(head) && files.exists_dir(objects)
+    files.free_path(head)
+    files.free_path(objects)
+    return success
+}
+
+fn gitdir_from_file(path: str.StringView) option[str.StringView] = {
+    val data_opt = files.read_all(path)
+    match data_opt {
+        some data => {
+            val prefix: bytes.Bytes = bytes.bytes(c"gitdir: ", 8)
+            if !bytes.Bytes.starts_with(data, prefix) {
+                files.free_buffer(data)
+                return none
+            }
+            val raw: bytes.Bytes = bytes.Bytes.slice(data, 8, data.len)
+            val end: mut usize = raw.len
+            for end > 0 && (bytes.Bytes.at(raw, end - 1) == 10 || bytes.Bytes.at(raw, end - 1) == 13) {
+                end--
+            }
+            val value: bytes.Bytes = bytes.Bytes.slice(raw, 0, end)
+            val view: str.StringView = str.view(value.ptr, value.len as i64)
+            val out: mut str.StringView = str.view(none, 0)
+            if view.len > 0 && trust @load8(view.ptr) == 47 {
+                out = files.with_suffix(view, str.view(none, 0))
+            } else {
+                val parent: str.StringView = files.basename(path)
+                val parent_path: str.StringView = str.view(path.ptr, path.len - parent.len)
+                out = files.join(parent_path, view)
+            }
+            files.free_buffer(data)
+            return some out
+        }
+        none => {
+            return none
+        }
+    }
+}
+
+/// Resolve a user-supplied path to the git directory it names.
+pub fn resolve_source(source: str.StringView) option[str.StringView] = {
+    if has_git_dir(source) {
+        val dotgit: str.StringView = files.join(source, str.from_cstr(c".git"))
+        if files.exists_dir(dotgit) {
+            return some dotgit
+        }
+        val from_file = gitdir_from_file(dotgit)
+        files.free_path(dotgit)
+        return from_file
+    }
+    if is_bare(source) {
+        return some files.with_suffix(source, str.view(none, 0))
+    }
+    return none
+}
+
+fn try_link(src: str.StringView, dst: str.StringView) bool = trust {
+    val s: ref u8 = src.ptr
+    val d: ref u8 = dst.ptr
+    return c_link(s, d) == 0
+}
+
+fn copy_file_fallback(src: str.StringView, dst: str.StringView) bool = {
+    val data_opt = files.read_all(src)
+    match data_opt {
+        some data => {
+            val wrote: bool = files.write_all(dst, data)
+            files.free_buffer(data)
+            return wrote
+        }
+        none => {
+            return false
+        }
+    }
+}
+
+fn copy_tree(src: str.StringView, dst: str.StringView) bool = trust {
+    if !files.exists_dir(dst) {
+        if !files.mkdir_all(dst) {
+            return false
+        }
+    }
+    val names: list[ref u8] = files.list_dir(src)
+    val failed: mut bool = false
+    for n in names {
+        val name: str.StringView = str.from_cstr(n)
+        val s: str.StringView = files.join(src, name)
+        val d: str.StringView = files.join(dst, name)
+        if files.exists_dir(s) {
+            if !copy_tree(s, d) {
+                failed = true
+            }
+        } elif files.exists_file(s) {
+            if !try_link(s, d) {
+                if !copy_file_fallback(s, d) {
+                    failed = true
+                }
+            }
+        }
+        files.free_path(s)
+        files.free_path(d)
+    }
+    files.free_names(names)
+    return !failed
+}
+
+/// Copy the source git directory into `.vein/git`. Existing mirrors are left
+/// untouched and treated as already prepared.
+pub fn prepare(repo: layout.Repo, source: str.StringView) i32 = trust {
+    val target: str.StringView = layout.git_dir(repo)
+    val head: str.StringView = files.join(target, str.from_cstr(c"HEAD"))
+    val already: bool = files.exists_file(head)
+    files.free_path(head)
+    if already {
+        files.free_path(target)
+        return 0
+    }
+    val src_opt = resolve_source(source)
+    val src: mut str.StringView = str.view(none, 0)
+    match src_opt {
+        some s => {
+            src = s
+        }
+        none => {
+            files.free_path(target)
+            return 2
+        }
+    }
+    val success: bool = copy_tree(src, target)
+    files.free_path(src)
+    files.free_path(target)
+    if success {
+        return 0
+    }
+    return 3
+}

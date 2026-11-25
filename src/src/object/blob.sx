@@ -251,7 +251,7 @@ pub fn build(data: ref u8, len: usize) ref BlobBuild = {
         val n: usize = fastcdc.next_len(trust @ptradd(data, off as i64), len - off)
         val chunk: bytes.Bytes = bytes.Bytes.slice(bytes.bytes(data, len), off, off + n)
         val cid: objid.Id = objid.object_id(types.CHUNK, chunk)
-        @append(objects, raw.raw(types.CHUNK, chunk))
+        @append(objects, raw.raw(types.CHUNK, bytes.Bytes.dup(chunk)))
         @append(level, new_node(cid, n as u64))
         off = off + n
     }

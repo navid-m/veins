@@ -1,0 +1,29 @@
+/// `vn checkout [rev]`: materialize a revision into the working directory.
+
+val str      = use("std/string")
+val stdio    = use("std/stdio")
+val bytes    = use("../core/bytes.sx")
+val layout   = use("../store/layout.sx")
+val checkout = use("../worktree/checkout.sx")
+
+pub fn run(args: list[ref u8], start: usize) i32 = trust {
+    val rev: mut bytes.Bytes = bytes.empty()
+    if start < @len(args) {
+        val r_opt = @get(args, start)
+        if r_opt is some r {
+            rev = bytes.from_cstr(r)
+        }
+    }
+    val repo_opt = layout.discover(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = checkout.run(repo, rev)
+            layout.free_repo(repo)
+            return status
+        }
+        none => {
+            stdio.eprint("vn: not a vein repository\n", {})
+            return 1
+        }
+    }
+}

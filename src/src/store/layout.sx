@@ -91,6 +91,22 @@ pub fn op_heads_dir(r: Repo) str.StringView = {
     return files.join(root_view(r), ".vein/op-heads")
 }
 
+pub fn git_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/git")
+}
+
+pub fn git_map_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/git-map")
+}
+
+pub fn raw_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/git-map/raw")
+}
+
+pub fn working_copy_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".vein/working-copy")
+}
+
 pub fn config_path(r: Repo) str.StringView = {
     return files.join(root_view(r), ".vein/config")
 }
@@ -147,6 +163,9 @@ fn ensure_layout(r: Repo) bool = {
         return false
     }
     if !mkdirs_under(r, ".vein/git-map") {
+        return false
+    }
+    if !mkdirs_under(r, ".vein/git-map/raw") {
         return false
     }
     if !mkdirs_under(r, ".vein/working-copy") {

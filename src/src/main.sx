@@ -1,9 +1,14 @@
+lib "z"
+lib "crypto"
+
 val stdio        = use("std/stdio")
 val str          = use("std/string")
 val bytes        = use("core/bytes.sx")
 val init_cmd     = use("cli/init_cmd.sx")
 val fsck_cmd     = use("cli/fsck_cmd.sx")
 val selftest_cmd = use("cli/selftest_cmd.sx")
+val git_cmd      = use("cli/git_cmd.sx")
+val checkout_cmd = use("cli/checkout_cmd.sx")
 
 fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = {
     if a == none {
@@ -18,19 +23,42 @@ fn usage() void = trust {
     stdio.puts("usage: vn <command> [arguments]")
     stdio.puts("")
     stdio.puts("commands:")
-    stdio.puts("  init [path]          create a repository")
+    stdio.puts("  init [path] [--git-import <gitdir>]")
+    stdio.puts("                       create a repository, optionally importing git")
+    stdio.puts("  git import [--source <gitdir>] [path]")
+    stdio.puts("                       import reachable git commits and refs")
+    stdio.puts("  checkout [rev]       write a revision into the working directory")
     stdio.puts("  fsck [path] [-v]     verify pack, index, object, and op-log integrity")
-    stdio.puts("  self-test            run the M0 format self-tests")
+    stdio.puts("  self-test            run the format self-tests")
     stdio.puts("  version              print version information")
 }
 
-fn run_init(args: list[ref u8], start: usize) i32 = {
-    val path_opt = @get(args, start)
+fn run_init(args: list[ref u8], start: usize) i32 = trust {
     val mut_path: mut str.StringView = str.from_cstr(c".")
-    if path_opt is some p {
-        mut_path = str.from_cstr(p)
+    val source: mut option[str.StringView] = none
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            if cmd_is(a, c"--git-import", 12) {
+                if i + 1 >= @len(args) {
+                    stdio.eprint("vn: --git-import requires a path\n", {})
+                    return 1
+                }
+                val s_opt = @get(args, i + 1)
+                if s_opt is some s {
+                    source = some str.from_cstr(s)
+                }
+                i = i + 2
+            } else {
+                mut_path = str.from_cstr(a)
+                i++
+            }
+        } else {
+            i++
+        }
     }
-    return init_cmd.run(mut_path)
+    return init_cmd.run(mut_path, source)
 }
 
 fn run_fsck(args: list[ref u8], start: usize) i32 = trust {
@@ -71,6 +99,12 @@ pub fn main() i32 = trust {
 
     if cmd_is(cmd, c"init", 4) {
         return run_init(args, 2)
+    }
+    if cmd_is(cmd, c"git", 3) {
+        return git_cmd.run(args, 2)
+    }
+    if cmd_is(cmd, c"checkout", 8) {
+        return checkout_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"fsck", 4) {
         return run_fsck(args, 2)

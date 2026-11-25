@@ -330,7 +330,7 @@ pub fn encode(objects: list[ref raw.RawObject]) PackOutput = {
         pack_bytes.len - 32,
         pack_bytes.len
     )
-    records.sort_by_id(metas)
+    trust records.sort_by_id(metas)
     val index_bytes: bytes.Bytes = index.encode(metas, pack_trailer)
 
     val name_hex: ref u8 = @alloc(65) as ref u8
