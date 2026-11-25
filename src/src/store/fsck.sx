@@ -1,24 +1,24 @@
 /// `vn fsck`: canonical-form, hash, referential-integrity, and op-log checks.
 
-val str = use("std/string")
-val stdio = use("std/stdio")
-val bytes = use("../core/bytes.sx")
-val lists = use("../core/lists.sx")
-val derr = use("../core/error.sx")
-val prim = use("../core/primitives.sx")
-val objid = use("../object/id.sx")
-val types = use("../object/types.sx")
-val blob = use("../object/blob.sx")
-val tree = use("../object/tree.sx")
-val conflict = use("../object/conflict.sx")
-val commit = use("../object/commit.sx")
+val str       = use("std/string")
+val stdio     = use("std/stdio")
+val bytes     = use("../core/bytes.sx")
+val lists     = use("../core/lists.sx")
+val derr      = use("../core/error.sx")
+val prim      = use("../core/primitives.sx")
+val objid     = use("../object/id.sx")
+val types     = use("../object/types.sx")
+val blob      = use("../object/blob.sx")
+val tree      = use("../object/tree.sx")
+val conflict  = use("../object/conflict.sx")
+val commit    = use("../object/commit.sx")
 val operation = use("../object/operation.sx")
-val view = use("../object/view.sx")
-val pack = use("pack.sx")
-val index = use("index.sx")
-val store = use("store.sx")
-val layout = use("layout.sx")
-val files = use("../io/files.sx")
+val view      = use("../object/view.sx")
+val pack      = use("pack.sx")
+val index     = use("index.sx")
+val store     = use("store.sx")
+val layout    = use("layout.sx")
+val files     = use("../io/files.sx")
 
 pub type Ctx = {
     repo: layout.Repo
@@ -135,7 +135,12 @@ fn check_ref(
     return true
 }
 
-fn check_blob(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, b: ref blob.Blob) void = trust {
+fn check_blob(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    b: ref blob.Blob
+) void = trust {
     if b.form == blob.FORM_INLINE {
         return
     }
@@ -148,7 +153,12 @@ fn check_blob(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringVie
     }
 }
 
-fn check_tree(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, t: ref tree.Tree) void = trust {
+fn check_tree(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    t: ref tree.Tree
+) void = trust {
     for e in t.entries {
         val expected: mut u8 = 0
         if e.kind == tree.KIND_FILE || e.kind == tree.KIND_EXECUTABLE || e.kind == tree.KIND_SYMLINK {
@@ -166,7 +176,12 @@ fn check_tree(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringVie
     }
 }
 
-fn check_conflict(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, c: ref conflict.Conflict) void = trust {
+fn check_conflict(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    c: ref conflict.Conflict
+) void = trust {
     for v in c.adds {
         val expected: u8 = expected_type(v.kind)
         if expected != 0 {
@@ -181,21 +196,36 @@ fn check_conflict(ctx: mut Ctx, handles: list[ref store.Handle], path: str.Strin
     }
 }
 
-fn check_commit(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, c: ref commit.Commit) void = trust {
+fn check_commit(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    c: ref commit.Commit
+) void = trust {
     for p in c.parents {
         val _ = check_ref(ctx, handles, path, p, types.COMMIT, "parent commit")
     }
     val _ = check_ref(ctx, handles, path, c.root_tree, types.TREE, "root tree")
 }
 
-fn check_operation(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, op: ref operation.Operation) void = trust {
+fn check_operation(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    op: ref operation.Operation
+) void = trust {
     for p in op.parents {
         val _ = check_ref(ctx, handles, path, p, types.OPERATION, "parent operation")
     }
     val _ = check_ref(ctx, handles, path, op.view, types.VIEW, "view")
 }
 
-fn check_view(ctx: mut Ctx, handles: list[ref store.Handle], path: str.StringView, v: ref view.View) void = trust {
+fn check_view(
+    ctx: mut Ctx,
+    handles: list[ref store.Handle],
+    path: str.StringView,
+    v: ref view.View
+) void = trust {
     for h in v.heads {
         val _ = check_ref(ctx, handles, path, h, types.COMMIT, "head commit")
     }
@@ -318,15 +348,28 @@ fn check_object(
     }
 }
 
-fn report_decode(ctx: mut Ctx, path: str.StringView, what: str.StringView, e: derr.DecodeError) void = {
-    val msg: ref u8 = trust @fmtalloc("invalid {s} at byte {d}: {s}", {what, e.offset, derr.ErrorKind.name(e.kind)})
+fn report_decode(
+    ctx: mut Ctx,
+    path: str.StringView,
+    what: str.StringView,
+    e: derr.DecodeError
+) void = {
+    val msg: ref u8 = trust @fmtalloc(
+        "invalid {s} at byte {d}: {s}",
+        {what, e.offset, derr.ErrorKind.name(e.kind)}
+    )
     report(ctx, path, str.from_cstr(msg))
     val p: mut ref void = msg as ref void
     trust @free(p)
 }
 
 /// Verify one pack/index pair and add the validated pair to the store.
-fn load_pack(ctx: mut Ctx, handles: mut list[ref store.Handle], dir: str.StringView, name: str.StringView) void = trust {
+fn load_pack(
+    ctx: mut Ctx,
+    handles: mut list[ref store.Handle],
+    dir: str.StringView,
+    name: str.StringView
+) void = trust {
     val pview: str.StringView = files.join(dir, name)
     val pdata_opt = files.read_all(pview)
     val pdata: mut bytes.Bytes = bytes.empty()
@@ -485,7 +528,14 @@ fn verify_objects(ctx: mut Ctx, handles: list[ref store.Handle]) void = trust {
         for j < h.pack.count {
             match pack.get(h.pack, j) {
                 ok body => {
-                    check_object(ctx, handles, h.path, pack.Pack.id_at(h.pack, j), pack.Pack.kind_at(h.pack, j), body)
+                    check_object(
+                        ctx,
+                        handles,
+                        h.path,
+                        pack.Pack.id_at(h.pack, j),
+                        pack.Pack.kind_at(h.pack, j),
+                        body
+                    )
                     val bp: mut ref void = body.ptr as ref void
                     if body.ptr != none {
                         @free(bp)

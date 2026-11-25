@@ -4,7 +4,7 @@
 /// API is safe to call from ordinary code.
 
 val bytes = use("bytes.sx")
-val prim = use("primitives.sx")
+val prim  = use("primitives.sx")
 
 val INITIAL_CAPACITY: usize = 64
 

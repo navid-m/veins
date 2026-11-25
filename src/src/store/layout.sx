@@ -1,8 +1,8 @@
 /// Repository layout and discovery.
 
-val str = use("std/string")
-val path = use("std/path")
-val fs = use("std/fs")
+val str   = use("std/string")
+val path  = use("std/path")
+val fs    = use("std/fs")
 val bytes = use("../core/bytes.sx")
 val files = use("../io/files.sx")
 

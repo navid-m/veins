@@ -1,8 +1,8 @@
-val stdio = use("std/stdio")
-val str = use("std/string")
-val bytes = use("core/bytes.sx")
-val init_cmd = use("cli/init_cmd.sx")
-val fsck_cmd = use("cli/fsck_cmd.sx")
+val stdio        = use("std/stdio")
+val str          = use("std/string")
+val bytes        = use("core/bytes.sx")
+val init_cmd     = use("cli/init_cmd.sx")
+val fsck_cmd     = use("cli/fsck_cmd.sx")
 val selftest_cmd = use("cli/selftest_cmd.sx")
 
 fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = {
@@ -27,12 +27,8 @@ fn usage() void = trust {
 fn run_init(args: list[ref u8], start: usize) i32 = {
     val path_opt = @get(args, start)
     val mut_path: mut str.StringView = str.from_cstr(c".")
-    match path_opt {
-        some p => {
-            mut_path = str.from_cstr(p)
-        }
-        none => {
-        }
+    if path_opt is some p {
+        mut_path = str.from_cstr(p)
     }
     return init_cmd.run(mut_path)
 }

@@ -1,18 +1,18 @@
 /// Pack files (`vpack`): immutable, independently compressed object records.
 
-val bytes = use("../core/bytes.sx")
-val buf = use("../core/buf.sx")
-val reader = use("../core/reader.sx")
-val derr = use("../core/error.sx")
-val prim = use("../core/primitives.sx")
-val lists = use("../core/lists.sx")
-val objid = use("../object/id.sx")
-val types = use("../object/types.sx")
-val raw = use("../object/raw.sx")
+val bytes   = use("../core/bytes.sx")
+val buf     = use("../core/buf.sx")
+val reader  = use("../core/reader.sx")
+val derr    = use("../core/error.sx")
+val prim    = use("../core/primitives.sx")
+val lists   = use("../core/lists.sx")
+val objid   = use("../object/id.sx")
+val types   = use("../object/types.sx")
+val raw     = use("../object/raw.sx")
 val records = use("records.sx")
-val index = use("index.sx")
-val zstd = use("zstd.sx")
-val b3 = use("../crypto/blake3.sx")
+val index   = use("index.sx")
+val zstd    = use("zstd.sx")
+val b3      = use("../crypto/blake3.sx")
 
 pub val PACK_FORMAT_VERSION: u32 = 1
 pub val PACK_HEADER_LEN: usize = 16
@@ -325,7 +325,11 @@ pub fn encode(objects: list[ref raw.RawObject]) PackOutput = {
     trust @free(digest as ref void)
 
     val pack_bytes: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
-    val pack_trailer: bytes.Bytes = bytes.Bytes.slice(pack_bytes, pack_bytes.len - 32, pack_bytes.len)
+    val pack_trailer: bytes.Bytes = bytes.Bytes.slice(
+        pack_bytes,
+        pack_bytes.len - 32,
+        pack_bytes.len
+    )
     records.sort_by_id(metas)
     val index_bytes: bytes.Bytes = index.encode(metas, pack_trailer)
 

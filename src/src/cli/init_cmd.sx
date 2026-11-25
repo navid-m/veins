@@ -1,7 +1,7 @@
 /// `vn init`: create the on-disk repository skeleton.
 
-val str = use("std/string")
-val stdio = use("std/stdio")
+val str    = use("std/string")
+val stdio  = use("std/stdio")
 val layout = use("../store/layout.sx")
 
 pub fn run(path: str.StringView) i32 = {

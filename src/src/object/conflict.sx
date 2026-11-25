@@ -1,12 +1,12 @@
 /// Conflict objects: a simplified signed sum of tree-entry values.
 
-val bytes = use("../core/bytes.sx")
-val buf = use("../core/buf.sx")
+val bytes  = use("../core/bytes.sx")
+val buf    = use("../core/buf.sx")
 val reader = use("../core/reader.sx")
-val derr = use("../core/error.sx")
-val prim = use("../core/primitives.sx")
-val lists = use("../core/lists.sx")
-val objid = use("id.sx")
+val derr   = use("../core/error.sx")
+val prim   = use("../core/primitives.sx")
+val lists  = use("../core/lists.sx")
+val objid  = use("id.sx")
 
 pub val VALUE_ABSENT: u8 = 0
 

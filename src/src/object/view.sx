@@ -1,12 +1,12 @@
 /// View objects: the user-visible state recorded by an operation.
 
-val bytes = use("../core/bytes.sx")
-val buf = use("../core/buf.sx")
+val bytes  = use("../core/bytes.sx")
+val buf    = use("../core/buf.sx")
 val reader = use("../core/reader.sx")
-val derr = use("../core/error.sx")
-val prim = use("../core/primitives.sx")
-val lists = use("../core/lists.sx")
-val objid = use("id.sx")
+val derr   = use("../core/error.sx")
+val prim   = use("../core/primitives.sx")
+val lists  = use("../core/lists.sx")
+val objid  = use("id.sx")
 
 pub type TargetSet = {
     adds: mut list[objid.Id]
@@ -230,7 +230,12 @@ fn read_tags(r: mut reader.Reader) result[list[ref TagRef], derr.DecodeError] = 
     return ok out
 }
 
-fn ref_cmp(remote_a: bytes.Bytes, name_a: bytes.Bytes, remote_b: bytes.Bytes, name_b: bytes.Bytes) i64 = {
+fn ref_cmp(
+    remote_a: bytes.Bytes,
+    name_a: bytes.Bytes,
+    remote_b: bytes.Bytes,
+    name_b: bytes.Bytes
+) i64 = {
     val c: i64 = bytes.Bytes.cmp(remote_a, remote_b)
     if c != 0 {
         return c

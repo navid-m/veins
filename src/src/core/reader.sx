@@ -4,8 +4,8 @@
 /// must call `finish` so that trailing bytes are rejected.
 
 val bytes = use("bytes.sx")
-val derr = use("error.sx")
-val prim = use("primitives.sx")
+val derr  = use("error.sx")
+val prim  = use("primitives.sx")
 
 pub val MAX_VARINT_BYTES: usize = 10
 
@@ -161,7 +161,11 @@ pub fn (Reader) read_opt_id(r: mut self) result[ref u8, derr.DecodeError] = {
     return Reader.read_id(r)
 }
 
-pub fn (Reader) read_sig(r: mut self, max_name: usize, max_email: usize) result[prim.Sig, derr.DecodeError] = {
+pub fn (Reader) read_sig(
+    r: mut self,
+    max_name: usize,
+    max_email: usize
+) result[prim.Sig, derr.DecodeError] = {
     r.pos = r.pos
     val name: bytes.Bytes = Reader.read_bytes(r, max_name)?
     val email: bytes.Bytes = Reader.read_bytes(r, max_email)?

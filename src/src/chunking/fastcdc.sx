@@ -7,7 +7,7 @@
 /// u64). A boundary is taken when the low bits of the hash are zero, using
 /// the stricter mask before the average size and the looser mask after it.
 
-val gear = use("gear.sx")
+val gear  = use("gear.sx")
 val lists = use("../core/lists.sx")
 
 pub val MIN_SIZE: usize = 16384

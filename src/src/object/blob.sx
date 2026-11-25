@@ -4,15 +4,15 @@
 /// 16 KiB are inline, larger files are chunked with FastCDC, and manifest
 /// levels are grouped by the ID-dependent boundary rule.
 
-val bytes = use("../core/bytes.sx")
-val buf = use("../core/buf.sx")
-val reader = use("../core/reader.sx")
-val derr = use("../core/error.sx")
-val prim = use("../core/primitives.sx")
-val lists = use("../core/lists.sx")
-val objid = use("id.sx")
-val types = use("types.sx")
-val raw = use("raw.sx")
+val bytes   = use("../core/bytes.sx")
+val buf     = use("../core/buf.sx")
+val reader  = use("../core/reader.sx")
+val derr    = use("../core/error.sx")
+val prim    = use("../core/primitives.sx")
+val lists   = use("../core/lists.sx")
+val objid   = use("id.sx")
+val types   = use("types.sx")
+val raw     = use("raw.sx")
 val fastcdc = use("../chunking/fastcdc.sx")
 
 pub val FORM_INLINE: u8 = 0
@@ -47,7 +47,11 @@ pub fn root_id(b: ref BlobBuild) objid.Id = {
     return objid.id(b.root)
 }
 
-fn new_build(root: ref u8, root_body: bytes.Bytes, objects: list[ref raw.RawObject]) ref BlobBuild = {
+fn new_build(
+    root: ref u8,
+    root_body: bytes.Bytes,
+    objects: list[ref raw.RawObject]
+) ref BlobBuild = {
     val b: mut ref BlobBuild = @alloc(@sizeof(BlobBuild)) as ref BlobBuild
     b.root = root
     b.root_body = root_body

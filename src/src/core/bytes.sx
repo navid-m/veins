@@ -8,6 +8,7 @@ pub type Bytes = {
     ptr: ref u8
     len: usize
 }
+
 pub fn bytes(ptr: ref u8, len: usize) Bytes = {
     if ptr == none {
         return Bytes{ptr: none, len: 0}

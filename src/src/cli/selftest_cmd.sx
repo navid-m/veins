@@ -2,31 +2,31 @@
 /// it exercises every codec and the pack/index/op-log round trip without a
 /// harness.
 
-val stdio = use("std/stdio")
-val str = use("std/string")
-val time = use("std/time")
-val bytes = use("../core/bytes.sx")
-val buf = use("../core/buf.sx")
-val reader = use("../core/reader.sx")
-val lists = use("../core/lists.sx")
-val prim = use("../core/primitives.sx")
-val b3 = use("../crypto/blake3.sx")
-val fastcdc = use("../chunking/fastcdc.sx")
-val blob = use("../object/blob.sx")
-val tree = use("../object/tree.sx")
-val conflict = use("../object/conflict.sx")
-val commit = use("../object/commit.sx")
+val stdio     = use("std/stdio")
+val str       = use("std/string")
+val time      = use("std/time")
+val bytes     = use("../core/bytes.sx")
+val buf       = use("../core/buf.sx")
+val reader    = use("../core/reader.sx")
+val lists     = use("../core/lists.sx")
+val prim      = use("../core/primitives.sx")
+val b3        = use("../crypto/blake3.sx")
+val fastcdc   = use("../chunking/fastcdc.sx")
+val blob      = use("../object/blob.sx")
+val tree      = use("../object/tree.sx")
+val conflict  = use("../object/conflict.sx")
+val commit    = use("../object/commit.sx")
 val operation = use("../object/operation.sx")
-val view = use("../object/view.sx")
-val objid = use("../object/id.sx")
-val types = use("../object/types.sx")
-val raw = use("../object/raw.sx")
-val layout = use("../store/layout.sx")
-val store = use("../store/store.sx")
-val pack = use("../store/pack.sx")
-val index = use("../store/index.sx")
-val fsck = use("../store/fsck.sx")
-val files = use("../io/files.sx")
+val view      = use("../object/view.sx")
+val objid     = use("../object/id.sx")
+val types     = use("../object/types.sx")
+val raw       = use("../object/raw.sx")
+val layout    = use("../store/layout.sx")
+val store     = use("../store/store.sx")
+val pack      = use("../store/pack.sx")
+val index     = use("../store/index.sx")
+val fsck      = use("../store/fsck.sx")
+val files     = use("../io/files.sx")
 
 fn fill_pattern(p: ref u8, n: usize, seed: usize) void = trust {
     val i: mut usize = 0
@@ -181,8 +181,14 @@ fn test_pack_layout() void = trust {
     val objects: mut list[ref raw.RawObject] = raw.empty_list()
     @append(objects, raw.raw(types.TREE, body))
     val out: pack.PackOutput = pack.encode(objects)
-    assert_bytes_hex(out.pack, c"56504b3101000000010000000000000001fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc410300010100294c1017488cc29fd32a67b299e998e7d995f5636ef245e1a5bc47be5c1e1042")
-    assert_bytes_hash(out.index, c"64bae9db19aa5bf84e4fe72e9cfe38e9563c5baa04abb4a4ca887dbdc94e4b1a")
+    assert_bytes_hex(
+        out.pack,
+        c"56504b3101000000010000000000000001fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc410300010100294c1017488cc29fd32a67b299e998e7d995f5636ef245e1a5bc47be5c1e1042"
+    )
+    assert_bytes_hash(
+        out.index,
+        c"64bae9db19aa5bf84e4fe72e9cfe38e9563c5baa04abb4a4ca887dbdc94e4b1a"
+    )
     val bp: mut ref void = body.ptr as ref void
     @free(bp)
     @listfree(objects)
@@ -191,7 +197,11 @@ fn test_pack_layout() void = trust {
 
 fn test_blake3() void = trust {
     assert check_hash(c"", 0, c"af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262")
-    assert check_hash(c"abc", 3, c"6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85")
+    assert check_hash(
+        c"abc",
+        3,
+        c"6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
+    )
     assert check_hash(
         c"hello world",
         11,
@@ -251,7 +261,10 @@ fn test_chunker() void = trust {
     val built: ref blob.BlobBuild = blob.build(data, n)
     val root = objid.object_id(types.BLOB, built.root_body)
     assert_id(root, c"34bb8e7c00665b61c882fe1cae0a51a44d6ad1719fd44a1b22c991ae6a3c24bc")
-    assert_id(blob.root_id(built), c"34bb8e7c00665b61c882fe1cae0a51a44d6ad1719fd44a1b22c991ae6a3c24bc")
+    assert_id(
+        blob.root_id(built),
+        c"34bb8e7c00665b61c882fe1cae0a51a44d6ad1719fd44a1b22c991ae6a3c24bc"
+    )
     val brp: mut ref void = built.root as ref void
     @free(brp)
     blob.free_build(built)

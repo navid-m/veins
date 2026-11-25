@@ -1,15 +1,15 @@
 /// In-memory view of a repository's packs, plus pack writing.
 
-val str = use("std/string")
-val bytes = use("../core/bytes.sx")
-val lists = use("../core/lists.sx")
-val derr = use("../core/error.sx")
-val objid = use("../object/id.sx")
-val raw = use("../object/raw.sx")
-val pack = use("pack.sx")
-val index = use("index.sx")
+val str    = use("std/string")
+val bytes  = use("../core/bytes.sx")
+val lists  = use("../core/lists.sx")
+val derr   = use("../core/error.sx")
+val objid  = use("../object/id.sx")
+val raw    = use("../object/raw.sx")
+val pack   = use("pack.sx")
+val index  = use("index.sx")
 val layout = use("layout.sx")
-val files = use("../io/files.sx")
+val files  = use("../io/files.sx")
 val native = use("../io/native.sx")
 
 pub type Handle = {

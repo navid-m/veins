@@ -1,7 +1,7 @@
 /// Name and path validation from the data model.
 
 val bytes = use("../core/bytes.sx")
-val prim = use("../core/primitives.sx")
+val prim  = use("../core/primitives.sx")
 
 fn is_dot_name(b: bytes.Bytes) bool = {
     if b.len == 1 && bytes.Bytes.at(b, 0) == 46 {

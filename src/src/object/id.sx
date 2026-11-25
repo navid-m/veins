@@ -4,12 +4,13 @@
 /// points into the object body; an encoder points into a caller-owned buffer.
 
 val bytes = use("../core/bytes.sx")
-val buf = use("../core/buf.sx")
-val b3 = use("../crypto/blake3.sx")
+val buf   = use("../core/buf.sx")
+val b3    = use("../crypto/blake3.sx")
 
 pub type Id = {
     ptr: ref u8
 }
+
 pub type ChangeId = {
     ptr: ref u8
 }

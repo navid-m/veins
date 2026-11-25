@@ -1,9 +1,9 @@
 /// `vn fsck`: verify the repository.
 
-val str = use("std/string")
-val stdio = use("std/stdio")
+val str    = use("std/string")
+val stdio  = use("std/stdio")
 val layout = use("../store/layout.sx")
-val fsck = use("../store/fsck.sx")
+val fsck   = use("../store/fsck.sx")
 
 pub fn run(path: str.StringView, verbose: bool) i32 = trust {
     val repo_opt = layout.discover(path)
