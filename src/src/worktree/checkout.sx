@@ -18,6 +18,8 @@ val layout     = use("../store/layout.sx")
 val state      = use("../store/state.sx")
 val files      = use("../io/files.sx")
 val native     = use("../io/native.sx")
+val object     = use("../git/object.sx")
+val lazy       = use("../git/lazy.sx")
 
 extern (C) fn openat(dirfd: i32, path: ref u8, flags: i32, mode: i32) i32 = "openat"
 extern (C) fn mkdirat(dirfd: i32, path: ref u8, mode: i32) i32 = "mkdirat"
@@ -123,6 +125,9 @@ pub type CheckoutJob = {
     step: mut usize
     failed: mut bool
     error: mut bytes.Bytes
+    git: mut object.GitRepo
+    git_lock: mut ref void
+    has_git: mut bool
 }
 
 type CheckoutTarget = {
@@ -283,14 +288,56 @@ fn close_target(t: CheckoutTarget) void = trust {
     @free(np)
 }
 
+fn read_git_blob(
+    git: object.GitRepo,
+    lock: ref void,
+    has_git: bool,
+    blob_id: objid.Id
+) option[bytes.Bytes] = trust {
+    if !has_git || lock == none {
+        return none
+    }
+    thread.Mutex.lock(lock)
+    val read = object.read_fast(git, lazy.git_oid(blob_id))
+    val out: mut option[bytes.Bytes] = none
+    match read {
+        ok o => {
+            if o.kind == object.KIND_BLOB {
+                out = some bytes.Bytes.dup(o.body)
+            }
+            object.free_object(o)
+        }
+        err _ => {
+        }
+    }
+    thread.Mutex.unlock(lock)
+    return out
+}
+
 fn write_blob_data(
     handles: list[ref store.Handle],
     fd: i32,
     blob_id: objid.Id,
-    depth: usize
+    depth: usize,
+    git: object.GitRepo,
+    git_lock: ref void,
+    has_git: bool
 ) bool = trust {
     if depth > 64 {
         return false
+    }
+    if lazy.is_lazy(blob_id) {
+        val git_body = read_git_blob(git, git_lock, has_git, blob_id)
+        match git_body {
+            some b => {
+                val wrote: bool = native.write_fd_all(fd, b)
+                files.free_buffer(b)
+                return wrote
+            }
+            none => {
+                return false
+            }
+        }
     }
     val body_opt = state.read_body(handles, blob_id, types.BLOB)
     val body: mut bytes.Bytes = bytes.empty()
@@ -336,7 +383,7 @@ fn write_blob_data(
         }
     } else {
         for e in b.entries {
-            if !write_blob_data(handles, fd, e.id, depth + 1) {
+            if !write_blob_data(handles, fd, e.id, depth + 1, git, git_lock, has_git) {
                 success = false
                 break
             }
@@ -350,8 +397,31 @@ fn write_blob_data(
 fn write_symlink(
     handles: list[ref store.Handle],
     t: CheckoutTarget,
-    blob_id: objid.Id
+    blob_id: objid.Id,
+    git: object.GitRepo,
+    git_lock: ref void,
+    has_git: bool
 ) bool = trust {
+    if lazy.is_lazy(blob_id) {
+        val git_body = read_git_blob(git, git_lock, has_git, blob_id)
+        match git_body {
+            some b => {
+                val target: ref u8 = @alloc(b.len + 1) as ref u8
+                if b.len > 0 {
+                    @memcpy(target as ref void, b.ptr as ref void, b.len)
+                }
+                @store8(@ptradd(target, b.len as i64), 0)
+                val _ = unlinkat(t.fd, t.name, 0)
+                val created: bool = symlinkat(target, t.fd, t.name) == 0
+                @free(target as ref void)
+                files.free_buffer(b)
+                return created
+            }
+            none => {
+                return false
+            }
+        }
+    }
     val body_opt = state.read_body(handles, blob_id, types.BLOB)
     val body: mut bytes.Bytes = bytes.empty()
     match body_opt {
@@ -395,7 +465,7 @@ fn write_task(job: ref CheckoutJob, task: ref CheckoutTask) bool = trust {
         some t => {
             val success: mut bool = false
             if task.kind == tree.KIND_SYMLINK {
-                success = write_symlink(job.handles, t, task.target)
+                success = write_symlink(job.handles, t, task.target, job.git, job.git_lock, job.has_git)
             } else {
                 val flags: i32 = o_wronly() | o_creat() | o_trunc() | o_nofollow() | o_cloexec()
                 val mode: u32 = FILE_MODE
@@ -406,7 +476,7 @@ fn write_task(job: ref CheckoutJob, task: ref CheckoutTask) bool = trust {
                 }
                 val fd: i32 = mut_fd
                 if fd >= 0 {
-                    success = write_blob_data(job.handles, fd, task.target, 0)
+                    success = write_blob_data(job.handles, fd, task.target, 0, job.git, job.git_lock, job.has_git)
                     if success {
                         val want: mut u32 = FILE_MODE
                         if task.kind == tree.KIND_EXECUTABLE {
@@ -706,6 +776,30 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     }
 
     val ac: allocators.HeapAllocator = @zeroed
+    val git_path: str.StringView = layout.git_dir(repo)
+    val git_opt = object.open(git_path)
+    val git_repo: mut object.GitRepo = @zeroed
+    val git_open: mut bool = false
+    match git_opt {
+        ok g => {
+            git_repo = g
+            git_open = true
+        }
+        err _ => {
+            files.free_path(git_path)
+        }
+    }
+    val git_lock_opt = thread.Mutex.new[allocators.HeapAllocator](ac)
+    val git_lock: mut ref void = none
+    val git_usable: mut bool = git_open
+    match git_lock_opt {
+        some m => {
+            git_lock = m
+        }
+        none => {
+            git_usable = false
+        }
+    }
     val count: usize = cpu_count()
     val n: usize = @len(tasks)
     val workers: mut usize = count
@@ -730,6 +824,9 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
         job.step = workers
         job.failed = false
         job.error = bytes.empty()
+        job.git = git_repo
+        job.git_lock = git_lock
+        job.has_git = git_usable
         @append(jobs, job)
         val tr = thread.Thread.new[allocators.HeapAllocator](ac, checkout_worker, job as ref void)
         match tr {
@@ -770,6 +867,12 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
         j++
     }
 
+    if git_lock != none {
+        thread.Mutex.free[allocators.HeapAllocator](ac, git_lock)
+    }
+    if git_open {
+        object.free(git_repo)
+    }
     close(root_fd)
     if had_failure {
         if failed_path.len > 0 {

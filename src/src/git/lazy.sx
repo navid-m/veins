@@ -1,0 +1,53 @@
+/// Git-backed blob identifiers used by lazy imports.
+///
+/// A lazy blob ID is the 12-byte prefix "vein-git-oid" followed by the
+/// 20-byte git object ID. Blob bodies stay in the `.vein/git` mirror until
+/// they are materialized.
+
+val bytes = use("../core/bytes.sx")
+val objid = use("../object/id.sx")
+
+pub val PREFIX_LEN: usize = 12
+pub val GIT_OID_LEN: usize = 20
+pub val ID_LEN: usize = 32
+
+fn prefix() bytes.Bytes = {
+    return bytes.bytes(c"vein-git-oid", 12)
+}
+
+/// Build the lazy vein ID for a git blob.
+pub fn blob_id(oid: bytes.Bytes) objid.Id = trust {
+    pre {
+        oid_len: oid.len == GIT_OID_LEN
+    }
+    val out: ref u8 = @alloc(ID_LEN) as ref u8
+    @memcpy(out as ref void, prefix().ptr as ref void, PREFIX_LEN)
+    @memcpy(
+        @ptradd(out, PREFIX_LEN as i64) as ref void,
+        oid.ptr as ref void,
+        GIT_OID_LEN
+    )
+    return objid.id(out)
+}
+
+/// True when `id` names a git-backed blob rather than a stored vein blob.
+pub fn is_lazy(id: objid.Id) bool = trust {
+    if id.ptr == none {
+        return false
+    }
+    return bytes.Bytes.eql(
+        bytes.bytes(id.ptr, PREFIX_LEN),
+        prefix()
+    )
+}
+
+/// The git object ID carried by a lazy blob ID. The result is borrowed.
+pub fn git_oid(id: objid.Id) bytes.Bytes = trust {
+    pre {
+        present: id.ptr != none
+    }
+    return bytes.bytes(
+        @ptradd(id.ptr, PREFIX_LEN as i64),
+        GIT_OID_LEN
+    )
+}

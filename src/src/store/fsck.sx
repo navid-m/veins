@@ -19,6 +19,7 @@ val index     = use("index.sx")
 val store     = use("store.sx")
 val layout    = use("layout.sx")
 val files     = use("../io/files.sx")
+val lazy      = use("../git/lazy.sx")
 
 pub type Ctx = {
     repo: layout.Repo
@@ -106,6 +107,9 @@ fn check_ref(
     if objid.Id.is_none(id) {
         report(ctx, path, "absent reference where a value is required")
         return false
+    }
+    if expected == types.BLOB && lazy.is_lazy(id) {
+        return true
     }
     val loc: mut store.Loc = store.Loc{pack_index: 0, record_index: 0, kind: 0}
     val found: bool = store.find_handles(handles, id, loc)

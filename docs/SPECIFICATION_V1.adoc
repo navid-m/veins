@@ -667,7 +667,7 @@ The directory `.vein/git-map/` holds persistent, append-only mapping tables:
 
 | commits | vein commit ID <-> git commit SHA-1
 | trees | vein tree ID <-> git tree SHA-1
-| blobs | vein blob ID <-> git blob SHA-1 (cached, because computing it requires hashing the full content)
+| blobs | vein blob ID <-> git blob SHA-1. Lazy IDs embed the SHA-1, but the mapping is still recorded for materialization and export.
 | raw | vein ID -> original git object bytes, for commits and trees that cannot be reconstructed canonically (see below)
 |===
 
@@ -685,6 +685,20 @@ Lookups MUST work in both directions in O(log n) or better. Mappings are written
 . Importing is idempotent. A commit whose SHA-1 is in the map is not converted again.
 
 The initial import of a long history pays git's delta resolution cost once, for reading the source. This cost is not paid again on any later clone.
+
+=== Lazy git-backed import (M1)
+
+To keep import time independent of blob count and blob size, the M1 importer uses lazy blob IDs. It converts commits, trees, refs, the view, and the operation log, but it does not read, chunk, hash, or recompress blob bodies. A blob referenced by an imported tree is represented by a 32-byte lazy ID:
+
+  `"vein-git-oid"` (12 bytes) followed by the 20-byte git SHA-1
+
+The body remains in the `.vein/git` mirror. Tree entries keep their normal file, executable, or symlink kind, but the target is a lazy blob ID instead of a canonical vein blob ID.
+
+Reading a lazy blob reads the corresponding git object from the mirror. `vn checkout` uses this path, so an imported repository checks out to the same bytes as git. `vn fsck` treats lazy blob references as promised objects; they are not errors merely because they are absent from `.vein/store`.
+
+Lazy IDs are deterministic for a given git blob. The `blobs` mapping table records them so that a later materialization pass can replace lazy references with canonical chunked vein blobs. Materialization is a separate operation and will rewrite the affected tree, commit, and view IDs. Deleting `.vein/git` while lazy references remain makes those blobs unavailable.
+
+Lazy import is an importer fast path. Repositories created by a native vein clone use canonical chunked blobs and do not depend on a git mirror.
 
 === Export (vein to git)
 

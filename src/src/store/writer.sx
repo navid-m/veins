@@ -5,7 +5,6 @@
 /// the file, and the index is written from the collected record metadata.
 
 val str     = use("std/string")
-val stdio   = use("std/stdio")
 val time    = use("std/time")
 val allocators = use("std/allocators")
 val thread  = use("std/thread")
@@ -47,7 +46,7 @@ pub type Writer = {
     offset: mut u64
     metas: mut list[ref records.RecordMeta]
     items: mut list[ref PendingRecord]
-    hasher: mut ref void
+    pending_bytes: mut usize
     failed: mut bool
     seen: mut idmap.IdSet
 }
@@ -217,9 +216,7 @@ pub fn open(repo: layout.Repo) option[ref Writer] = trust {
     w.offset = 16
     w.metas = lists.new[ref records.RecordMeta]()
     w.items = lists.new[ref PendingRecord]()
-    w.hasher = @alloc(b3.hasher_state_size())
-    b3.hasher_init(w.hasher)
-    b3.hasher_update(w.hasher, buf.Buf.view(header).ptr, buf.Buf.view(header).len)
+    w.pending_bytes = 0
     buf.Buf.free(header)
     w.failed = false
     w.seen = idmap.new(1024)
@@ -251,6 +248,12 @@ pub fn add_known(w: mut Writer, kind: u8, id: objid.Id, body: bytes.Bytes) objid
     r.stored = bytes.empty()
     r.comp = 0
     @append(w.items, r)
+    w.pending_bytes = w.pending_bytes + body.len
+    if w.pending_bytes >= 268435456 {
+        if !write_pending(w) {
+            w.failed = true
+        }
+    }
     return id
 }
 
@@ -264,10 +267,6 @@ fn free_writer(w: mut ref Writer) void = trust {
     if w.fd >= 0 {
         native.close_fd(w.fd)
         w.fd = -1
-    }
-    if w.hasher != none {
-        @free(w.hasher as ref void)
-        w.hasher = none
     }
     free_meta_list(w.metas)
     if @len(w.items) > 0 {
@@ -300,15 +299,11 @@ pub fn abort(w: mut ref Writer) void = trust {
     free_writer(w)
 }
 
-/// Finish the pack and write its index. `w` is consumed.
-pub fn finish(w: mut ref Writer) bool = trust {
-    if w.failed {
-        abort(w)
-        return false
+fn write_pending(w: mut ref Writer) bool = trust {
+    if @len(w.items) == 0 {
+        return true
     }
-    val tf0: i64 = time.now_ns()
     compress_items(w.items)
-    stdio.eprint("writer: compress {d} ms\n", {(time.now_ns() - tf0) / 1000000})
     val i: mut usize = 0
     val out: mut buf.Buf = buf.new(8388608)
     val header: mut buf.Buf = buf.new(64)
@@ -328,7 +323,6 @@ pub fn finish(w: mut ref Writer) bool = trust {
             w.count++
             w.offset = start + header.len as u64 + r.stored.len as u64
             if out.len >= 8388608 {
-                b3.hasher_update(w.hasher, buf.Buf.view(out).ptr, out.len)
                 if !native.write_fd_all(w.fd, buf.Buf.view(out)) {
                     w.failed = true
                 }
@@ -338,7 +332,6 @@ pub fn finish(w: mut ref Writer) bool = trust {
         i++
     }
     if out.len > 0 {
-        b3.hasher_update(w.hasher, buf.Buf.view(out).ptr, out.len)
         if !native.write_fd_all(w.fd, buf.Buf.view(out)) {
             w.failed = true
         }
@@ -346,19 +339,26 @@ pub fn finish(w: mut ref Writer) bool = trust {
     }
     buf.Buf.free(out)
     buf.Buf.free(header)
-    stdio.eprint("writer: write {d} ms\n", {(time.now_ns() - tf0) / 1000000})
+    if w.failed {
+        return false
+    }
+    free_items(w.items)
+    w.items = lists.new[ref PendingRecord]()
+    w.pending_bytes = 0
+    return true
+}
+
+/// Finish the pack and write its index. `w` is consumed.
+pub fn finish(w: mut ref Writer) bool = trust {
     if w.failed {
         abort(w)
         return false
     }
-    if @len(w.items) > 0 {
-        free_items(w.items)
-    } else {
-        @listfree(w.items)
+    if !write_pending(w) {
+        abort(w)
+        return false
     }
-    w.items = lists.new[ref PendingRecord]()
 
-    val tf1: i64 = time.now_ns()
     val count_buf: mut buf.Buf = buf.new(8)
     buf.Buf.put_u64_le(count_buf, w.count as u64)
     val patched: bool = native.pwrite_fd_all(w.fd, 8, buf.Buf.view(count_buf))
@@ -367,10 +367,35 @@ pub fn finish(w: mut ref Writer) bool = trust {
         abort(w)
         return false
     }
+
+    if !native.seek_set(w.fd, 0) {
+        abort(w)
+        return false
+    }
+    val state: ref void = @alloc(b3.hasher_state_size())
+    b3.hasher_init(state)
+    val chunk: ref u8 = @alloc(1048576) as ref u8
+    val hashed: mut bool = true
+    for {
+        val n: i64 = native.read_fd(w.fd, chunk, 1048576)
+        if n < 0 {
+            hashed = false
+            break
+        }
+        if n == 0 {
+            break
+        }
+        b3.hasher_update(state, chunk, n as usize)
+    }
     val digest: ref u8 = @alloc(32) as ref u8
-    b3.hasher_final(w.hasher, digest)
-    stdio.eprint("writer: hash {d} ms\n", {(time.now_ns() - tf1) / 1000000})
-    val tf2: i64 = time.now_ns()
+    b3.hasher_final(state, digest)
+    @free(state)
+    @free(chunk as ref void)
+    if !hashed {
+        @free(digest as ref void)
+        abort(w)
+        return false
+    }
     val trailer: bytes.Bytes = bytes.bytes(digest, 32)
     val wrote_trailer: bool = native.pwrite_fd_all(w.fd, w.offset as i64, trailer)
     val synced: bool = native.fsync_fd(w.fd)
@@ -416,7 +441,6 @@ pub fn finish(w: mut ref Writer) bool = trust {
         w.packs_dir,
         index_bytes
     )
-    stdio.eprint("writer: index {d} ms\n", {(time.now_ns() - tf2) / 1000000})
     val idx_buf: mut ref void = index_bytes.ptr as ref void
     @free(idx_buf)
     files.free_path(idx_tmp_name)

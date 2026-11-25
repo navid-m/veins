@@ -85,8 +85,8 @@ type GitPack = {
 }
 
 val CACHE_MIN: usize = 0
-val CACHE_MAX_BYTES: usize = 8589934592
-val CACHE_MAX_ENTRIES: usize = 131072
+val CACHE_MAX_BYTES: usize = 536870912
+val CACHE_MAX_ENTRIES: usize = 32768
 val CACHE_MAP_CAP: usize = 262144
 
 pub type GitRepo = {
