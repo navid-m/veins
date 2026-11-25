@@ -22,12 +22,8 @@ val (
     MASK_L: u64 = 0x3fff
 )
 
-fn gear_at(c: u8) u64 = {
-    val o = @get(gear.GEAR, c as usize)
-    if o is some v {
-        return v
-    }
-    return 0
+fn gear_at(c: u8) u64 = inline trust {
+    return @load64(@ptradd(gear.GEAR_RAW, (c as i64) * 8)) as u64
 }
 
 fn min_usize(a: usize, b: usize) usize = {
@@ -39,7 +35,7 @@ fn min_usize(a: usize, b: usize) usize = {
 
 /// Return the length of the next chunk at `data`, given that at least
 /// `len` bytes remain. The result is in `1..=min(len, MAX_SIZE)`.
-pub fn next_len(data: ref u8, len: usize) usize = {
+pub fn next_len(data: ref u8, len: usize) usize = trust {
     pre {
         progress: len > 0
     }
@@ -51,7 +47,7 @@ pub fn next_len(data: ref u8, len: usize) usize = {
     val fp: mut u64 = 0
     val i: mut usize = MIN_SIZE
     for i < normal {
-        val c: u8 = trust @load8(@ptradd(data, i as i64))
+        val c: u8 = @load8(@ptradd(data, i as i64))
         fp = (fp >> 1) + gear_at(c)
         if (fp & MASK_S) == 0 {
             return i + 1
@@ -59,7 +55,7 @@ pub fn next_len(data: ref u8, len: usize) usize = {
         i++
     }
     for i < limit {
-        val c2: u8 = trust @load8(@ptradd(data, i as i64))
+        val c2: u8 = @load8(@ptradd(data, i as i64))
         fp = (fp >> 1) + gear_at(c2)
         if (fp & MASK_L) == 0 {
             return i + 1
@@ -70,11 +66,11 @@ pub fn next_len(data: ref u8, len: usize) usize = {
 }
 
 /// Split a byte span into chunk lengths.
-pub fn split(data: ref u8, len: usize) list[usize] = {
+pub fn split(data: ref u8, len: usize) list[usize] = trust {
     val out: mut list[usize] = lists.new[usize]()
     val off: mut usize = 0
     for off < len {
-        val n: usize = next_len(trust @ptradd(data, off as i64), len - off)
+        val n: usize = next_len(@ptradd(data, off as i64), len - off)
         @append(out, n)
         off = off + n
     }

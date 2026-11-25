@@ -230,8 +230,17 @@ fn pop_cv(stack: ref u64, depth: usize, out: ref u64) void = trust {
     copy_words(out, base, 8)
 }
 
+extern (C) fn vein_blake3(data: ref u8, len: usize, out: ref u8) void = "vein_blake3"
+
 /// Hash `len` bytes at `data` and write the 32-byte digest to `out`.
+///
+/// The production build links the scalar C implementation. The pure
+/// implementation below is retained for format tests and fallback use.
 pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
+    vein_blake3(data, len, out)
+}
+
+pub fn hash_pure(data: ref u8, len: usize, out: ref u8) void = trust {
     val stack: ref u64 = @alloc((MAX_STACK_DEPTH + 1) * 64) as ref u64
     val scratch: ref u64 = @alloc(128) as ref u64
     val out_cv: ref u64 = @alloc(64) as ref u64

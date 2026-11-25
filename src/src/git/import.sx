@@ -29,6 +29,10 @@ val refs      = use("refs.sx")
 val oidmap    = use("oidmap.sx")
 val gitmap    = use("map.sx")
 
+when linux {
+    extern (C) fn malloc_trim(pad: usize) i32 = "malloc_trim"
+}
+
 pub type ImportStats = {
     commits: mut usize
     trees: mut usize
@@ -179,7 +183,7 @@ fn peel_to_commit(git: object.GitRepo, start: bytes.Bytes) option[bytes.Bytes] =
 fn import_blob(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
     val existing = get_id(ctx.blobs_map, oid)
     if existing is some id {
-        return some id
+        return some dup_id(id)
     }
     val obj_opt = object.read(ctx.git, oid)
     val obj: mut object.Object = object.Object{kind: 0, body: bytes.empty(), alloc: bytes.empty()}
@@ -215,7 +219,7 @@ fn import_blob(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
 fn import_tree(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
     val existing = get_id(ctx.trees_map, oid)
     if existing is some id {
-        return some id
+        return some dup_id(id)
     }
     val obj_opt = object.read(ctx.git, oid)
     val obj: mut object.Object = object.Object{kind: 0, body: bytes.empty(), alloc: bytes.empty()}
@@ -285,6 +289,10 @@ fn import_tree(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
                 val np: mut ref void = te.name.ptr as ref void
                 @free(np)
             }
+            if te.target.ptr != none {
+                val ip: mut ref void = te.target.ptr as ref void
+                @free(ip)
+            }
             val tp: mut ref void = te as ref void
             @free(tp)
         }
@@ -307,6 +315,10 @@ fn import_tree(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
         if te.name.ptr != none {
             val np2: mut ref void = te.name.ptr as ref void
             @free(np2)
+        }
+        if te.target.ptr != none {
+            val ip2: mut ref void = te.target.ptr as ref void
+            @free(ip2)
         }
         val tp2: mut ref void = te as ref void
         @free(tp2)
@@ -568,13 +580,13 @@ fn free_objects(list: list[ref raw.RawObject]) void = trust {
 }
 
 /// Flush object batches as packs during large imports to bound peak memory.
-val IMPORT_BATCH_BYTES: usize = 268435456
+val IMPORT_BATCH_BYTES: usize = 67108864
 
 fn should_flush(ctx: ImportCtx) bool = {
     return ctx.object_bytes >= IMPORT_BATCH_BYTES
 }
 
-fn flush_batch(ctx: mut ImportCtx, repo: layout.Repo) bool = {
+fn flush_batch(ctx: mut ImportCtx, repo: layout.Repo) bool = trust {
     if @len(ctx.objects) == 0 {
         return true
     }
@@ -582,6 +594,9 @@ fn flush_batch(ctx: mut ImportCtx, repo: layout.Repo) bool = {
     raw.free_objects(ctx.objects)
     ctx.objects = raw.empty_list()
     ctx.object_bytes = 0
+    when linux {
+        val _ = malloc_trim(0)
+    }
     return wrote
 }
 
@@ -870,6 +885,10 @@ pub fn run(repo: layout.Repo) i32 = trust {
             if tr is none {
                 build_failed = true
                 break
+            }
+            if tr is some tid {
+                val tp: mut ref void = tid.ptr as ref void
+                @free(tp)
             }
             if should_flush(ctx) {
                 if !flush_batch(ctx, repo) {

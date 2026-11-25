@@ -231,7 +231,7 @@ fn free_nodes(nodes: list[ref NodeRef]) void = {
 
 /// Chunk and manifest a file. All produced objects, including chunks, are
 /// returned in `objects`; the caller owns them.
-pub fn build(data: ref u8, len: usize) ref BlobBuild = {
+pub fn build(data: ref u8, len: usize) ref BlobBuild = trust {
     val objects: mut list[ref raw.RawObject] = raw.empty_list()
     if len <= prim.INLINE_THRESHOLD {
         val b: mut buf.Buf = buf.new(len + 16)
@@ -248,7 +248,7 @@ pub fn build(data: ref u8, len: usize) ref BlobBuild = {
     val level: mut list[ref NodeRef] = lists.new[ref NodeRef]()
     val off: mut usize = 0
     for off < len {
-        val n: usize = fastcdc.next_len(trust @ptradd(data, off as i64), len - off)
+        val n: usize = fastcdc.next_len(@ptradd(data, off as i64), len - off)
         val chunk: bytes.Bytes = bytes.Bytes.slice(bytes.bytes(data, len), off, off + n)
         val cid: objid.Id = objid.object_id(types.CHUNK, chunk)
         @append(objects, raw.raw(types.CHUNK, bytes.Bytes.dup(chunk)))
