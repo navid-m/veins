@@ -490,7 +490,7 @@ The working copy is represented by a commit (conventionally `@`) recorded in the
 * Tracked state is determined by the tree of the working-copy commit, plus any new files that are not ignored.
 * vein MUST keep a stat cache (path, size, mtime in nanoseconds, inode, content ID) in `.vein/working_copy/`. A file whose stat data is unchanged MUST NOT be re-read. A file whose mtime is within a "racy" window (less than 2 seconds old relative to the cache write) MUST be re-verified by content.
 * New or changed files are chunked and hashed in parallel. Files are only read once.
-* Ignore rules come from `.veinignore` (gitignore syntax). If `ignore.git = true` (default), `.gitignore` files are also honored.
+* Ignore rules come from `.vnexclude` (gitignore syntax). If `ignore.git = true` (default), `.gitignore` files are also honored.
 * File modes: only the owner execute bit is tracked. Line endings are not translated; bytes on disk are bytes in the store.
 * Exact renames (a deleted path and an added path with the same content ID) are recorded automatically in the snapshot commit's `renames`. With `rename.autodetect = similar` (default), added/deleted pairs with similarity of at least 60% are also recorded. `rename.autodetect = off` records only renames made with `vn mv`.
 
