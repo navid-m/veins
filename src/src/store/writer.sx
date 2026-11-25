@@ -4,20 +4,20 @@
 /// the header count is patched, the pack trailer is hashed by streaming over
 /// the file, and the index is written from the collected record metadata.
 
-val str      = use("std/string")
-val time     = use("std/time")
-val bytes    = use("../core/bytes.sx")
-val buf      = use("../core/buf.sx")
-val lists    = use("../core/lists.sx")
-val objid    = use("../object/id.sx")
-val records  = use("records.sx")
-val idmap    = use("idmap.sx")
-val index    = use("index.sx")
-val zstd     = use("zstd.sx")
-val layout   = use("../store/layout.sx")
-val files    = use("../io/files.sx")
-val native   = use("../io/native.sx")
-val b3       = use("../crypto/blake3.sx")
+val str     = use("std/string")
+val time    = use("std/time")
+val bytes   = use("../core/bytes.sx")
+val buf     = use("../core/buf.sx")
+val lists   = use("../core/lists.sx")
+val objid   = use("../object/id.sx")
+val records = use("records.sx")
+val idmap   = use("idmap.sx")
+val index   = use("index.sx")
+val zstd    = use("zstd.sx")
+val layout  = use("../store/layout.sx")
+val files   = use("../io/files.sx")
+val native  = use("../io/native.sx")
+val b3      = use("../crypto/blake3.sx")
 
 pub type Writer = {
     tmp_path: mut str.StringView
@@ -260,7 +260,13 @@ pub fn finish(w: mut ref Writer) bool = trust {
     val index_bytes: bytes.Bytes = index.encode(w.metas, trailer)
     val idx_tmp_name: str.StringView = files.with_suffix(pack_name, str.from_cstr(c".vidx.tmp"))
     val idx_tmp: str.StringView = files.join(w.tmp_dir, idx_tmp_name)
-    val wrote_index: bool = native.write_atomic(idx_tmp, idx_final, w.tmp_dir, w.packs_dir, index_bytes)
+    val wrote_index: bool = native.write_atomic(
+        idx_tmp,
+        idx_final,
+        w.tmp_dir,
+        w.packs_dir,
+        index_bytes
+    )
     val idx_buf: mut ref void = index_bytes.ptr as ref void
     @free(idx_buf)
     files.free_path(idx_tmp_name)

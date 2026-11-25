@@ -70,7 +70,10 @@ pub fn read_view(handles: list[ref store.Handle], id: objid.Id) option[ref view.
     }
 }
 
-pub fn read_operation(handles: list[ref store.Handle], id: objid.Id) option[ref operation.Operation] = trust {
+pub fn read_operation(
+    handles: list[ref store.Handle],
+    id: objid.Id
+) option[ref operation.Operation] = trust {
     val body_opt = read_body(handles, id, types.OPERATION)
     val body: mut bytes.Bytes = bytes.empty()
     match body_opt {
@@ -167,12 +170,8 @@ pub fn heads(repo: layout.Repo) list[objid.Id] = trust {
     val names: list[ref u8] = files.list_dir(dir)
     for n in names {
         val parsed = parse_head_name(n)
-        match parsed {
-            some id => {
-                @append(out, id)
-            }
-            none => {
-            }
+        if parsed is some id {
+            @append(out, id)
         }
     }
     files.free_names(names)
@@ -181,7 +180,10 @@ pub fn heads(repo: layout.Repo) list[objid.Id] = trust {
     return out
 }
 
-pub fn current_view(repo: layout.Repo, handles: list[ref store.Handle]) option[ref view.View] = trust {
+pub fn current_view(
+    repo: layout.Repo,
+    handles: list[ref store.Handle]
+) option[ref view.View] = trust {
     val hs: list[objid.Id] = heads(repo)
     if @len(hs) == 0 {
         return none

@@ -76,4 +76,3 @@ val GEAR: [256]u64 = [
 
 /// Byte view of the frozen table for fast FFI-free indexing.
 pub val GEAR_RAW: ref u8 = @embed("gear.bin")
-

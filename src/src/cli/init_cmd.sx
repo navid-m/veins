@@ -12,20 +12,16 @@ pub fn run(path: str.StringView, source: option[str.StringView]) i32 = trust {
         ok repo => {
             stdio.print("initialized vein repository at {s}\n", {layout.root_view(repo)})
             val mut_source = source
-            match mut_source {
-                some src => {
-                    val prepared: i32 = mirror.prepare(repo, src)
-                    if prepared != 0 {
-                        stdio.eprint("vn: cannot prepare git mirror (code {d})\n", {prepared})
-                        layout.free_repo(repo)
-                        return 1
-                    }
-                    val status: i32 = import.run(repo)
+            if mut_source is some src {
+                val prepared: i32 = mirror.prepare(repo, src)
+                if prepared != 0 {
+                    stdio.eprint("vn: cannot prepare git mirror (code {d})\n", {prepared})
                     layout.free_repo(repo)
-                    return status
+                    return 1
                 }
-                none => {
-                }
+                val status: i32 = import.run(repo)
+                layout.free_repo(repo)
+                return status
             }
             layout.free_repo(repo)
             return 0

@@ -123,7 +123,11 @@ fn peel_to_commit(git: object.GitRepo, start: bytes.Bytes) option[bytes.Bytes] =
     val current: mut bytes.Bytes = bytes.Bytes.dup(start)
     for {
         val obj_opt = object.read(git, current)
-        val obj: mut object.Object = object.Object{kind: 0, body: bytes.empty(), alloc: bytes.empty()}
+        val obj: mut object.Object = object.Object{
+            kind: 0,
+            body: bytes.empty(),
+            alloc: bytes.empty()
+        }
         match obj_opt {
             ok o => {
                 obj = o
@@ -339,7 +343,11 @@ fn import_tree(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
     return some out2
 }
 
-fn add_branch_target(list: mut list[ref ImportNamedTarget], name: bytes.Bytes, oid: bytes.Bytes) void = trust {
+fn add_branch_target(
+    list: mut list[ref ImportNamedTarget],
+    name: bytes.Bytes,
+    oid: bytes.Bytes
+) void = trust {
     val t: mut ref ImportNamedTarget = @alloc(@sizeof(ImportNamedTarget)) as ref ImportNamedTarget
     t.name = name
     t.oid = oid
@@ -657,36 +665,24 @@ pub fn run(repo: layout.Repo) i32 = trust {
     val tips: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
     for b in refset.branches {
         val peeled = peel_to_commit(ctx.git, b.oid)
-        match peeled {
-            some c => {
-                add_branch_target(branches, b.name, c)
-                @append(tips, bytes.Bytes.dup(c))
-            }
-            none => {
-            }
+        if peeled is some c {
+            add_branch_target(branches, b.name, c)
+            @append(tips, bytes.Bytes.dup(c))
         }
     }
     for t in refset.tags {
         val peeled2 = peel_to_commit(ctx.git, t.oid)
-        match peeled2 {
-            some c2 => {
-                add_branch_target(tags, t.name, c2)
-                @append(tips, bytes.Bytes.dup(c2))
-            }
-            none => {
-            }
+        if peeled2 is some c2 {
+            add_branch_target(tags, t.name, c2)
+            @append(tips, bytes.Bytes.dup(c2))
         }
     }
     val head_commit: mut option[bytes.Bytes] = none
     if refset.head.len > 0 {
         val head_peeled = peel_to_commit(ctx.git, refset.head)
         head_commit = head_peeled
-        match head_peeled {
-            some h => {
-                @append(tips, bytes.Bytes.dup(h))
-            }
-            none => {
-            }
+        if head_peeled is some h {
+            @append(tips, bytes.Bytes.dup(h))
         }
     }
 
@@ -708,7 +704,11 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
         oidmap.put(seen, oid, bytes.empty())
         val obj_opt = object.read(ctx.git, oid)
-        val obj: mut object.Object = object.Object{kind: 0, body: bytes.empty(), alloc: bytes.empty()}
+        val obj: mut object.Object = object.Object{
+            kind: 0,
+            body: bytes.empty(),
+            alloc: bytes.empty()
+        }
         match obj_opt {
             ok o => {
                 obj = o
@@ -786,7 +786,10 @@ pub fn run(repo: layout.Repo) i32 = trust {
                 match idx_opt {
                     some pidx => {
                         if pidx < n {
-                            val deg_ptr: ref u32 = @ptradd(indegree as ref void, (i2 * 4) as i64) as ref u32
+                            val deg_ptr: ref u32 = @ptradd(
+                                indegree as ref void,
+                                (i2 * 4) as i64
+                            ) as ref u32
                             @store32(deg_ptr, (@load32(deg_ptr) + 1) as i32)
                             val child_list = @get(children, pidx)
                             if child_list is some cl {
@@ -1021,22 +1024,14 @@ pub fn run(repo: layout.Repo) i32 = trust {
 
     for b in branches {
         val id = get_id(ctx.commits_map, b.oid)
-        match id {
-            some bid => {
-                set_bookmark(v, b.name, bid)
-            }
-            none => {
-            }
+        if id is some bid {
+            set_bookmark(v, b.name, bid)
         }
     }
     for t in tags {
         val id = get_id(ctx.commits_map, t.oid)
-        match id {
-            some tid => {
-                set_tag(v, t.name, tid)
-            }
-            none => {
-            }
+        if id is some tid {
+            set_tag(v, t.name, tid)
         }
     }
     sort_bookmarks(v.bookmarks)
@@ -1046,23 +1041,15 @@ pub fn run(repo: layout.Repo) i32 = trust {
     val new_heads: mut list[objid.Id] = lists.new[objid.Id]()
     for b in branches {
         val id = get_id(ctx.commits_map, b.oid)
-        match id {
-            some bid => {
-                add_unique_head(new_heads, bid)
-            }
-            none => {
-            }
+        if id is some bid {
+            add_unique_head(new_heads, bid)
         }
     }
     if @len(new_heads) == 0 {
         for t in tags {
             val id = get_id(ctx.commits_map, t.oid)
-            match id {
-                some tid => {
-                    add_unique_head(new_heads, tid)
-                }
-                none => {
-                }
+            if id is some tid {
+                add_unique_head(new_heads, tid)
             }
         }
     }
@@ -1206,7 +1193,10 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
     }
 
-    stdio.eprint("vn: imported {d} commits, {d} trees, {d} blobs\n", {ctx.new_commits, ctx.new_trees, ctx.new_blobs})
+    stdio.eprint(
+        "vn: imported {d} commits, {d} trees, {d} blobs\n",
+        {ctx.new_commits, ctx.new_trees, ctx.new_blobs}
+    )
 
     if old_encoded.ptr != none {
         val op3: mut ref void = old_encoded.ptr as ref void
@@ -1263,4 +1253,3 @@ fn user_from_env() bytes.Bytes = trust {
         }
     }
 }
-

@@ -557,7 +557,7 @@ fn canonical_mode(mode: bytes.Bytes) bool = trust {
 
 pub fn mode_kind(mode: bytes.Bytes) u8 = trust {
     if bytes.Bytes.eql(mode, bytes.bytes(c"40000", 5))
-        || bytes.Bytes.eql(mode, bytes.bytes(c"040000", 6)) {
+    || bytes.Bytes.eql(mode, bytes.bytes(c"040000", 6)) {
         return tree.KIND_SUBTREE
     }
     if bytes.Bytes.eql(mode, bytes.bytes(c"120000", 6)) {
@@ -623,30 +623,22 @@ pub fn parse_tag(body: bytes.Bytes) option[ParsedTag] = trust {
             break
         }
         val kv_opt = parse_header_line(line)
-        match kv_opt {
-            some kv => {
-                if bytes.Bytes.eql(kv.key, bytes.bytes(c"object", 6)) {
-                    val oid_opt = oid_from_hex(kv.value)
-                    match oid_opt {
-                        some oid => {
-                            out.target = oid
-                        }
-                        none => {
-                        }
-                    }
-                } elif bytes.Bytes.eql(kv.key, bytes.bytes(c"type", 4)) {
-                    if bytes.Bytes.eql(kv.value, bytes.bytes(c"commit", 6)) {
-                        out.target_kind = object.KIND_COMMIT
-                    } elif bytes.Bytes.eql(kv.value, bytes.bytes(c"tree", 4)) {
-                        out.target_kind = object.KIND_TREE
-                    } elif bytes.Bytes.eql(kv.value, bytes.bytes(c"blob", 4)) {
-                        out.target_kind = object.KIND_BLOB
-                    } elif bytes.Bytes.eql(kv.value, bytes.bytes(c"tag", 3)) {
-                        out.target_kind = object.KIND_TAG
-                    }
+        if kv_opt is some kv {
+            if bytes.Bytes.eql(kv.key, bytes.bytes(c"object", 6)) {
+                val oid_opt = oid_from_hex(kv.value)
+                if oid_opt is some oid {
+                    out.target = oid
                 }
-            }
-            none => {
+            } elif bytes.Bytes.eql(kv.key, bytes.bytes(c"type", 4)) {
+                if bytes.Bytes.eql(kv.value, bytes.bytes(c"commit", 6)) {
+                    out.target_kind = object.KIND_COMMIT
+                } elif bytes.Bytes.eql(kv.value, bytes.bytes(c"tree", 4)) {
+                    out.target_kind = object.KIND_TREE
+                } elif bytes.Bytes.eql(kv.value, bytes.bytes(c"blob", 4)) {
+                    out.target_kind = object.KIND_BLOB
+                } elif bytes.Bytes.eql(kv.value, bytes.bytes(c"tag", 3)) {
+                    out.target_kind = object.KIND_TAG
+                }
             }
         }
         pos = line_end + 1

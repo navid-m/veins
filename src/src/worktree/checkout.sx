@@ -1,23 +1,23 @@
 /// Parallel, path-safe checkout from a vein tree into the working directory.
 
-val str       = use("std/string")
-val stdio     = use("std/stdio")
+val str        = use("std/string")
+val stdio      = use("std/stdio")
 val allocators = use("std/allocators")
-val thread    = use("std/thread")
-val bytes     = use("../core/bytes.sx")
-val lists     = use("../core/lists.sx")
-val objid     = use("../object/id.sx")
-val types     = use("../object/types.sx")
-val names     = use("../object/names.sx")
-val blob      = use("../object/blob.sx")
-val tree      = use("../object/tree.sx")
-val commit    = use("../object/commit.sx")
-val view      = use("../object/view.sx")
-val store     = use("../store/store.sx")
-val layout    = use("../store/layout.sx")
-val state     = use("../store/state.sx")
-val files     = use("../io/files.sx")
-val native    = use("../io/native.sx")
+val thread     = use("std/thread")
+val bytes      = use("../core/bytes.sx")
+val lists      = use("../core/lists.sx")
+val objid      = use("../object/id.sx")
+val types      = use("../object/types.sx")
+val names      = use("../object/names.sx")
+val blob       = use("../object/blob.sx")
+val tree       = use("../object/tree.sx")
+val commit     = use("../object/commit.sx")
+val view       = use("../object/view.sx")
+val store      = use("../store/store.sx")
+val layout     = use("../store/layout.sx")
+val state      = use("../store/state.sx")
+val files      = use("../io/files.sx")
+val native     = use("../io/native.sx")
 
 extern (C) fn openat(dirfd: i32, path: ref u8, flags: i32, mode: i32) i32 = "openat"
 extern (C) fn mkdirat(dirfd: i32, path: ref u8, mode: i32) i32 = "mkdirat"
@@ -347,7 +347,11 @@ fn write_blob_data(
     return success
 }
 
-fn write_symlink(handles: list[ref store.Handle], t: CheckoutTarget, blob_id: objid.Id) bool = trust {
+fn write_symlink(
+    handles: list[ref store.Handle],
+    t: CheckoutTarget,
+    blob_id: objid.Id
+) bool = trust {
     val body_opt = state.read_body(handles, blob_id, types.BLOB)
     val body: mut bytes.Bytes = bytes.empty()
     match body_opt {
@@ -503,8 +507,8 @@ fn walk_tree(
             @append(walk.dirs, path)
             walk_tree(walk, e.target, path, depth + 1)
         } elif e.kind == tree.KIND_FILE
-            || e.kind == tree.KIND_EXECUTABLE
-            || e.kind == tree.KIND_SYMLINK {
+        || e.kind == tree.KIND_EXECUTABLE
+        || e.kind == tree.KIND_SYMLINK {
             add_task(walk, path, e.kind, e.target)
         } elif e.kind == tree.KIND_SUBMODULE {
             @append(walk.dirs, path)
@@ -769,7 +773,10 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     close(root_fd)
     if had_failure {
         if failed_path.len > 0 {
-            stdio.eprint("vn: checkout failed at: {s}\n", {str.view(failed_path.ptr, failed_path.len as i64)})
+            stdio.eprint(
+                "vn: checkout failed at: {s}\n",
+                {str.view(failed_path.ptr, failed_path.len as i64)}
+            )
         } else {
             stdio.eprint("vn: checkout failed\n", {})
         }

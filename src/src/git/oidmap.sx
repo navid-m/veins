@@ -120,7 +120,10 @@ fn grow(map: mut OidMap) void = trust {
     val i: mut usize = 0
     for i < old_cap {
         if @load8(@ptradd(old_slots, (i * SLOT_LEN) as i64)) != 0 {
-            val op: bytes.Bytes = bytes.bytes(@ptradd(old_slots, (i * SLOT_LEN + 1) as i64), OID_LEN)
+            val op: bytes.Bytes = bytes.bytes(
+                @ptradd(old_slots, (i * SLOT_LEN + 1) as i64),
+                OID_LEN
+            )
             val vp: bytes.Bytes = bytes.bytes(
                 @ptradd(old_slots, (i * SLOT_LEN + 1 + OID_LEN) as i64),
                 VALUE_LEN

@@ -6,11 +6,11 @@
 lib "z"
 lib "crypto"
 
-val str        = use("std/string")
-val bytes      = use("../core/bytes.sx")
-val buf        = use("../core/buf.sx")
-val lists      = use("../core/lists.sx")
-val files      = use("../io/files.sx")
+val str   = use("std/string")
+val bytes = use("../core/bytes.sx")
+val buf   = use("../core/buf.sx")
+val lists = use("../core/lists.sx")
+val files = use("../io/files.sx")
 
 pub enum GitError = {
     NotFound
@@ -58,7 +58,7 @@ pub type Object = {
     alloc: bytes.Bytes
 }
 
-pub fn free_object(o: Object) void= trust {
+pub fn free_object(o: Object) void = trust {
     if o.alloc.ptr != none {
         val p: mut ref void = o.alloc.ptr as ref void
         @free(p)
@@ -78,27 +78,32 @@ pub type GitRepo = {
     packs: list[ref GitPack]
 }
 
-extern (C) fn uncompress(dest: ref u8, dest_len: ref u64, source: ref u8, source_len: u64) i32 = "uncompress"
+extern (C) fn uncompress(
+    dest: ref u8,
+    dest_len: ref u64,
+    source: ref u8,
+    source_len: u64
+) i32 = "uncompress"
 
 
 fn be32_at(data: bytes.Bytes, off: usize) u32 = trust {
     val p: ref u8 = @ptradd(data.ptr, off as i64)
     return ((@load8(p) as u32) << 24) | ((@load8(@ptradd(p, 1)) as u32) << 16)
-        | ((@load8(@ptradd(p, 2)) as u32) << 8) | (@load8(@ptradd(p, 3)) as u32)
+    | ((@load8(@ptradd(p, 2)) as u32) << 8) | (@load8(@ptradd(p, 3)) as u32)
 }
 
-fn be64_at(data: bytes.Bytes, off: usize) u64= trust {
+fn be64_at(data: bytes.Bytes, off: usize) u64 = trust {
     val p: ref u8 = @ptradd(data.ptr, off as i64)
     val hi: u64 = ((@load8(p) as u64) << 56) | ((@load8(@ptradd(p, 1)) as u64) << 48)
-        | ((@load8(@ptradd(p, 2)) as u64) << 40) | ((@load8(@ptradd(p, 3)) as u64) << 32)
+    | ((@load8(@ptradd(p, 2)) as u64) << 40) | ((@load8(@ptradd(p, 3)) as u64) << 32)
     val lo: u64 = ((@load8(@ptradd(p, 4)) as u64) << 24) | ((@load8(@ptradd(p, 5)) as u64) << 16)
-        | ((@load8(@ptradd(p, 6)) as u64) << 8) | (@load8(@ptradd(p, 7)) as u64)
+    | ((@load8(@ptradd(p, 6)) as u64) << 8) | (@load8(@ptradd(p, 7)) as u64)
     return hi | lo
 }
 
 extern (C) fn SHA1(data: ref u8, len: usize, out: ref u8) ref u8 = "SHA1"
 
-fn sha1_of(data: bytes.Bytes) option[bytes.Bytes]= trust {
+fn sha1_of(data: bytes.Bytes) option[bytes.Bytes] = trust {
     val out: ref u8 = @alloc(20) as ref u8
     val r: ref u8 = SHA1(data.ptr, data.len, out)
     if r == none {
@@ -108,14 +113,14 @@ fn sha1_of(data: bytes.Bytes) option[bytes.Bytes]= trust {
     return some bytes.bytes(out, 20)
 }
 
-pub fn free_digest(d: bytes.Bytes) void= trust {
+pub fn free_digest(d: bytes.Bytes) void = trust {
     if d.ptr != none {
         val p: mut ref void = d.ptr as ref void
         @free(p)
     }
 }
 
-fn put_decimal(b: mut buf.Buf, v: u64) void= trust {
+fn put_decimal(b: mut buf.Buf, v: u64) void = trust {
     if v == 0 {
         buf.Buf.put_u8(b, 48)
         return
@@ -169,7 +174,7 @@ fn kind_from_name(name: bytes.Bytes) u8 = {
 }
 
 /// Git object hash: SHA-1("<kind> <length>\0" || body).
-pub fn object_hash(kind: u8, body: bytes.Bytes) option[bytes.Bytes]= trust {
+pub fn object_hash(kind: u8, body: bytes.Bytes) option[bytes.Bytes] = trust {
     val b: mut buf.Buf = buf.new(body.len + 32)
     buf.Buf.put_bytes(b, bytes.from_cstr(kind_name(kind).ptr))
     buf.Buf.put_u8(b, 32)
@@ -181,7 +186,7 @@ pub fn object_hash(kind: u8, body: bytes.Bytes) option[bytes.Bytes]= trust {
     return out
 }
 
-fn verify_hash(oid: bytes.Bytes, kind: u8, body: bytes.Bytes) bool= trust {
+fn verify_hash(oid: bytes.Bytes, kind: u8, body: bytes.Bytes) bool = trust {
     val got = object_hash(kind, body)
     match got {
         some h => {
@@ -195,7 +200,7 @@ fn verify_hash(oid: bytes.Bytes, kind: u8, body: bytes.Bytes) bool= trust {
     }
 }
 
-fn inflate_exact(input: bytes.Bytes, expected: usize) option[bytes.Bytes]= trust {
+fn inflate_exact(input: bytes.Bytes, expected: usize) option[bytes.Bytes] = trust {
     val cap: usize = expected + 1
     val dst: ref u8 = @alloc(cap) as ref u8
     @memset(dst as ref void, 0, cap)
@@ -216,7 +221,7 @@ fn inflate_exact(input: bytes.Bytes, expected: usize) option[bytes.Bytes]= trust
     return some bytes.bytes(dst, expected)
 }
 
-fn inflate_unknown(input: bytes.Bytes) option[bytes.Bytes]= trust {
+fn inflate_unknown(input: bytes.Bytes) option[bytes.Bytes] = trust {
     val base: mut usize = input.len * 3 + 4096
     for base <= 1073741824 {
         val dst: ref u8 = @alloc(base + 1) as ref u8
@@ -244,7 +249,7 @@ fn hex_digit(n: u8) u8 = {
     return (87 + n) as u8
 }
 
-fn oid_hex(oid: bytes.Bytes) ref u8= trust {
+fn oid_hex(oid: bytes.Bytes) ref u8 = trust {
     val out: ref u8 = @alloc(41) as ref u8
     val i: mut usize = 0
     for i < 20 {
@@ -303,7 +308,7 @@ fn read_delta_varint(data: bytes.Bytes, start: usize) option[GitVarint] = {
     return none
 }
 
-fn apply_delta(base: bytes.Bytes, delta: bytes.Bytes) option[bytes.Bytes]= trust {
+fn apply_delta(base: bytes.Bytes, delta: bytes.Bytes) option[bytes.Bytes] = trust {
     val src_opt = read_delta_varint(delta, 0)
     val src_size: mut u64 = 0
     val p: mut usize = 0
@@ -427,7 +432,11 @@ fn apply_delta(base: bytes.Bytes, delta: bytes.Bytes) option[bytes.Bytes]= trust
                 @free(out as ref void)
                 return none
             }
-            @memcpy(@ptradd(out, written as i64) as ref void, @ptradd(delta.ptr, p as i64) as ref void, n)
+            @memcpy(
+                @ptradd(out, written as i64) as ref void,
+                @ptradd(delta.ptr, p as i64) as ref void,
+                n
+            )
             p = p + n
             written = written + n
         }
@@ -461,11 +470,11 @@ fn find_oid(pack: ref GitPack, oid: bytes.Bytes) option[usize] = trust {
     return none
 }
 
-fn offset_at(pack: ref GitPack, i: usize) u64= trust {
+fn offset_at(pack: ref GitPack, i: usize) u64 = trust {
     return @load64(@ptradd(pack.offsets, (i * 8) as i64)) as u64
 }
 
-fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError]= trust {
+fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError] = trust {
     val data: bytes.Bytes = pack.data
     val pos: mut usize = start as usize
     if pos >= data.len {
@@ -585,7 +594,7 @@ fn read_at(repo: GitRepo, pack: ref GitPack, start: u64) result[Object, GitError
     return ok Object{kind: base_kind, body: merged, alloc: merged}
 }
 
-fn read_loose(repo: GitRepo, oid: bytes.Bytes) option[Object]= trust {
+fn read_loose(repo: GitRepo, oid: bytes.Bytes) option[Object] = trust {
     val hex: ref u8 = oid_hex(oid)
     val objroot: str.StringView = files.join(repo.git_dir, str.from_cstr(c"objects"))
     val dirname: str.StringView = str.view(hex, 2)
@@ -664,17 +673,13 @@ fn read_loose(repo: GitRepo, oid: bytes.Bytes) option[Object]= trust {
     return some o
 }
 
-pub fn read(repo: GitRepo, oid: bytes.Bytes) result[Object, GitError]= trust {
+pub fn read(repo: GitRepo, oid: bytes.Bytes) result[Object, GitError] = trust {
     pre {
         oid_len: oid.len == 20
     }
     val loose = read_loose(repo, oid)
-    match loose {
-        some o => {
-            return ok o
-        }
-        none => {
-        }
+    if loose is some o {
+        return ok o
     }
     val i: mut usize = 0
     for i < @len(repo.packs) {
@@ -709,7 +714,11 @@ fn pack_at(packs: list[ref GitPack], i: usize) ref GitPack = {
     return none
 }
 
-fn parse_idx(data: bytes.Bytes, pack_count: usize, pack_trailer: bytes.Bytes) result[ref GitPack, GitError]= trust {
+fn parse_idx(
+    data: bytes.Bytes,
+    pack_count: usize,
+    pack_trailer: bytes.Bytes
+) result[ref GitPack, GitError] = trust {
     if data.len < 40 {
         return err GitError.Corrupt
     }
@@ -737,10 +746,10 @@ fn parse_idx(data: bytes.Bytes, pack_count: usize, pack_trailer: bytes.Bytes) re
     }
 
     val is_v2: bool = data.len >= 8
-        && bytes.Bytes.at(data, 0) == 255
-        && bytes.Bytes.at(data, 1) == 116
-        && bytes.Bytes.at(data, 2) == 79
-        && bytes.Bytes.at(data, 3) == 99
+    && bytes.Bytes.at(data, 0) == 255
+    && bytes.Bytes.at(data, 1) == 116
+    && bytes.Bytes.at(data, 2) == 79
+    && bytes.Bytes.at(data, 3) == 99
     val fanout_off: mut usize = 0
     if is_v2 {
         fanout_off = 8
@@ -827,7 +836,10 @@ fn parse_idx(data: bytes.Bytes, pack_count: usize, pack_trailer: bytes.Bytes) re
     return ok p
 }
 
-fn open_pack(pack_path: str.StringView, idx_path: str.StringView) result[ref GitPack, GitError]= trust {
+fn open_pack(
+    pack_path: str.StringView,
+    idx_path: str.StringView
+) result[ref GitPack, GitError] = trust {
     val pdata_opt = files.read_all(pack_path)
     val pdata: mut bytes.Bytes = bytes.empty()
     match pdata_opt {
@@ -896,7 +908,7 @@ fn open_pack(pack_path: str.StringView, idx_path: str.StringView) result[ref Git
     return ok p
 }
 
-pub fn open(git_dir: str.StringView) result[GitRepo, GitError]= trust {
+pub fn open(git_dir: str.StringView) result[GitRepo, GitError] = trust {
     val packs: mut list[ref GitPack] = lists.new[ref GitPack]()
     val pack_dir: str.StringView = files.join(git_dir, str.from_cstr(c"objects/pack"))
     if files.exists_dir(pack_dir) {
@@ -940,7 +952,7 @@ pub fn open(git_dir: str.StringView) result[GitRepo, GitError]= trust {
     return ok GitRepo{git_dir: git_dir, packs: packs}
 }
 
-pub fn free_pack(p: ref GitPack) void= trust {
+pub fn free_pack(p: ref GitPack) void = trust {
     files.free_buffer(p.data)
     if p.oids != none {
         @free(p.oids as ref void)
@@ -954,7 +966,7 @@ pub fn free_pack(p: ref GitPack) void= trust {
     @free(p as ref void)
 }
 
-pub fn free(repo: mut GitRepo) void= trust {
+pub fn free(repo: mut GitRepo) void = trust {
     for p in repo.packs {
         free_pack(p)
     }
@@ -964,4 +976,3 @@ pub fn free(repo: mut GitRepo) void= trust {
     }
     repo.git_dir = str.view(none, 0)
 }
-

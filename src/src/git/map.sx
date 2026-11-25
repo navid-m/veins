@@ -21,7 +21,10 @@ fn map_name(base: str.StringView, suffix: str.StringView) str.StringView = {
     return files.with_suffix(base, suffix)
 }
 
-pub fn load_map(repo: layout.Repo, name: str.StringView) result[oidmap.OidMap, object.GitError] = trust {
+pub fn load_map(
+    repo: layout.Repo,
+    name: str.StringView
+) result[oidmap.OidMap, object.GitError] = trust {
     val base: str.StringView = layout.git_map_dir(repo)
     val suffix: str.StringView = str.from_cstr(c".map")
     val fname: str.StringView = files.with_suffix(name, suffix)
@@ -46,9 +49,9 @@ pub fn load_map(repo: layout.Repo, name: str.StringView) result[oidmap.OidMap, o
         return err object.GitError.Corrupt
     }
     val count: u32 = (bytes.Bytes.at(data, 5) as u32)
-        | ((bytes.Bytes.at(data, 6) as u32) << 8)
-        | ((bytes.Bytes.at(data, 7) as u32) << 16)
-        | ((bytes.Bytes.at(data, 8) as u32) << 24)
+    | ((bytes.Bytes.at(data, 6) as u32) << 8)
+    | ((bytes.Bytes.at(data, 7) as u32) << 16)
+    | ((bytes.Bytes.at(data, 8) as u32) << 24)
     val need: u64 = 9 as u64 + (count as u64) * 52 as u64
     if need != data.len as u64 {
         files.free_buffer(data)

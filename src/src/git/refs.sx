@@ -145,15 +145,11 @@ fn read_packed_refs(
         val hex: bytes.Bytes = bytes.Bytes.slice(line, 0, space)
         val name: bytes.Bytes = bytes.Bytes.slice(line, space + 1, line.len)
         val oid_opt = parse_hex_oid(hex)
-        match oid_opt {
-            some oid => {
-                if starts_with(name, bytes.bytes(c"refs/heads/", 11)) {
-                    replace_ref(branches, short_name(name, 11), oid)
-                } elif starts_with(name, bytes.bytes(c"refs/tags/", 10)) {
-                    replace_ref(tags, short_name(name, 10), oid)
-                }
-            }
-            none => {
+        if oid_opt is some oid {
+            if starts_with(name, bytes.bytes(c"refs/heads/", 11)) {
+                replace_ref(branches, short_name(name, 11), oid)
+            } elif starts_with(name, bytes.bytes(c"refs/tags/", 10)) {
+                replace_ref(tags, short_name(name, 10), oid)
             }
         }
     }
@@ -182,18 +178,10 @@ fn read_ref_dir(
             read_ref_dir(base, child_rel, refs)
         } else {
             val content_opt = read_line_file(child_path)
-            match content_opt {
-                some content => {
-                    val oid_opt = parse_hex_oid(content)
-                    match oid_opt {
-                        some oid => {
-                            replace_ref(refs, bytes.Bytes.dup(bytes.from_cstr(child_rel.ptr)), oid)
-                        }
-                        none => {
-                        }
-                    }
-                }
-                none => {
+            if content_opt is some content {
+                val oid_opt = parse_hex_oid(content)
+                if oid_opt is some oid {
+                    replace_ref(refs, bytes.Bytes.dup(bytes.from_cstr(child_rel.ptr)), oid)
                 }
             }
         }
@@ -206,7 +194,11 @@ fn read_ref_dir(
     }
 }
 
-fn resolve_head(git_dir: str.StringView, branches: list[ref Ref], tags: list[ref Ref]) bytes.Bytes = trust {
+fn resolve_head(
+    git_dir: str.StringView,
+    branches: list[ref Ref],
+    tags: list[ref Ref]
+) bytes.Bytes = trust {
     val path: str.StringView = files.join(git_dir, str.from_cstr(c"HEAD"))
     val data_opt = read_line_file(path)
     files.free_path(path)
@@ -224,25 +216,17 @@ fn resolve_head(git_dir: str.StringView, branches: list[ref Ref], tags: list[ref
         if starts_with(name, bytes.bytes(c"refs/heads/", 11)) {
             val short: bytes.Bytes = short_name(name, 11)
             val found = find_ref(branches, short)
-            match found {
-                some oid => {
-                    files.free_buffer(data)
-                    return bytes.Bytes.dup(oid)
-                }
-                none => {
-                }
+            if found is some oid {
+                files.free_buffer(data)
+                return bytes.Bytes.dup(oid)
             }
         }
         if starts_with(name, bytes.bytes(c"refs/tags/", 10)) {
             val short2: bytes.Bytes = short_name(name, 10)
             val found2 = find_ref(tags, short2)
-            match found2 {
-                some oid => {
-                    files.free_buffer(data)
-                    return bytes.Bytes.dup(oid)
-                }
-                none => {
-                }
+            if found2 is some oid {
+                files.free_buffer(data)
+                return bytes.Bytes.dup(oid)
             }
         }
         files.free_buffer(data)

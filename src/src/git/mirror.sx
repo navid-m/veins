@@ -34,7 +34,10 @@ fn gitdir_from_file(path: str.StringView) option[str.StringView] = {
             }
             val raw: bytes.Bytes = bytes.Bytes.slice(data, 8, data.len)
             val end: mut usize = raw.len
-            for end > 0 && (bytes.Bytes.at(raw, end - 1) == 10 || bytes.Bytes.at(raw, end - 1) == 13) {
+            for end > 0 && (bytes.Bytes.at(
+                    raw,
+                    end - 1
+                ) == 10 || bytes.Bytes.at(raw, end - 1) == 13) {
                 end--
             }
             val value: bytes.Bytes = bytes.Bytes.slice(raw, 0, end)
