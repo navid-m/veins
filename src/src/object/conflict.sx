@@ -70,7 +70,7 @@ fn read_values(
     val i: mut usize = 0
     for i < n {
         @append(out, read_value(r)?)
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -154,15 +154,15 @@ pub fn encode(
 
 pub fn free_conflict(c: ref Conflict) void = {
     for v in c.adds {
-        val p: mut ref void = v as ref void
+        val p: mut ref ConflictValue = v
         trust @free(p)
     }
     for v in c.removes {
-        val p: mut ref void = v as ref void
+        val p: mut ref ConflictValue = v
         trust @free(p)
     }
     @listfree(c.adds)
     @listfree(c.removes)
-    val p2: mut ref void = c as ref void
+    val p2: mut ref Conflict = c
     trust @free(p2)
 }

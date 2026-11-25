@@ -52,7 +52,7 @@ pub fn next_len(data: ref u8, len: usize) usize = {
         if (fp & MASK_S) == 0 {
             return i + 1
         }
-        i = i + 1
+        i++
     }
     for i < limit {
         val c2: u8 = trust @load8(@ptradd(data, i as i64))
@@ -60,7 +60,7 @@ pub fn next_len(data: ref u8, len: usize) usize = {
         if (fp & MASK_L) == 0 {
             return i + 1
         }
-        i = i + 1
+        i++
     }
     return limit
 }

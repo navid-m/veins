@@ -61,7 +61,7 @@ fn new_build(
 
 pub fn free_build(b: ref BlobBuild) void = {
     raw.free_objects(b.objects)
-    val p: mut ref void = b as ref void
+    val p: mut ref BlobBuild = b
     trust @free(p)
 }
 
@@ -90,11 +90,11 @@ fn node_at(nodes: list[ref NodeRef], i: usize) ref NodeRef = {
 
 pub fn free_blob(b: ref Blob) void = {
     for e in b.entries {
-        val p: mut ref void = e as ref void
+        val p: mut ref BlobEntry = e
         trust @free(p)
     }
     @listfree(b.entries)
-    trust @free(b as ref void)
+    trust @free(b)
 }
 
 /// Decode and validate a blob body.
@@ -139,7 +139,7 @@ pub fn decode(body: bytes.Bytes) result[ref Blob, derr.DecodeError] = {
         }
         total = next_total
         @append(b.entries, new_entry(objid.id(cid), length))
-        i = i + 1
+        i++
     }
     reader.Reader.finish(r)?
     return ok b
@@ -184,7 +184,7 @@ fn group_nodes(nodes: list[ref NodeRef]) list[ref Group] = {
             @append(out, new_group(start, current))
             start = i + 1
         }
-        i = i + 1
+        i++
     }
     return out
 }
@@ -198,7 +198,7 @@ fn build_node_body(nodes: list[ref NodeRef], group: ref Group, form: u8) buf.Buf
         val node = node_at(nodes, group.start + i)
         buf.Buf.put_id(b, node.id)
         buf.Buf.put_varint(b, node.length)
-        i = i + 1
+        i++
     }
     return b
 }
@@ -208,14 +208,14 @@ fn sum_group(nodes: list[ref NodeRef], group: ref Group) u64 = {
     val i: mut usize = 0
     for i < group.count {
         total = total + node_at(nodes, group.start + i).length
-        i = i + 1
+        i++
     }
     return total
 }
 
 fn free_groups(groups: list[ref Group]) void = {
     for g in groups {
-        val p: mut ref void = g as ref void
+        val p: mut ref Group = g
         trust @free(p)
     }
     @listfree(groups)
@@ -223,7 +223,7 @@ fn free_groups(groups: list[ref Group]) void = {
 
 fn free_nodes(nodes: list[ref NodeRef]) void = {
     for n in nodes {
-        val p: mut ref void = n as ref void
+        val p: mut usize = n
         trust @free(p)
     }
     @listfree(nodes)

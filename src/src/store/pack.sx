@@ -124,7 +124,7 @@ pub fn free_pack(p: ref Pack) void = {
     trust @free(p.stored_lens as ref void)
     trust @free(p.data_offs as ref void)
     trust @free(p.rec_offs as ref void)
-    val q: mut ref void = p as ref void
+    val q: mut ref Pack = p
     trust @free(q)
 }
 
@@ -162,7 +162,7 @@ pub fn decode(data: bytes.Bytes) result[ref Pack, derr.DecodeError] = trust {
     val digest: ref u8 = @alloc(32) as ref u8
     b3.hash(data.ptr, body_end, digest)
     val valid: bool = bytes.Bytes.eql(bytes.bytes(digest, 32), trailer)
-    @free(digest as ref void)
+    @free(digest)
     if !valid {
         return err derr.fail(derr.ErrorKind.HashMismatch, body_end)
     }
@@ -185,7 +185,7 @@ pub fn decode(data: bytes.Bytes) result[ref Pack, derr.DecodeError] = trust {
     for i < count {
         val rec_off: usize = reader.Reader.offset(r)
         val idp: ref u8 = reader.Reader.read_id(r)?
-        @memcpy(@ptradd(ids, (i * 32) as i64), idp as ref void, 32)
+        @memcpy(@ptradd(ids, (i * 32) as i64), idp, 32)
         @store64(@ptradd(rec_offs, (i * 8) as i64), rec_off as u64)
 
         val kind: u8 = reader.Reader.read_u8(r)?
@@ -217,7 +217,7 @@ pub fn decode(data: bytes.Bytes) result[ref Pack, derr.DecodeError] = trust {
         @store64(@ptradd(stored_lens, (i * 8) as i64), stored_len)
         @store64(@ptradd(data_offs, (i * 8) as i64), reader.Reader.offset(r) as u64)
         val _ = reader.Reader.read_raw(r, stored_len as usize)?
-        i = i + 1
+        i++
     }
     if reader.Reader.offset(r) != body_end {
         return err derr.fail(derr.ErrorKind.TrailingBytes, reader.Reader.offset(r))
@@ -250,7 +250,7 @@ pub fn get(p: ref Pack, i: usize) result[bytes.Bytes, derr.DecodeError] = {
     val stored: bytes.Bytes = Pack.stored(p, i)
     if comp == 0 {
         val out: ref u8 = @alloc(raw_len) as ref u8
-        trust @memcpy(out as ref void, stored.ptr as ref void, raw_len)
+        trust @memcpy(out, stored.ptr as ref void, raw_len)
         return ok bytes.bytes(out, raw_len)
     }
     val decoded = zstd.decompress(stored, raw_len)
@@ -322,7 +322,7 @@ pub fn encode(objects: list[ref raw.RawObject]) PackOutput = {
     val digest: ref u8 = @alloc(32) as ref u8
     trust b3.hash(b.ptr, b.len, digest)
     buf.Buf.put_raw(b, digest, 32)
-    trust @free(digest as ref void)
+    trust @free(digest)
 
     val pack_bytes: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
     val pack_trailer: bytes.Bytes = bytes.Bytes.slice(

@@ -62,7 +62,7 @@ pub fn (Index) find(idx: self, id: objid.Id) option[usize] = {
 
 pub fn free_index(idx: ref Index) void = {
     files.free_buffer(idx.data)
-    val p: mut ref void = idx as ref void
+    val p: mut ref Index = idx
     trust @free(p)
 }
 
@@ -93,7 +93,7 @@ pub fn decode(
         }
         prev = v
         last = v
-        i = i + 1
+        i++
     }
 
     val base: usize = 1032 + 64
@@ -124,7 +124,7 @@ pub fn decode(
         bytes.bytes(digest, 32),
         bytes.Bytes.slice(data, index_trailer_off, data.len)
     )
-    trust @free(digest as ref void)
+    trust @free(digest)
     if !valid {
         return err derr.fail(derr.ErrorKind.HashMismatch, index_trailer_off)
     }
@@ -133,7 +133,7 @@ pub fn decode(
     }
 
     val counts: ref u32 = @alloc(1024) as ref u32
-    trust @memset(counts as ref void, 0, 1024)
+    trust @memset(counts, 0, 1024)
     val j: mut usize = 0
     for j < count {
         val cur: ref u8 = trust @ptradd(ids, (j * 32) as i64)
@@ -141,33 +141,33 @@ pub fn decode(
             val prev_id: ref u8 = trust @ptradd(ids, ((j - 1) * 32) as i64)
             val c: i64 = compare_id(prev_id, cur)
             if c == 0 {
-                trust @free(counts as ref void)
+                trust @free(counts)
                 return err derr.fail(derr.ErrorKind.Duplicate, 1032 + j * 32)
             }
             if c > 0 {
-                trust @free(counts as ref void)
+                trust @free(counts)
                 return err derr.fail(derr.ErrorKind.Unsorted, 1032 + j * 32)
             }
         }
         val first: u8 = trust @load8(cur)
-        val slot: ref u32 = trust @ptradd(counts as ref void, (first as i64) * 4) as ref u32
+        val slot: ref u32 = trust @ptradd(counts, (first as i64) * 4) as ref u32
         val c0: u32 = @load32(slot) as u32
         @store32(slot, (c0 + 1) as i32)
-        j = j + 1
+        j++
     }
     val running: mut u32 = 0
     val k: mut usize = 0
     for k < 256 {
-        val slot2: ref u32 = trust @ptradd(counts as ref void, (k as i64) * 4) as ref u32
+        val slot2: ref u32 = trust @ptradd(counts, (k as i64) * 4) as ref u32
         running = running + (@load32(slot2) as u32)
         val stored: u32 = trust (@load32(@ptradd(data.ptr, (8 + k * 4) as i64)) as u32)
         if stored != running {
-            trust @free(counts as ref void)
+            trust @free(counts)
             return err derr.fail(derr.ErrorKind.Corrupt, 8 + k * 4)
         }
-        k = k + 1
+        k++
     }
-    trust @free(counts as ref void)
+    trust @free(counts)
 
     val idx: mut ref Index = @alloc(@sizeof(Index)) as ref Index
     idx.data = data
@@ -183,10 +183,10 @@ pub fn encode(recs: list[ref records.RecordMeta], pack_trailer: bytes.Bytes) byt
         trailer_len: pack_trailer.len == 32
     }
     val counts: ref u32 = @alloc(1024) as ref u32
-    trust @memset(counts as ref void, 0, 1024)
+    trust @memset(counts, 0, 1024)
     for r in recs {
         val first: u8 = trust @load8(r.id.ptr)
-        val slot: ref u32 = trust @ptradd(counts as ref void, (first as i64) * 4) as ref u32
+        val slot: ref u32 = trust @ptradd(counts, (first as i64) * 4) as ref u32
         val c0: u32 = @load32(slot) as u32
         @store32(slot, (c0 + 1) as i32)
     }
@@ -197,10 +197,10 @@ pub fn encode(recs: list[ref records.RecordMeta], pack_trailer: bytes.Bytes) byt
     val running: mut u32 = 0
     val k: mut usize = 0
     for k < 256 {
-        val slot2: ref u32 = trust @ptradd(counts as ref void, (k as i64) * 4) as ref u32
+        val slot2: ref u32 = trust @ptradd(counts, (k as i64) * 4) as ref u32
         running = running + (@load32(slot2) as u32)
         buf.Buf.put_u32_le(b, running)
-        k = k + 1
+        k++
     }
     for r in recs {
         buf.Buf.put_id(b, r.id.ptr)
@@ -213,8 +213,8 @@ pub fn encode(recs: list[ref records.RecordMeta], pack_trailer: bytes.Bytes) byt
     val digest: ref u8 = @alloc(32) as ref u8
     trust b3.hash(b.ptr, b.len, digest)
     buf.Buf.put_raw(b, digest, 32)
-    trust @free(digest as ref void)
-    trust @free(counts as ref void)
+    trust @free(digest)
+    trust @free(counts)
 
     val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
     buf.Buf.free(b)

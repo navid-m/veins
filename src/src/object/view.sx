@@ -64,7 +64,7 @@ fn name_valid(b: bytes.Bytes) bool = {
         if bytes.Bytes.at(b, i) == 0 {
             return false
         }
-        i = i + 1
+        i++
     }
     return true
 }
@@ -91,7 +91,7 @@ fn read_heads(r: mut reader.Reader) result[list[objid.Id], derr.DecodeError] = {
         @append(out, cur)
         prev = cur
         have_prev = true
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -112,7 +112,7 @@ fn read_id_list(
             val p2: ref u8 = reader.Reader.read_id(r)?
             @append(out, objid.id(p2))
         }
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -192,7 +192,7 @@ fn read_bookmarks(r: mut reader.Reader) result[list[ref Bookmark], derr.DecodeEr
         @append(out, bm)
         prev = name
         have_prev = true
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -225,7 +225,7 @@ fn read_tags(r: mut reader.Reader) result[list[ref TagRef], derr.DecodeError] = 
         @append(out, t)
         prev = name
         have_prev = true
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -275,7 +275,7 @@ fn read_remote_refs(r: mut reader.Reader) result[list[ref RemoteRef], derr.Decod
         prev_remote = remote
         prev_name = name
         have_prev = true
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -308,7 +308,7 @@ fn read_working_copies(r: mut reader.Reader) result[list[ref WorkspaceRef], derr
         @append(out, w)
         prev = workspace
         have_prev = true
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -342,7 +342,7 @@ pub fn encode(v: ref View) bytes.Bytes = {
     val i: mut usize = 0
     for i < @len(v.heads) {
         buf.Buf.put_id(b, id_at(v.heads, i).ptr)
-        i = i + 1
+        i++
     }
     buf.Buf.put_varint(b, @len(v.bookmarks) as u64)
     for bm in v.bookmarks {
@@ -379,25 +379,25 @@ pub fn free_view(v: ref View) void = {
     @listfree(v.heads)
     for bm in v.bookmarks {
         free_target_set(bm.targets)
-        val p: mut ref void = bm as ref void
+        val p: mut ref Bookmark = bm
         trust @free(p)
     }
     @listfree(v.bookmarks)
     for t in v.tags {
-        val p: mut ref void = t as ref void
+        val p: mut ref TagRef = t
         trust @free(p)
     }
     @listfree(v.tags)
     for rr in v.remote_refs {
-        val p: mut ref void = rr as ref void
+        val p: mut ref RemoteRef = rr
         trust @free(p)
     }
     @listfree(v.remote_refs)
     for w in v.working_copies {
-        val p: mut ref void = w as ref void
+        val p: mut ref WorkspaceRef = w
         trust @free(p)
     }
     @listfree(v.working_copies)
-    val p2: mut ref void = v as ref void
+    val p2: mut ref View = v
     trust @free(p2)
 }

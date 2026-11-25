@@ -54,7 +54,7 @@ pub fn close_handles(handles: list[ref Handle]) void = {
         pack.free_pack(h.pack)
         index.free_index(h.idx)
         files.free_path(h.path)
-        val p: mut ref void = h as ref void
+        val p: mut ref Handle = h
         trust @free(p)
     }
     @listfree(handles)
@@ -98,7 +98,7 @@ pub fn find_handles(
                 return true
             }
         }
-        i = i + 1
+        i++
     }
     return false
 }
@@ -293,7 +293,7 @@ fn contains(hay: bytes.Bytes, needle: bytes.Bytes) bool = {
         if bytes.Bytes.eql(bytes.Bytes.slice(hay, i, i + needle.len), needle) {
             return true
         }
-        i = i + 1
+        i++
     }
     return false
 }

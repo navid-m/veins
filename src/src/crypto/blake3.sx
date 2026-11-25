@@ -115,7 +115,7 @@ fn compress_into(
         g(out, 1, 6, 11, 12, block_word(block, msg_word(r, 10)), block_word(block, msg_word(r, 11)))
         g(out, 2, 7, 8, 13, block_word(block, msg_word(r, 12)), block_word(block, msg_word(r, 13)))
         g(out, 3, 4, 9, 14, block_word(block, msg_word(r, 14)), block_word(block, msg_word(r, 15)))
-        r = r + 1
+        r++
     }
 
     val i: mut usize = 0
@@ -124,7 +124,7 @@ fn compress_into(
         val hi: u64 = ldw(out, i + 8)
         stw(out, i, mask32(lo ^ hi))
         stw(out, i + 8, mask32(hi ^ ldw(cv, i)))
-        i = i + 1
+        i++
     }
 }
 
@@ -132,7 +132,7 @@ fn copy_words(dst: ref u64, src: ref u64, n: usize) void = trust {
     val i: mut usize = 0
     for i < n {
         stw(dst, i, ldw(src, i))
-        i = i + 1
+        i++
     }
 }
 
@@ -181,21 +181,21 @@ fn chunk_finalize(
     for i + 1 < total {
         @memset(blk, 0, 64)
         val blk_ptr: ref u8 = @ptradd(data, (i * 64) as i64)
-        @memcpy(blk as ref void, blk_ptr as ref void, 64)
+        @memcpy(blk, blk_ptr, 64)
         val cf: mut u64 = 0
         if i == 0 {
             cf = CHUNK_START
         }
         compress_into(out_cv, blk, counter, 64, cf, state)
         copy_words(out_cv, state, 8)
-        i = i + 1
+        i++
     }
 
     @memset(out_block, 0, 64)
     val last_len: usize = len - (i * 64)
     if last_len > 0 {
         val blk_ptr2: ref u8 = @ptradd(data, (i * 64) as i64)
-        @memcpy(out_block as ref void, blk_ptr2 as ref void, last_len)
+        @memcpy(out_block, blk_ptr2, last_len)
     }
     val start_flag: mut u64 = 0
     if i == 0 {
@@ -205,8 +205,8 @@ fn chunk_finalize(
     @store64(out_counter, counter)
     @store64(out_block_len, last_len as u64)
 
-    @free(blk as ref void)
-    @free(state as ref void)
+    @free(blk)
+    @free(state)
 }
 
 /// Pack two 32-byte chaining values into a parent block.
@@ -214,9 +214,9 @@ fn parent_output(left: ref u64, right: ref u64, out_cv: ref u64, out_block: ref 
     set_iv(out_cv)
     val i: mut usize = 0
     for i < 8 {
-        @store32(@ptradd(out_block as ref void, (i * 4) as i64), ldw(left, i) as i32)
-        @store32(@ptradd(out_block as ref void, ((i + 8) * 4) as i64), ldw(right, i) as i32)
-        i = i + 1
+        @store32(@ptradd(out_block, (i * 4) as i64), ldw(left, i) as i32)
+        @store32(@ptradd(out_block, ((i + 8) * 4) as i64), ldw(right, i) as i32)
+        i++
     }
 }
 
@@ -267,7 +267,7 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
         val total_so_far: mut u64 = i + 1
         for mask32(total_so_far & 1) == 0 {
             pop_cv(stack, depth - 1, left)
-            depth = depth - 1
+            depth--
             parent_output(left, new_cv, out_cv, out_block)
             @store64(out_flags, PARENT)
             @store64(out_counter, 0)
@@ -276,8 +276,8 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
             total_so_far = total_so_far >> 1
         }
         push_cv(stack, depth, new_cv)
-        depth = depth + 1
-        i = i + 1
+        depth++
+        i++
     }
 
     val last_off: usize = (i as usize) * 1024
@@ -295,7 +295,7 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
 
     for depth > 0 {
         pop_cv(stack, depth - 1, left)
-        depth = depth - 1
+        depth--
         output_cv(
             out_cv,
             out_block,
@@ -324,18 +324,18 @@ pub fn hash(data: ref u8, len: usize, out: ref u8) void = trust {
         val word: u64 = ldw(scratch, j / 4)
         val byte: u8 = ((word >> ((j % 4) * 8)) & 255) as u8
         @store8(@ptradd(out, j as i64), byte)
-        j = j + 1
+        j++
     }
 
-    @free(stack as ref void)
-    @free(scratch as ref void)
-    @free(out_cv as ref void)
-    @free(out_block as ref void)
-    @free(out_flags as ref void)
-    @free(out_counter as ref void)
-    @free(out_block_len as ref void)
-    @free(chunk_cv as ref void)
-    @free(new_cv as ref void)
-    @free(left as ref void)
-    @free(cur_cv as ref void)
+    @free(stack)
+    @free(scratch)
+    @free(out_cv)
+    @free(out_block)
+    @free(out_flags)
+    @free(out_counter)
+    @free(out_block_len)
+    @free(chunk_cv)
+    @free(new_cv)
+    @free(left)
+    @free(cur_cv)
 }

@@ -33,7 +33,7 @@ fn read_parents(r: mut reader.Reader) result[list[objid.Id], derr.DecodeError] =
     for i < n {
         val p: ref u8 = reader.Reader.read_id(r)?
         @append(out, objid.id(p))
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -50,7 +50,7 @@ fn read_tags(r: mut reader.Reader) result[list[ref prim.KeyValue], derr.DecodeEr
             return err derr.fail(derr.ErrorKind.InvalidValue, at)
         }
         @append(out, new_kv(key, value))
-        i = i + 1
+        i++
     }
     return ok out
 }
@@ -86,7 +86,7 @@ pub fn encode(op: ref Operation) bytes.Bytes = {
     val i: mut usize = 0
     for i < @len(op.parents) {
         buf.Buf.put_id(b, id_at(op.parents, i).ptr)
-        i = i + 1
+        i++
     }
     buf.Buf.put_id(b, op.view.ptr)
     buf.Buf.put_time_ms(b, op.start)
@@ -107,10 +107,10 @@ pub fn encode(op: ref Operation) bytes.Bytes = {
 pub fn free_operation(op: ref Operation) void = {
     @listfree(op.parents)
     for kv in op.tags {
-        val p: mut ref void = kv as ref void
+        val p: mut ref prim.KeyValue = kv
         trust @free(p)
     }
     @listfree(op.tags)
-    val p2: mut ref void = op as ref void
+    val p2: mut ref Operation = op
     trust @free(p2)
 }

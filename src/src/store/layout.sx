@@ -63,10 +63,10 @@ pub fn discover(start: str.StringView) option[Repo] = {
             if c == 47 {
                 break
             }
-            last = last - 1
+            last--
         }
         if last <= 0 {
-            val p: mut ref void = cpath as ref void
+            val p: mut ref u8 = cpath
             trust @free(p)
             return none
         }

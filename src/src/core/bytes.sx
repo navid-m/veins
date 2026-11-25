@@ -59,7 +59,7 @@ pub fn (Bytes) cmp(a: self, b: Bytes) i64 = {
         if ca > cb {
             return 1
         }
-        i = i + 1
+        i++
     }
     if a.len < b.len {
         return -1
@@ -86,7 +86,7 @@ pub fn (Bytes) eql_ascii_ci(a: self, b: Bytes) bool = {
         if ca != cb {
             return false
         }
-        i = i + 1
+        i++
     }
     return true
 }
@@ -102,7 +102,7 @@ fn ascii_lower(c: u8) u8 = {
 pub fn (Bytes) to_cstr(b: self) ref u8 = {
     val out: ref u8 = @alloc(b.len + 1) as ref u8
     if b.len > 0 {
-        trust @memcpy(out as ref void, b.ptr as ref void, b.len)
+        trust @memcpy(out, b.ptr, b.len)
     }
     trust @store8(@ptradd(out, b.len as i64), 0)
     return out
@@ -114,7 +114,7 @@ pub fn (Bytes) dup(b: self) Bytes = {
         return empty()
     }
     val out: ref u8 = @alloc(b.len) as ref u8
-    trust @memcpy(out as ref void, b.ptr as ref void, b.len)
+    trust @memcpy(out, b.ptr, b.len)
     return Bytes{ptr: out, len: b.len}
 }
 
@@ -135,7 +135,7 @@ pub fn (Bytes) starts_with(b: self, prefix: Bytes) bool = {
         if trust @load8(@ptradd(b.ptr, i as i64)) != trust @load8(@ptradd(prefix.ptr, i as i64)) {
             return false
         }
-        i = i + 1
+        i++
     }
     return true
 }

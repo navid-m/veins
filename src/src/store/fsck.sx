@@ -29,20 +29,20 @@ pub type Ctx = {
 }
 
 fn report(ctx: mut Ctx, path: str.StringView, msg: str.StringView) void = {
-    ctx.errors = ctx.errors + 1
+    ctx.errors++
     trust stdio.eprint("fsck: {s}: {s}\n", {path, msg})
 }
 
 fn report_id(ctx: mut Ctx, path: str.StringView, msg: str.StringView, id: objid.Id) void = {
-    ctx.errors = ctx.errors + 1
+    ctx.errors++
     val hx: ref u8 = objid.Id.hex(id)
     trust stdio.eprint("fsck: {s}: {s} {s}\n", {path, msg, str.from_cstr(hx)})
-    val p: mut ref void = hx as ref void
+    val p: mut ref u8 = hx
     trust @free(p)
 }
 
 fn warn(ctx: mut Ctx, path: str.StringView, msg: str.StringView) void = {
-    ctx.warnings = ctx.warnings + 1
+    ctx.warnings++
     if ctx.verbose {
         trust stdio.eprint("fsck: warning: {s}: {s}\n", {path, msg})
     }
@@ -117,7 +117,7 @@ fn check_ref(
         if !promised {
             val msg: ref u8 = @fmtalloc("missing {s} object", {what})
             report_id(ctx, path, str.from_cstr(msg), id)
-            val mp: mut ref void = msg as ref void
+            val mp: mut ref u8 = msg
             @free(mp)
         }
         return promised
@@ -128,7 +128,7 @@ fn check_ref(
             {types.name(loc.kind), types.name(expected)}
         )
         report_id(ctx, path, str.from_cstr(msg2), id)
-        val mp2: mut ref void = msg2 as ref void
+        val mp2: mut ref u8 = msg2
         @free(mp2)
         return false
     }
@@ -359,7 +359,7 @@ fn report_decode(
         {what, e.offset, derr.ErrorKind.name(e.kind)}
     )
     report(ctx, path, str.from_cstr(msg))
-    val p: mut ref void = msg as ref void
+    val p: mut ref u8 = msg
     trust @free(p)
 }
 
@@ -445,7 +445,7 @@ fn load_pack(
     }
     if eligible {
         val visited: ref u8 = @alloc(p.count + 1) as ref u8
-        @memset(visited as ref void, 0, p.count + 1)
+        @memset(visited, 0, p.count + 1)
         val j: mut usize = 0
         for j < idx.count {
             val iid: objid.Id = index.Index.id_at(idx, j)
@@ -466,7 +466,7 @@ fn load_pack(
                     report_id(ctx, pview, "index offset names no record for", iid)
                 }
             }
-            j = j + 1
+            j++
         }
         val k: mut usize = 0
         for k < p.count {
@@ -474,9 +474,9 @@ fn load_pack(
                 report_id(ctx, pview, "record is not indexed", pack.Pack.id_at(p, k))
                 eligible = false
             }
-            k = k + 1
+            k++
         }
-        @free(visited as ref void)
+        @free(visited)
     }
 
     if eligible {
@@ -545,9 +545,9 @@ fn verify_objects(ctx: mut Ctx, handles: list[ref store.Handle]) void = trust {
                     report_decode(ctx, h.path, "record", e)
                 }
             }
-            j = j + 1
+            j++
         }
-        i = i + 1
+        i++
     }
 }
 
@@ -629,7 +629,7 @@ fn check_op_log(ctx: mut Ctx, handles: list[ref store.Handle]) void = trust {
         val parsed: bool = objid.hex_decode(n, 32, raw_id)
         if !parsed {
             report(ctx, dir, "op_heads entry is not hexadecimal")
-            @free(raw_id as ref void)
+            @free(raw_id)
             continue
         }
         @append(frontier, objid.id(raw_id))

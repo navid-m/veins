@@ -57,7 +57,7 @@ fn valid_submodule(id: objid.Id) bool = {
         if trust @load8(@ptradd(id.ptr, i as i64)) != 0 {
             return false
         }
-        i = i + 1
+        i++
     }
     return true
 }
@@ -98,7 +98,7 @@ pub fn decode(body: bytes.Bytes) result[ref Tree, derr.DecodeError] = {
         @append(t.entries, entry(name, kind, objid.id(tid)))
         prev = name
         have_prev = true
-        i = i + 1
+        i++
     }
     reader.Reader.finish(r)?
     return ok t
@@ -131,7 +131,7 @@ pub fn encode(entries: list[ref TreeEntry]) result[bytes.Bytes, derr.DecodeError
         buf.Buf.put_id(b, e.target.ptr)
         prev = e.name
         have_prev = true
-        i = i + 1
+        i++
     }
     val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
     buf.Buf.free(b)
@@ -140,10 +140,10 @@ pub fn encode(entries: list[ref TreeEntry]) result[bytes.Bytes, derr.DecodeError
 
 pub fn free_tree(t: ref Tree) void = {
     for e in t.entries {
-        val p: mut ref void = e as ref void
+        val p: mut ref TreeEntry = e
         trust @free(p)
     }
     @listfree(t.entries)
-    val p2: mut ref void = t as ref void
+    val p2: mut ref Tree = t
     trust @free(p2)
 }

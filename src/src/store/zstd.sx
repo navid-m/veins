@@ -38,14 +38,14 @@ pub fn compress(src: bytes.Bytes, level: i32) bytes.Bytes = {
     }
     val dst: ref u8 = @alloc(bound) as ref u8
     val n: usize = trust ZSTD_compress(
-        dst as ref void,
+        dst,
         bound,
         src.ptr as ref void,
         src.len,
         level
     )
     if trust ZSTD_isError(n) != 0 || n >= src.len {
-        trust @free(dst as ref void)
+        trust @free(dst)
         return bytes.empty()
     }
     return bytes.bytes(dst, n)
@@ -59,13 +59,13 @@ pub fn decompress(src: bytes.Bytes, raw_len: usize) option[bytes.Bytes] = {
     }
     val dst: ref u8 = @alloc(raw_len) as ref u8
     val n: usize = trust ZSTD_decompress(
-        dst as ref void,
+        dst,
         raw_len,
         src.ptr as ref void,
         src.len
     )
     if trust ZSTD_isError(n) != 0 || n != raw_len {
-        trust @free(dst as ref void)
+        trust @free(dst)
         return none
     }
     return some bytes.bytes(dst, raw_len)
