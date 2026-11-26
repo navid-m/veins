@@ -1,0 +1,220 @@
+/// `vn fetch`: native incremental fetch.
+
+val stdio   = use("std/stdio")
+val str     = use("std/string")
+val bytes   = use("../core/bytes.sx")
+val lists   = use("../core/lists.sx")
+val objid   = use("../object/id.sx")
+val store   = use("../store/store.sx")
+val state   = use("../store/state.sx")
+val layout  = use("../store/layout.sx")
+val remote_config = use("../git/remote.sx")
+val client  = use("../protocol/client.sx")
+val transfer = use("../protocol/transfer.sx")
+val msg_refs = use("../protocol/messages.sx")
+val cmsg    = use("../core/msg.sx")
+
+fn send_chunks(c: ref client.Client, repo: layout.Repo, all: list[bytes.Bytes]) bool = trust {
+    val st: store.Store = store.open_all(repo)
+    val missing: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    for x in all {
+        val loc: mut store.Loc = store.Loc{pack_index: 0, record_index: 0, kind: 0}
+        if !store.find_handles(st.handles, objid.id(x.ptr), loc) {
+            @append(missing, x)
+        }
+    }
+    store.close(st)
+    val n: usize = @len(missing)
+    val off: mut usize = 0
+    for off < n {
+        val batch: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+        val end: usize = off + 4096
+        val lim: mut usize = n
+        if end < n {
+            lim = end
+        }
+        val i: mut usize = off
+        for i < lim {
+            val o = @get(missing, i)
+            if o is some v {
+                @append(batch, v)
+            }
+            i++
+        }
+        if !client.get_chunks(c, repo, batch) {
+            @listfree(batch)
+            @listfree(missing)
+            return false
+        }
+        @listfree(batch)
+        off = lim
+    }
+    @listfree(missing)
+    return true
+}
+
+pub fn run(args: list[ref u8], start: usize) i32 = trust {
+    val remote_name: mut bytes.Bytes = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
+    val path: mut str.StringView = str.from_cstr(c".")
+    val have_remote: mut bool = false
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            val av: bytes.Bytes = bytes.from_cstr(a)
+            if av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+                cmsg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
+            } elif !have_remote {
+                remote_name = bytes.Bytes.dup(av)
+                have_remote = true
+            } else {
+                path = str.from_cstr(a)
+            }
+        }
+        i++
+    }
+    val repo_opt = layout.discover(path)
+    val repo: mut layout.Repo = layout.Repo{root: bytes.empty()}
+    match repo_opt {
+        some r => {
+            repo = r
+        }
+        none => {
+            cmsg.error_prefix()
+            stdio.eprint("not a veins repository\n", {})
+            return 1
+        }
+    }
+    val url_opt = remote_config.url_of(repo, remote_name)
+    if url_opt is none {
+        cmsg.error_prefix()
+        stdio.eprint("unknown remote\n", {})
+        layout.free_repo(repo)
+        return 1
+    }
+    val url: mut bytes.Bytes = bytes.empty()
+    match url_opt {
+        some v => {
+            url = v
+        }
+        none => {
+            return 1
+        }
+    }
+    val key_name = remote_config.key_name_of(repo, remote_name)
+    val key: mut bytes.Bytes = bytes.empty()
+    if key_name is some k {
+        key = k
+    }
+    val pin_opt = remote_config.tls_pin_of(repo, remote_name)
+    val pin: mut bytes.Bytes = bytes.empty()
+    if pin_opt is some pv {
+        pin = pv
+    }
+    val repo_name: bytes.Bytes = client.url_repo_name(url)
+    val c_opt = client.connect_pinned(url, key, repo_name, pin)
+    bytes.free_owned(url)
+    if key.ptr != none {
+        bytes.free_owned(key)
+    }
+    if repo_name.ptr != none {
+        bytes.free_owned(repo_name)
+    }
+    val c: mut ref client.Client = none
+    match c_opt {
+        some v => {
+            c = v
+        }
+        none => {
+            cmsg.error_prefix()
+            stdio.eprint("cannot connect or authenticate\n", {})
+            layout.free_repo(repo)
+            return 1
+        }
+    }
+    val refs_opt = client.list_refs(c)
+    if refs_opt is none {
+        cmsg.error_prefix()
+        stdio.eprint("cannot list refs\n", {})
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
+    val refs: mut list[msg_refs.RefInfo] = lists.new[msg_refs.RefInfo]()
+    match refs_opt {
+        some rv => {
+            refs = rv
+        }
+        none => {
+            return 1
+        }
+    }
+    val st: store.Store = store.open_all(repo)
+    val haves: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val hs: list[objid.Id] = state.heads(repo)
+    for h in hs {
+        @append(haves, bytes.Bytes.dup(bytes.bytes(h.ptr, 32)))
+    }
+    graph_free_ids(hs)
+    val wants: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    for r in refs {
+        if r.target.ptr != none {
+            @append(wants, bytes.Bytes.dup(bytes.bytes(r.target.ptr, 32)))
+        }
+    }
+    client.negotiate(c, wants, haves)
+    val passed: bool = client.fetch_skeleton(c, repo, wants)
+    transfer.free_id_bytes(wants)
+    transfer.free_id_bytes(haves)
+    store.close(st)
+    if !passed {
+        cmsg.error_prefix()
+        stdio.eprint("fetch failed\n", {})
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
+    val st2: store.Store = store.open_all(repo)
+    val commits: mut list[objid.Id] = lists.new[objid.Id]()
+    for r in refs {
+        if r.target.ptr != none {
+            @append(commits, objid.id(r.target.ptr))
+        }
+    }
+    val chunks: list[bytes.Bytes] = transfer.chunks_for_commits(st2.handles, commits)
+    val chunks_ok: bool = send_chunks(c, repo, chunks)
+    transfer.free_id_bytes(chunks)
+    @listfree(commits)
+    store.close(st2)
+    if !chunks_ok {
+        cmsg.error_prefix()
+        stdio.eprint("chunk fetch failed\n", {})
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
+    val applied: i32 = transfer.apply_refs(repo, refs, remote_name, false)
+    msg_refs.free_refs(refs)
+    client.free_client(c)
+    layout.free_repo(repo)
+    if applied != 0 {
+        cmsg.error_prefix()
+        stdio.eprint("cannot write repository state\n", {})
+        return 1
+    }
+    cmsg.info_prefix()
+    stdio.print("fetched from {s}\n", {str.view(remote_name.ptr, remote_name.len as i64)})
+    bytes.free_owned(remote_name)
+    return 0
+}
+
+fn graph_free_ids(ids: list[objid.Id]) void = trust {
+    for x in ids {
+        if x.ptr != none {
+            bytes.free_owned(x)
+        }
+    }
+    @listfree(ids)
+}

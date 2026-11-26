@@ -1,0 +1,198 @@
+/// `vn push`: native push.
+
+val stdio   = use("std/stdio")
+val str     = use("std/string")
+val bytes   = use("../core/bytes.sx")
+val lists   = use("../core/lists.sx")
+val objid   = use("../object/id.sx")
+val graph   = use("../object/graph.sx")
+val view    = use("../object/view.sx")
+val store   = use("../store/store.sx")
+val state   = use("../store/state.sx")
+val layout  = use("../store/layout.sx")
+val remote_config = use("../git/remote.sx")
+val client  = use("../protocol/client.sx")
+val transfer = use("../protocol/transfer.sx")
+val msg_refs = use("../protocol/messages.sx")
+val cmsg    = use("../core/msg.sx")
+
+fn find_server_target(refs: list[msg_refs.RefInfo], name: bytes.Bytes) bytes.Bytes = trust {
+    for r in refs {
+        if bytes.Bytes.eql(r.name, name) {
+            return bytes.Bytes.dup(r.target)
+        }
+    }
+    return bytes.empty()
+}
+
+pub fn run(args: list[ref u8], start: usize) i32 = trust {
+    val remote_name: mut bytes.Bytes = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
+    val bookmark: mut bytes.Bytes = bytes.empty()
+    val path: mut str.StringView = str.from_cstr(c".")
+    val have_remote: mut bool = false
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            val av: bytes.Bytes = bytes.from_cstr(a)
+            if av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+                cmsg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
+            } elif !have_remote {
+                remote_name = bytes.Bytes.dup(av)
+                have_remote = true
+            } elif bookmark.ptr == none {
+                bookmark = bytes.Bytes.dup(av)
+            } else {
+                path = str.from_cstr(a)
+            }
+        }
+        i++
+    }
+    if bookmark.ptr == none {
+        cmsg.error_prefix()
+        stdio.eprint("push requires a bookmark name\n", {})
+        return 1
+    }
+    val repo_opt = layout.discover(path)
+    val repo: mut layout.Repo = layout.Repo{root: bytes.empty()}
+    match repo_opt {
+        some r => {
+            repo = r
+        }
+        none => {
+            cmsg.error_prefix()
+            stdio.eprint("not a veins repository\n", {})
+            return 1
+        }
+    }
+    val url_opt = remote_config.url_of(repo, remote_name)
+    if url_opt is none {
+        cmsg.error_prefix()
+        stdio.eprint("unknown remote\n", {})
+        layout.free_repo(repo)
+        return 1
+    }
+    val url: mut bytes.Bytes = bytes.empty()
+    match url_opt {
+        some v => {
+            url = v
+        }
+        none => {
+            return 1
+        }
+    }
+    val key_name = remote_config.key_name_of(repo, remote_name)
+    val key: mut bytes.Bytes = bytes.empty()
+    if key_name is some k {
+        key = k
+    }
+    val pin_opt = remote_config.tls_pin_of(repo, remote_name)
+    val pin: mut bytes.Bytes = bytes.empty()
+    if pin_opt is some pv {
+        pin = pv
+    }
+    val st: store.Store = store.open_all(repo)
+    val v_opt = state.current_view(repo, st.handles)
+    val v: mut ref view.View = none
+    match v_opt {
+        some x => {
+            v = x
+        }
+        none => {
+            v = state.empty_view()
+        }
+    }
+    val target_opt = graph.resolve(st.handles, v, bookmark)
+    if target_opt is none {
+        cmsg.error_prefix()
+        stdio.eprint("unknown bookmark: {s}\n", {str.view(bookmark.ptr, bookmark.len as i64)})
+        view.free_view(v)
+        store.close(st)
+        layout.free_repo(repo)
+        return 1
+    }
+    val target: mut objid.Id = objid.id_none()
+    match target_opt {
+        some tv => {
+            target = graph.copy_id(tv)
+        }
+        none => {
+            return 1
+        }
+    }
+    val roots: mut list[objid.Id] = lists.new[objid.Id]()
+    @append(roots, target)
+    val commits: list[objid.Id] = graph.collect(st.handles, roots)
+    val objects: list[objid.Id] = transfer.objects_for_commits(st.handles, commits)
+    @listfree(roots)
+    view.free_view(v)
+    store.close(st)
+    val repo_name: bytes.Bytes = client.url_repo_name(url)
+    val c_opt = client.connect_pinned(url, key, repo_name, pin)
+    bytes.free_owned(url)
+    if key.ptr != none {
+        bytes.free_owned(key)
+    }
+    if repo_name.ptr != none {
+        bytes.free_owned(repo_name)
+    }
+    val c: mut ref client.Client = none
+    match c_opt {
+        some x => {
+            c = x
+        }
+        none => {
+            cmsg.error_prefix()
+            stdio.eprint("cannot connect or authenticate\n", {})
+            transfer.free_id_bytes(commits)
+            transfer.free_id_bytes(objects)
+            layout.free_repo(repo)
+            return 1
+        }
+    }
+    if !client.push_objects(c, repo, objects) {
+        cmsg.error_prefix()
+        stdio.eprint("push transfer failed\n", {})
+        client.free_client(c)
+        transfer.free_id_bytes(commits)
+        transfer.free_id_bytes(objects)
+        layout.free_repo(repo)
+        return 1
+    }
+    val refs_opt = client.list_refs(c)
+    val old: mut bytes.Bytes = bytes.empty()
+    if refs_opt is some refs {
+        old = find_server_target(refs, bookmark)
+        msg_refs.free_refs(refs)
+    }
+    val updates: mut list[msg_refs.UpdateRef] = lists.new[msg_refs.UpdateRef]()
+    @append(
+        updates,
+        msg_refs.UpdateRef{
+            name: bytes.Bytes.dup(bookmark),
+            expected: old,
+            target: bytes.Bytes.dup(bytes.bytes(target.ptr, 32))
+        }
+    )
+    val pushed: bool = client.update_refs(c, updates)
+    msg_refs.free_updates(updates)
+    client.free_client(c)
+    transfer.free_id_bytes(commits)
+    transfer.free_id_bytes(objects)
+    layout.free_repo(repo)
+    if !pushed {
+        cmsg.error_prefix()
+        stdio.eprint("ref update rejected\n", {})
+        return 1
+    }
+    cmsg.info_prefix()
+    stdio.print(
+        "pushed {s} to {s}\n",
+        {str.view(bookmark.ptr, bookmark.len as i64), str.view(remote_name.ptr, remote_name.len as i64)}
+    )
+    bytes.free_owned(bookmark)
+    bytes.free_owned(remote_name)
+    return 0
+}

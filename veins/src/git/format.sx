@@ -421,6 +421,10 @@ pub fn parse_commit(body: bytes.Bytes) option[ref ParsedCommit] = trust {
 }
 
 pub fn free_parsed_commit(c: ref ParsedCommit) void = trust {
+    if c.tree.ptr != none {
+        val tp: mut ref void = c.tree.ptr as ref void
+        @free(tp)
+    }
     for p in c.parents {
         if p.ptr != none {
             val pp: mut ref void = p.ptr as ref void

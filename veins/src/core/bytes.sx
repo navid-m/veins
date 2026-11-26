@@ -139,3 +139,19 @@ pub fn (Bytes) starts_with(b: self, prefix: Bytes) bool = {
     }
     return true
 }
+
+/// Release an owned byte span (frees the pointer, not the descriptor).
+pub fn free_owned(b: Bytes) void = {
+    if b.ptr != none {
+        val p: mut ref void = b.ptr as ref void
+        trust @free(p)
+    }
+}
+
+/// Free a raw owned pointer.
+pub fn free_ptr(p: ref u8) void = {
+    if p != none {
+        val q: mut ref void = p as ref void
+        trust @free(q)
+    }
+}

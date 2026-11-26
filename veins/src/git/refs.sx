@@ -13,6 +13,7 @@ pub type Ref = {
 pub type RefSet = {
     branches: mut list[ref Ref]
     tags: mut list[ref Ref]
+    remotes: mut list[ref Ref]
     head: mut bytes.Bytes
 }
 
@@ -94,6 +95,10 @@ fn replace_ref(refs: mut list[ref Ref], name: bytes.Bytes, oid: bytes.Bytes) voi
         val o = @get(refs, i)
         if o is some r {
             if bytes.Bytes.eql(r.name, name) {
+                if r.oid.ptr != none {
+                    val old: mut ref void = r.oid.ptr as ref void
+                    @free(old)
+                }
                 r.oid = oid
                 return
             }
@@ -181,8 +186,9 @@ fn read_ref_dir(
             if content_opt is some content {
                 val oid_opt = parse_hex_oid(content)
                 if oid_opt is some oid {
-                    replace_ref(refs, bytes.Bytes.dup(bytes.from_cstr(child_rel.ptr)), oid)
+                    replace_ref(refs, bytes.from_cstr(child_rel.ptr), oid)
                 }
+                files.free_buffer(content)
             }
         }
         files.free_path(child_rel)
@@ -254,8 +260,12 @@ pub fn read(git_dir: str.StringView) RefSet = trust {
     val tags_base: str.StringView = files.join(git_dir, str.from_cstr(c"refs/tags"))
     read_ref_dir(tags_base, str.view(none, 0), tags)
     files.free_path(tags_base)
+    val remotes: mut list[ref Ref] = lists.new[ref Ref]()
+    val remotes_base: str.StringView = files.join(git_dir, str.from_cstr(c"refs/remotes"))
+    read_ref_dir(remotes_base, str.view(none, 0), remotes)
+    files.free_path(remotes_base)
     val head: bytes.Bytes = resolve_head(git_dir, branches, tags)
-    return RefSet{branches: branches, tags: tags, head: head}
+    return RefSet{branches: branches, tags: tags, remotes: remotes, head: head}
 }
 
 fn free_refs(refs: list[ref Ref]) void = trust {
@@ -277,6 +287,7 @@ fn free_refs(refs: list[ref Ref]) void = trust {
 pub fn free(set: RefSet) void = trust {
     free_refs(set.branches)
     free_refs(set.tags)
+    free_refs(set.remotes)
     if set.head.ptr != none {
         val hp: mut ref void = set.head.ptr as ref void
         @free(hp)

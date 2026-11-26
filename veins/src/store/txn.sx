@@ -449,6 +449,7 @@ pub fn finish(tx: mut ref Txn, description: bytes.Bytes) i32 = trust {
     op.username = username
     op.description = bytes.Bytes.dup(description)
     op.tags = tags
+    op.owned = bytes.empty()
     val op_body: bytes.Bytes = operation.encode(op)
     val op_id: objid.Id = writer.add(tx.writer, types.OPERATION, op_body)
     operation.free_operation(op)

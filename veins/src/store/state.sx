@@ -61,6 +61,7 @@ pub fn read_view(handles: list[ref store.Handle], id: objid.Id) option[ref view.
     val decoded = view.decode(body)
     match decoded {
         ok v => {
+            v.owned = body
             return some v
         }
         err _ => {
@@ -87,6 +88,7 @@ pub fn read_operation(
     val decoded = operation.decode(body)
     match decoded {
         ok op => {
+            op.owned = body
             return some op
         }
         err _ => {
@@ -186,6 +188,7 @@ pub fn current_view(
 ) option[ref view.View] = trust {
     val hs: list[objid.Id] = heads(repo)
     if @len(hs) == 0 {
+        @listfree(hs)
         return none
     }
     val first = @get(hs, 0)
@@ -227,6 +230,7 @@ pub fn empty_view() ref view.View = trust {
     v.tags = lists.new[ref view.TagRef]()
     v.remote_refs = lists.new[ref view.RemoteRef]()
     v.working_copies = lists.new[ref view.WorkspaceRef]()
+    v.owned = bytes.empty()
     return v
 }
 

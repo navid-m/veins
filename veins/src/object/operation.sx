@@ -17,6 +17,7 @@ pub type Operation = {
     username: mut bytes.Bytes
     description: mut bytes.Bytes
     tags: mut list[ref prim.KeyValue]
+    owned: mut bytes.Bytes
 }
 
 fn new_kv(key: bytes.Bytes, value: bytes.Bytes) ref prim.KeyValue = {
@@ -58,6 +59,7 @@ fn read_tags(r: mut reader.Reader) result[list[ref prim.KeyValue], derr.DecodeEr
 pub fn decode(body: bytes.Bytes) result[ref Operation, derr.DecodeError] = {
     val r: mut reader.Reader = reader.new(body.ptr, body.len)
     val op: mut ref Operation = @alloc(@sizeof(Operation)) as ref Operation
+    op.owned = bytes.empty()
     op.parents = read_parents(r)?
     val v: ref u8 = reader.Reader.read_id(r)?
     op.view = objid.id(v)
@@ -111,6 +113,10 @@ pub fn free_operation(op: ref Operation) void = {
         trust @free(p)
     }
     @listfree(op.tags)
+    if op.owned.ptr != none {
+        val ob: mut ref void = op.owned.ptr as ref void
+        trust @free(ob)
+    }
     val p2: mut ref void = op as ref void
     trust @free(p2)
 }

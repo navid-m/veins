@@ -23,6 +23,7 @@ val layout     = use("../store/layout.sx")
 val state      = use("../store/state.sx")
 val txn        = use("../store/txn.sx")
 val viewops    = use("../store/viewops.sx")
+val promisor = use("../protocol/promisor.sx")
 val snapshot   = use("../worktree/snapshot.sx")
 val files      = use("../io/files.sx")
 val native     = use("../io/native.sx")
@@ -392,7 +393,14 @@ fn write_blob_data(
     } elif b.form == blob.FORM_LEAF {
         for e in b.entries {
             val chunk_opt = state.read_body(handles, e.id, types.CHUNK)
-            match chunk_opt {
+            val chunk2: mut option[bytes.Bytes] = chunk_opt
+            if chunk2 is none {
+                promisor.ensure(handles)
+                if promisor.is_active() {
+                    chunk2 = promisor.fetch_chunk(e.id)
+                }
+            }
+            match chunk2 {
                 some chunk => {
                     if !native.write_fd_all(fd, chunk) {
                         success = false
@@ -1324,9 +1332,13 @@ fn materialize_tree(
             git_usable = false
         }
     }
+    promisor.ensure(handles)
     val count: usize = cpu_count()
     val n: usize = @len(tasks)
     val workers: mut usize = count
+    if promisor.is_active() {
+        workers = 1
+    }
     if workers < 1 {
         workers = 1
     }
@@ -1338,6 +1350,7 @@ fn materialize_tree(
     if n == 0 {
         workers = 0
     }
+    val use_threads: bool = !promisor.is_active()
     val w: mut usize = 0
     for w < workers {
         val job: mut ref CheckoutJob = @alloc(@sizeof(CheckoutJob)) as ref CheckoutJob
@@ -1352,15 +1365,19 @@ fn materialize_tree(
         job.git_lock = git_lock
         job.has_git = git_usable
         @append(jobs, job)
-        val tr = thread.Thread.new[allocators.HeapAllocator](ac, checkout_worker, job as ref void)
-        match tr {
-            ok t => {
-                @append(thread_refs, t)
+        if use_threads {
+            val tr = thread.Thread.new[allocators.HeapAllocator](ac, checkout_worker, job as ref void)
+            match tr {
+                ok t => {
+                    @append(thread_refs, t)
+                }
+                err _ => {
+                    job.failed = true
+                    job.error = bytes.Bytes.dup(bytes.from_cstr(c"cannot start checkout thread"))
+                }
             }
-            err _ => {
-                job.failed = true
-                job.error = bytes.Bytes.dup(bytes.from_cstr(c"cannot start checkout thread"))
-            }
+        } else {
+            checkout_worker(job as ref void)
         }
         w++
     }
@@ -1371,13 +1388,15 @@ fn materialize_tree(
     for j < @len(jobs) {
         val job = @get(jobs, j)
         if job is some jb {
-            val tr = @get(thread_refs, j)
-            if tr is some t {
-                val joined = thread.Thread.join[allocators.HeapAllocator](ac, t)
-                match joined {
-                    ok _ => {
-                    }
-                    err _ => {
+            if use_threads {
+                val tr = @get(thread_refs, j)
+                if tr is some t {
+                    val joined = thread.Thread.join[allocators.HeapAllocator](ac, t)
+                    match joined {
+                        ok _ => {
+                        }
+                        err _ => {
+                        }
                     }
                 }
             }
@@ -1615,5 +1634,52 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     if old_root is some or3 {
         free_id(or3)
     }
+    return status
+}
+
+/// Materialize the working-copy commit without snapshotting first. Used after
+/// a clone, when the directory is empty and must not become a new commit.
+pub fn materialize_working_copy(repo: layout.Repo) i32 = trust {
+    val st: store.Store = store.open_all(repo)
+    val v_opt = state.current_view(repo, st.handles)
+    val v: mut ref view.View = none
+    match v_opt {
+        some x => {
+            v = x
+        }
+        none => {
+            store.close(st)
+            return 1
+        }
+    }
+    val wc_opt = viewops.working_copy(v)
+    view.free_view(v)
+    val wc: mut objid.Id = objid.id_none()
+    match wc_opt {
+        some id => {
+            wc = id
+        }
+        none => {
+            store.close(st)
+            return 1
+        }
+    }
+    val root_opt = tree_of_commit(st.handles, wc)
+    val root: mut objid.Id = objid.id_none()
+    match root_opt {
+        some r => {
+            root = r
+        }
+        none => {
+            store.close(st)
+            free_id(wc)
+            return 1
+        }
+    }
+    val old_none: option[objid.Id] = none
+    val status: i32 = materialize_commit(repo, st.handles, old_none, root)
+    store.close(st)
+    free_id(wc)
+    free_id(root)
     return status
 }

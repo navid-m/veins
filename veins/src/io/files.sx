@@ -174,16 +174,28 @@ pub fn rename_path(oldp: str.StringView, newp: str.StringView) bool = {
 /// List directory entry names. Each name is an owned NUL-terminated string.
 /// The caller releases the result with `free_names`.
 pub fn list_dir(p: str.StringView) list[ref u8] = {
+    val out: mut list[ref u8] = lists.new[ref u8]()
     val z: str.ZString = trust str.zstr_from[allocators.HeapAllocator](heap(), p)
     if z.ptr == none {
-        return lists.new[ref u8]()
+        return out
     }
-    val result = trust fs.walk_dir_cstr[allocators.HeapAllocator](heap(), z.ptr)
+    val arena_r = trust allocators.ScopedArena.new(4096 as usize)
+    match arena_r {
+        ok sa => {
+            val la: allocators.ListArena = allocators.ListArena{arena: sa}
+            val names = trust fs.walk_dir_cstr[allocators.ListArena](la, z.ptr)
+            if names is some entries {
+                for n in entries {
+                    @append(out, n)
+                }
+            }
+            trust allocators.ScopedArena.free(sa)
+        }
+        err _ => {
+        }
+    }
     trust str.zstr_free[allocators.HeapAllocator](heap(), z)
-    if result is some names {
-        return names
-    }
-    return lists.new[ref u8]()
+    return out
 }
 
 pub fn free_names(names: list[ref u8]) void = {

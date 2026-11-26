@@ -14,6 +14,13 @@ pub fn usage() void = trust {
     stdio.puts("subcommands:")
     stdio.puts("  init         create a repository")
     stdio.puts("  git          import from or export to git")
+    stdio.puts("  clone        clone a repository over the native protocol")
+    stdio.puts("  fetch        fetch from a native remote")
+    stdio.puts("  push         push a bookmark to a native remote")
+    stdio.puts("  serve        run the native server over stdio or TLS")
+    stdio.puts("  key          manage local Ed25519 keys")
+    stdio.puts("  access       manage a served repository's access file")
+    stdio.puts("  whoami       report the role granted by a server")
     stdio.puts("  co           write a revision into the working directory; alias: checkout")
     stdio.puts("  stat         show working-copy changes; alias: status")
     stdio.puts("  ls           list tracked files")
@@ -63,6 +70,10 @@ fn show_git() void = trust {
     stdio.puts("  import [-source:<gitdir>] [path]")
     stdio.puts("                            import reachable git commits and refs")
     stdio.puts("  export [path]             export commits into the git mirror")
+    stdio.puts("  fetch [<remote>] [path]   git fetch into the mirror, then import")
+    stdio.puts("  push [<remote>] <bookmark> [path]")
+    stdio.puts("                            export and git push a bookmark")
+    stdio.puts("  remote <add|list|remove>  manage git remotes")
     stdio.puts("")
     stdio.puts("run 'vn help git <subcommand>' for details")
 }
@@ -323,6 +334,50 @@ fn show_help() void = trust {
     stdio.puts("  [command]                 command to describe")
 }
 
+
+fn show_clone() void = trust {
+    stdio.puts("usage: vn clone <url> [-blobs:<head|none|all>] [-key:<name>] [-pin:<sha256>] [path]")
+    stdio.puts("")
+    stdio.puts("clone a repository over file://, ssh://, or veins://")
+}
+
+fn show_fetch() void = trust {
+    stdio.puts("usage: vn fetch [<remote>] [path]")
+    stdio.puts("")
+    stdio.puts("fetch new history and chunks from a configured native remote")
+}
+
+fn show_push() void = trust {
+    stdio.puts("usage: vn push [<remote>] <bookmark> [path]")
+    stdio.puts("")
+    stdio.puts("push a bookmark to a configured native remote")
+}
+
+fn show_serve() void = trust {
+    stdio.puts("usage: vn serve -stdio <repo>")
+    stdio.puts("       vn serve -listen <addr:port> -root <dir> -tls-cert <file> -tls-key <file>")
+    stdio.puts("")
+    stdio.puts("run the native server over standard input/output or TLS 1.3")
+}
+
+fn show_key() void = trust {
+    stdio.puts("usage: vn key <generate|list|show> [name]")
+    stdio.puts("")
+    stdio.puts("manage local Ed25519 keys in the user key directory")
+}
+
+fn show_access() void = trust {
+    stdio.puts("usage: vn access <add|list|remove|anonymous> ...")
+    stdio.puts("")
+    stdio.puts("manage a served repository's .veins/access policy")
+}
+
+fn show_whoami() void = trust {
+    stdio.puts("usage: vn whoami [<remote>|<url>]")
+    stdio.puts("")
+    stdio.puts("connect to a server and report the granted role and key fingerprint")
+}
+
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
     if start >= @len(args) {
         usage()
@@ -424,6 +479,34 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         show_op()
         return 0
     }
+    if cmd_is(cmd, c"clone", 5) {
+        show_clone()
+        return 0
+    }
+    if cmd_is(cmd, c"fetch", 5) {
+        show_fetch()
+        return 0
+    }
+    if cmd_is(cmd, c"push", 4) {
+        show_push()
+        return 0
+    }
+    if cmd_is(cmd, c"serve", 5) {
+        show_serve()
+        return 0
+    }
+    if cmd_is(cmd, c"key", 3) {
+        show_key()
+        return 0
+    }
+    if cmd_is(cmd, c"access", 6) {
+        show_access()
+        return 0
+    }
+    if cmd_is(cmd, c"whoami", 6) {
+        show_whoami()
+        return 0
+    }
     if cmd_is(cmd, c"git", 3) {
         if start + 1 < @len(args) {
             val sub_opt = @get(args, start + 1)
@@ -434,6 +517,18 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                 }
                 if cmd_is(sub, c"export", 6) {
                     show_git_export()
+                    return 0
+                }
+                if cmd_is(sub, c"fetch", 5) {
+                    stdio.puts("usage: vn git fetch [<remote>] [path]")
+                    return 0
+                }
+                if cmd_is(sub, c"push", 4) {
+                    stdio.puts("usage: vn git push [<remote>] <bookmark> [path]")
+                    return 0
+                }
+                if cmd_is(sub, c"remote", 6) {
+                    stdio.puts("usage: vn git remote <add|list|remove> ...")
                     return 0
                 }
                 msg.error_prefix()

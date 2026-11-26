@@ -1,0 +1,356 @@
+/// Server-side `.veins/access` policy parsing and management.
+
+val str    = use("std/string")
+val bytes  = use("../core/bytes.sx")
+val buf    = use("../core/buf.sx")
+val lists  = use("../core/lists.sx")
+val files  = use("../io/files.sx")
+val layout = use("../store/layout.sx")
+val ed     = use("../crypto/ed25519.sx")
+val tls    = use("../crypto/tls.sx")
+
+pub val ROLE_ANONYMOUS: u8 = 0
+pub val ROLE_READ: u8 = 1
+pub val ROLE_WRITE: u8 = 2
+
+pub type AccessEntry = {
+    public_key: mut bytes.Bytes
+    name: mut bytes.Bytes
+    role: mut u64
+}
+
+pub type Access = {
+    valid: mut bool
+    error_line: mut i64
+    anonymous_read: mut bool
+    entries: mut list[ref AccessEntry]
+}
+
+fn trim(b: bytes.Bytes) bytes.Bytes = trust {
+    val start: mut usize = 0
+    val end: mut usize = b.len
+    for start < end {
+        val c: u8 = bytes.Bytes.at(b, start)
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            break
+        }
+        start++
+    }
+    for end > start {
+        val c2: u8 = bytes.Bytes.at(b, end - 1)
+        if c2 != 32 && c2 != 9 && c2 != 13 && c2 != 10 {
+            break
+        }
+        end--
+    }
+    return bytes.Bytes.slice(b, start, end)
+}
+
+fn tokenize(line: bytes.Bytes) list[bytes.Bytes] = trust {
+    val out: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val start: mut usize = 0
+    val i: mut usize = 0
+    for i <= line.len {
+        val at_end: bool = i == line.len
+        if at_end || bytes.Bytes.at(line, i) == 32 || bytes.Bytes.at(line, i) == 9 {
+            if i > start {
+                @append(out, bytes.Bytes.slice(line, start, i))
+            }
+            start = i + 1
+        }
+        i++
+    }
+    return out
+}
+
+fn token(toks: list[bytes.Bytes], i: usize) bytes.Bytes = trust {
+    val o = @get(toks, i)
+    if o is some v {
+        return v
+    }
+    return bytes.empty()
+}
+
+pub fn path(repo: layout.Repo) str.StringView = {
+    return files.join(layout.veins_dir(repo), str.from_cstr(c"access"))
+}
+
+fn free_entries(es: list[ref AccessEntry]) void = trust {
+    for e in es {
+        if e.public_key.ptr != none {
+            bytes.free_ptr(e.public_key.ptr)
+        }
+        if e.name.ptr != none && e.name.ptr != e.public_key.ptr {
+            bytes.free_ptr(e.name.ptr)
+        }
+        val ep: mut ref void = e as ref void
+        @free(ep)
+    }
+    @listfree(es)
+}
+
+pub fn empty() Access = {
+    return Access{
+        valid: true,
+        error_line: 0,
+        anonymous_read: false,
+        entries: lists.new[ref AccessEntry]()
+    }
+}
+
+fn invalid(line: i64) Access = {
+    return Access{
+        valid: false,
+        error_line: line,
+        anonymous_read: false,
+        entries: lists.new[ref AccessEntry]()
+    }
+}
+
+pub fn free(a: Access) void = trust {
+    free_entries(a.entries)
+}
+
+fn find(es: list[ref AccessEntry], public_key: bytes.Bytes) option[usize] = trust {
+    val i: mut usize = 0
+    for i < @len(es) {
+        val o = @get(es, i)
+        if o is some e {
+            if bytes.Bytes.eql(e.public_key, public_key) {
+                return some i
+            }
+        }
+        i++
+    }
+    return none
+}
+
+fn parse(text: bytes.Bytes) Access = trust {
+    val acc: mut Access = empty()
+    val start: mut usize = 0
+    val line_no: mut i64 = 0
+    val i: mut usize = 0
+    for i <= text.len {
+        if i == text.len || bytes.Bytes.at(text, i) == 10 {
+            line_no++
+            val line: bytes.Bytes = trim(bytes.Bytes.slice(text, start, i))
+            if line.len > 0 && bytes.Bytes.at(line, 0) != 35 {
+                val toks: list[bytes.Bytes] = tokenize(line)
+                val nt: usize = @len(toks)
+                val bad: mut bool = false
+                if nt == 2 && bytes.Bytes.eql(token(toks, 0), bytes.bytes(c"anonymous", 9)) {
+                    if bytes.Bytes.eql(token(toks, 1), bytes.bytes(c"read", 4)) {
+                        acc.anonymous_read = true
+                    } else {
+                        bad = true
+                    }
+                } elif nt >= 3 && bytes.Bytes.eql(token(toks, 0), bytes.bytes(c"allow", 5)) {
+                    val role_t: bytes.Bytes = token(toks, 1)
+                    val role: mut u8 = 0
+                    if bytes.Bytes.eql(role_t, bytes.bytes(c"read", 4)) {
+                        role = ROLE_READ
+                    } elif bytes.Bytes.eql(role_t, bytes.bytes(c"write", 5)) {
+                        role = ROLE_WRITE
+                    } else {
+                        bad = true
+                    }
+                    val pub_opt = ed.parse_public(token(toks, 2))
+                    val public_key: mut bytes.Bytes = bytes.empty()
+                    match pub_opt {
+                        some p => {
+                            public_key = p
+                        }
+                        none => {
+                            bad = true
+                        }
+                    }
+                    if !bad {
+                        if find(acc.entries, public_key) is some _ {
+                            bad = true
+                        } else {
+                            val e: mut ref AccessEntry = @alloc(@sizeof(AccessEntry)) as ref AccessEntry
+                            e.role = role as u64
+                            e.public_key = public_key
+                            e.name = bytes.empty()
+                            if nt >= 4 {
+                                e.name = bytes.Bytes.dup(token(toks, 3))
+                            }
+                            @append(acc.entries, e)
+                            public_key = bytes.empty()
+                        }
+                    }
+                    if public_key.ptr != none {
+                        bytes.free_owned(public_key)
+                    }
+                } else {
+                    bad = true
+                }
+                @listfree(toks)
+                if bad {
+                    free(acc)
+                    return invalid(line_no)
+                }
+            }
+            start = i + 1
+        }
+        i++
+    }
+    return acc
+}
+
+pub fn load(repo: layout.Repo) Access = trust {
+    val p: str.StringView = path(repo)
+    val z: ref u8 = bytes.Bytes.to_cstr(bytes.bytes(p.ptr, p.len))
+    val mode: i32 = tls.file_mode(z)
+    if mode >= 0 && (mode & 18) != 0 {
+        files.free_path(p)
+        @free(z as ref void)
+        return invalid(0)
+    }
+    val data_opt = files.read_all(p)
+    files.free_path(p)
+    @free(z as ref void)
+    val data: mut bytes.Bytes = bytes.empty()
+    match data_opt {
+        some d => {
+            data = d
+        }
+        none => {
+            return empty()
+        }
+    }
+    val acc: Access = parse(data)
+    files.free_buffer(data)
+    return acc
+}
+
+/// The role granted to `pub`, or 0 for anonymous, or 255 when unknown.
+pub fn role_for(a: Access, public_key: bytes.Bytes) u8 = trust {
+    if public_key.ptr == none {
+        if a.anonymous_read {
+            return ROLE_READ
+        }
+        return ROLE_ANONYMOUS
+    }
+    val idx = find(a.entries, public_key)
+    if idx is some i {
+        val o = @get(a.entries, i)
+        if o is some e {
+            return e.role as u8
+        }
+    }
+    return 255
+}
+
+pub fn write(repo: layout.Repo, a: Access) bool = trust {
+    val b: mut buf.Buf = buf.new(128)
+    buf.Buf.put_raw(b, c"# veins access policy\n" as ref u8, 22)
+    if a.anonymous_read {
+        buf.Buf.put_raw(b, c"anonymous read\n" as ref u8, 15)
+    }
+    for e in a.entries {
+        val nm: bytes.Bytes = e.name
+        if nm.len > 64 || e.public_key.len != 32 {
+            buf.Buf.free(b)
+            return false
+        }
+        buf.Buf.put_raw(b, c"allow " as ref u8, 6)
+        if e.role == (ROLE_WRITE as u64) {
+            buf.Buf.put_raw(b, c"write" as ref u8, 5)
+        } else {
+            buf.Buf.put_raw(b, c"read" as ref u8, 4)
+        }
+        buf.Buf.put_u8(b, 32)
+        val pub_enc: bytes.Bytes = ed.format_public(e.public_key)
+        buf.Buf.put_bytes(b, pub_enc)
+        bytes.free_owned(pub_enc)
+        if nm.len > 0 {
+            buf.Buf.put_u8(b, 32)
+            buf.Buf.put_bytes(b, nm)
+        }
+        buf.Buf.put_u8(b, 10)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    val p: str.StringView = path(repo)
+    val passed: bool = files.write_all(p, out)
+    val z: ref u8 = bytes.Bytes.to_cstr(bytes.bytes(p.ptr, p.len))
+    val mode_rc: i32 = tls.chmod(z, 384)
+    bytes.free_ptr(z)
+    files.free_path(p)
+    bytes.free_owned(out)
+    if mode_rc < 0 {
+    }
+    return passed
+}
+
+pub fn add(repo: layout.Repo, role: u8, public_key: bytes.Bytes, name: bytes.Bytes) bool = trust {
+    val mut_acc: mut Access = load(repo)
+    if !mut_acc.valid {
+        free(mut_acc)
+        return false
+    }
+    if find(mut_acc.entries, public_key) is some _ {
+        free(mut_acc)
+        return false
+    }
+    val e: mut ref AccessEntry = @alloc(@sizeof(AccessEntry)) as ref AccessEntry
+    e.role = role as u64
+    e.public_key = bytes.Bytes.dup(public_key)
+    e.name = bytes.Bytes.dup(name)
+    @append(mut_acc.entries, e)
+    val passed: bool = write(repo, mut_acc)
+    free(mut_acc)
+    return passed
+}
+
+pub fn remove(repo: layout.Repo, fingerprint: bytes.Bytes, name: bytes.Bytes) bool = trust {
+    val mut_acc: mut Access = load(repo)
+    if !mut_acc.valid {
+        free(mut_acc)
+        return false
+    }
+    val kept: mut list[ref AccessEntry] = lists.new[ref AccessEntry]()
+    val removed: mut bool = false
+    for e in mut_acc.entries {
+        val match_fp: mut bool = false
+        if fingerprint.len > 0 {
+            val fp_opt = ed.fingerprint(e.public_key)
+            if fp_opt is some fp {
+                match_fp = bytes.Bytes.eql(fp, fingerprint)
+                bytes.free_owned(fp)
+            }
+        }
+        val match_name: bool = name.len > 0 && bytes.Bytes.eql(e.name, name)
+        if match_fp || match_name {
+            removed = true
+            if e.public_key.ptr != none {
+                bytes.free_ptr(e.public_key.ptr)
+            }
+            if e.name.ptr != none {
+                bytes.free_ptr(e.name.ptr)
+            }
+            val ep2: mut ref void = e as ref void
+            @free(ep2)
+        } else {
+            @append(kept, e)
+        }
+    }
+    @listfree(mut_acc.entries)
+    mut_acc.entries = kept
+    val passed: bool = removed && write(repo, mut_acc)
+    free(mut_acc)
+    return passed
+}
+
+pub fn set_anonymous(repo: layout.Repo, on: bool) bool = trust {
+    val mut_acc: mut Access = load(repo)
+    if !mut_acc.valid {
+        free(mut_acc)
+        return false
+    }
+    mut_acc.anonymous_read = on
+    val passed: bool = write(repo, mut_acc)
+    free(mut_acc)
+    return passed
+}

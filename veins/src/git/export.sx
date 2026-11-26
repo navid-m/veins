@@ -687,7 +687,7 @@ fn ordered_commits(
         val o = @get(all_ids, i0)
         if o is some id {
             val m: mut ref Mark = @alloc(@sizeof(Mark)) as ref Mark
-            m.id = id
+            m.id = copy_id(id)
             m.expanded = false
             @append(stack, m)
         }
@@ -696,6 +696,9 @@ fn ordered_commits(
     for @len(stack) > 0 {
         val m: mut ref Mark = @remove(stack, @len(stack) - 1)
         if contains(visited, m.id) {
+            if m.id.ptr != none {
+                @free(m.id.ptr as ref void)
+            }
             @free(m as ref void)
             continue
         }
@@ -722,6 +725,9 @@ fn ordered_commits(
         } else {
             @append(visited, copy_id(m.id))
             @append(ordered, copy_id(m.id))
+            if m.id.ptr != none {
+                @free(m.id.ptr as ref void)
+            }
             @free(m as ref void)
         }
     }
@@ -886,6 +892,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     val blobs: mut oidmap.OidMap = oidmap.new(64)
     match commits_opt {
         ok m => {
+            oidmap.free(commits)
             commits = m
         }
         err _ => {
@@ -893,6 +900,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
     match trees_opt {
         ok m => {
+            oidmap.free(trees)
             trees = m
         }
         err _ => {
@@ -900,6 +908,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
     match blobs_opt {
         ok m => {
+            oidmap.free(blobs)
             blobs = m
         }
         err _ => {

@@ -5,6 +5,7 @@
 /// owned byte spans; callers release them with `bytes.free`-style helpers.
 
 val bytes  = use("bytes.sx")
+val buf    = use("buf.sx")
 val str    = use("std/string")
 val layout = use("../store/layout.sx")
 val files  = use("../io/files.sx")
@@ -118,4 +119,87 @@ pub fn get_bool(repo: layout.Repo, key: bytes.Bytes, default: bool) bool = trust
 /// Read a text key. The result is owned by the caller.
 pub fn get_text(repo: layout.Repo, key: bytes.Bytes) option[bytes.Bytes] = trust {
     return get(repo, key)
+}
+
+/// Set a key, replacing an existing value. The file is rewritten atomically.
+pub fn set(repo: layout.Repo, key: bytes.Bytes, value: bytes.Bytes) bool = trust {
+    val path: str.StringView = layout.config_path(repo)
+    val data_opt = files.read_all(path)
+    val b: mut buf.Buf = buf.new(256)
+    if data_opt is some d {
+        val pos: mut usize = 0
+        val start: mut usize = 0
+        for pos <= d.len {
+            if pos == d.len || bytes.Bytes.at(d, pos) == 10 {
+                val line: bytes.Bytes = bytes.Bytes.slice(d, start, pos)
+                val t: bytes.Bytes = trim(line)
+                val eq: i64 = index_of(t, 61)
+                val is_key: bool = eq >= 0 && bytes.Bytes.eql(trim(bytes.Bytes.slice(t, 0, eq as usize)), key)
+                if !is_key {
+                    buf.Buf.put_bytes(b, line)
+                    if pos < d.len {
+                        buf.Buf.put_u8(b, 10)
+                    }
+                }
+                start = pos + 1
+            }
+            pos++
+        }
+        files.free_buffer(d)
+    }
+    buf.Buf.put_bytes(b, key)
+    buf.Buf.put_raw(b, c" = " as ref u8, 3)
+    buf.Buf.put_bytes(b, value)
+    buf.Buf.put_u8(b, 10)
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    val passed: bool = files.write_all(path, out)
+    files.free_buffer(out)
+    files.free_path(path)
+    return passed
+}
+
+fn index_of(b: bytes.Bytes, needle: u8) i64 = trust {
+    val i: mut usize = 0
+    for i < b.len {
+        if bytes.Bytes.at(b, i) == needle {
+            return i as i64
+        }
+        i++
+    }
+    return -1
+}
+
+/// Remove a key from the configuration.
+pub fn remove(repo: layout.Repo, key: bytes.Bytes) bool = trust {
+    val path: str.StringView = layout.config_path(repo)
+    val data_opt = files.read_all(path)
+    val b: mut buf.Buf = buf.new(256)
+    if data_opt is some d {
+        val pos: mut usize = 0
+        val start: mut usize = 0
+        for pos <= d.len {
+            if pos == d.len || bytes.Bytes.at(d, pos) == 10 {
+                val line: bytes.Bytes = bytes.Bytes.slice(d, start, pos)
+                val t: bytes.Bytes = trim(line)
+                val eq: i64 = index_of(t, 61)
+                val is_key: bool = eq >= 0 && bytes.Bytes.eql(trim(bytes.Bytes.slice(t, 0, eq as usize)), key)
+                if !is_key {
+                    buf.Buf.put_bytes(b, line)
+                    if pos < d.len {
+                        buf.Buf.put_u8(b, 10)
+                    }
+                }
+                start = pos + 1
+            }
+            pos++
+        }
+        files.free_buffer(d)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    val passed: bool = files.write_all(path, out)
+    files.free_buffer(out)
+    files.free_path(path)
+    return passed
 }

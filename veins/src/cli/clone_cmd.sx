@@ -1,0 +1,242 @@
+/// `vn clone`: fetch a repository over the native protocol.
+
+val stdio   = use("std/stdio")
+val str     = use("std/string")
+val bytes   = use("../core/bytes.sx")
+val lists   = use("../core/lists.sx")
+val objid   = use("../object/id.sx")
+val store   = use("../store/store.sx")
+val layout  = use("../store/layout.sx")
+val files   = use("../io/files.sx")
+val config  = use("../core/repoconfig.sx")
+val remote_config = use("../git/remote.sx")
+val client  = use("../protocol/client.sx")
+val msg_refs = use("../protocol/messages.sx")
+val transfer = use("../protocol/transfer.sx")
+val promisor = use("../protocol/promisor.sx")
+val checkout = use("../worktree/checkout.sx")
+val cmsg    = use("../core/msg.sx")
+
+fn last_segment(path: bytes.Bytes) bytes.Bytes = trust {
+    val slash: mut i64 = -1
+    val i: mut usize = 0
+    for i < path.len {
+        if bytes.Bytes.at(path, i) == 47 {
+            slash = i as i64
+        }
+        i++
+    }
+    if slash >= 0 && (slash as usize) + 1 < path.len {
+        return bytes.Bytes.slice(path, (slash as usize) + 1, path.len)
+    }
+    if path.len > 0 {
+        return path
+    }
+    return bytes.bytes(c"repo", 4)
+}
+
+fn selected_commits(
+    refs: list[msg_refs.RefInfo],
+    policy: bytes.Bytes
+) list[objid.Id] = trust {
+    val out: mut list[objid.Id] = lists.new[objid.Id]()
+    if bytes.Bytes.eql(policy, bytes.bytes(c"none", 4)) {
+        return out
+    }
+    if bytes.Bytes.eql(policy, bytes.bytes(c"head", 4)) {
+        val dt = transfer.default_target(refs)
+        if dt is some id {
+            @append(out, id)
+        }
+        return out
+    }
+    for r in refs {
+        if r.target.ptr != none {
+            @append(out, objid.id(r.target.ptr))
+        }
+    }
+    return out
+}
+
+fn send_chunks(c: ref client.Client, repo: layout.Repo, all: list[bytes.Bytes]) bool = trust {
+    val n: usize = @len(all)
+    val off: mut usize = 0
+    for off < n {
+        val batch: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+        val end: usize = off + 4096
+        val lim: mut usize = n
+        if end < n {
+            lim = end
+        }
+        val i: mut usize = off
+        for i < lim {
+            val o = @get(all, i)
+            if o is some v {
+                @append(batch, v)
+            }
+            i++
+        }
+        if !client.get_chunks(c, repo, batch) {
+            @listfree(batch)
+            return false
+        }
+        @listfree(batch)
+        off = lim
+    }
+    return true
+}
+
+pub fn run(args: list[ref u8], start: usize) i32 = trust {
+    val url: mut bytes.Bytes = bytes.empty()
+    val path: mut bytes.Bytes = bytes.empty()
+    val policy: mut bytes.Bytes = bytes.bytes(c"head", 4)
+    val key_name: mut bytes.Bytes = bytes.empty()
+    val tls_pin: mut bytes.Bytes = bytes.empty()
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            val av: bytes.Bytes = bytes.from_cstr(a)
+            if bytes.Bytes.starts_with(av, bytes.bytes(c"-blobs:", 7)) {
+                policy = bytes.Bytes.dup(bytes.Bytes.slice(av, 7, av.len))
+            } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-key:", 5)) {
+                key_name = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
+            } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-pin:", 5)) {
+                tls_pin = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
+            } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+                cmsg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
+            } elif url.ptr == none {
+                url = bytes.Bytes.dup(av)
+            } else {
+                path = bytes.Bytes.dup(av)
+            }
+        }
+        i++
+    }
+    if url.ptr == none {
+        cmsg.error_prefix()
+        stdio.eprint("clone requires a URL\n", {})
+        return 1
+    }
+    if path.ptr == none {
+        path = bytes.Bytes.dup(last_segment(url))
+    }
+    val purl = client.parse_url(url)
+    if purl is none {
+        cmsg.error_prefix()
+        stdio.eprint("unsupported URL\n", {})
+        return 1
+    }
+    val pv: bytes.Bytes = path
+    val repo_r = layout.init(files.to_view(pv))
+    val repo: mut layout.Repo = layout.Repo{root: bytes.empty()}
+    match repo_r {
+        ok r => {
+            repo = r
+        }
+        err e => {
+            cmsg.error_prefix()
+            stdio.eprint("cannot create repository ({d})\n", {e})
+            return 1
+        }
+    }
+    val remote_name: bytes.Bytes = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
+    val url_key: bytes.Bytes = remote_config.key_for(remote_name, bytes.bytes(c"url", 3))
+    config.set(repo, url_key, url)
+    bytes.free_owned(url_key)
+    if tls_pin.len > 0 {
+        val pk: bytes.Bytes = remote_config.key_for(remote_name, bytes.bytes(c"tls-pin", 7))
+        config.set(repo, pk, tls_pin)
+        bytes.free_owned(pk)
+    }
+    val repo_name: bytes.Bytes = client.url_repo_name(url)
+    val c_opt = client.connect_pinned(url, key_name, repo_name, tls_pin)
+    val c: mut ref client.Client = none
+    match c_opt {
+        some v => {
+            c = v
+        }
+        none => {
+            cmsg.error_prefix()
+            stdio.eprint("cannot connect or authenticate\n", {})
+            layout.free_repo(repo)
+            return 1
+        }
+    }
+    val refs_opt = client.list_refs(c)
+    if refs_opt is none {
+        cmsg.error_prefix()
+        stdio.eprint("cannot list refs\n", {})
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
+    val refs: mut list[msg_refs.RefInfo] = lists.new[msg_refs.RefInfo]()
+    match refs_opt {
+        some rv => {
+            refs = rv
+        }
+        none => {
+            return 1
+        }
+    }
+    val wants: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    for r in refs {
+        if r.target.ptr != none {
+            @append(wants, bytes.Bytes.dup(bytes.bytes(r.target.ptr, 32)))
+        }
+    }
+    val haves: list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    client.negotiate(c, wants, haves)
+    @listfree(haves)
+    if !client.fetch_skeleton(c, repo, wants) {
+        cmsg.error_prefix()
+        stdio.eprint("fetch failed\n", {})
+        transfer.free_id_bytes(wants)
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
+    transfer.free_id_bytes(wants)
+    val st: store.Store = store.open_all(repo)
+    val commits: list[objid.Id] = selected_commits(refs, policy)
+    val chunks: list[bytes.Bytes] = transfer.chunks_for_commits(st.handles, commits)
+    @listfree(commits)
+    val chunks_ok: bool = send_chunks(c, repo, chunks)
+    transfer.free_id_bytes(chunks)
+    store.close(st)
+    if !chunks_ok {
+        cmsg.error_prefix()
+        stdio.eprint("chunk fetch failed\n", {})
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
+    val applied: i32 = transfer.apply_refs(repo, refs, remote_name, true)
+    if applied != 0 {
+        cmsg.error_prefix()
+        stdio.eprint("cannot write repository state\n", {})
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
+    val prom_key: bytes.Bytes = bytes.bytes(c"promisor", 8)
+    config.set(repo, prom_key, remote_name)
+    promisor.configure(repo, remote_name)
+    if bytes.Bytes.eql(policy, bytes.bytes(c"none", 4)) {
+        cmsg.info_prefix()
+        stdio.print("cloned metadata only; blobs are promised\n", {})
+    }
+    val co: i32 = checkout.materialize_working_copy(repo)
+    if co != 0 {
+        cmsg.info_prefix()
+        stdio.print("cloned; checkout reported {d}\n", {co})
+    }
+    cmsg.info_prefix()
+    stdio.print("cloned into {s}\n", {str.view(pv.ptr, pv.len as i64)})
+    client.free_client(c)
+    layout.free_repo(repo)
+    return 0
+}

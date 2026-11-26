@@ -1,0 +1,443 @@
+/// Encoding for the native protocol's structured messages.
+
+val bytes  = use("../core/bytes.sx")
+val buf    = use("../core/buf.sx")
+val reader = use("../core/reader.sx")
+val lists  = use("../core/lists.sx")
+val derr   = use("../core/error.sx")
+
+pub val PROTOCOL_VERSION: u16 = 1
+
+pub type Hello = {
+    min_version: mut u16
+    max_version: mut u16
+    capabilities: mut list[bytes.Bytes]
+    repo: mut bytes.Bytes
+    client_nonce: mut bytes.Bytes
+}
+
+pub type HelloOk = {
+    version: mut u16
+    capabilities: mut list[bytes.Bytes]
+    server_nonce: mut bytes.Bytes
+    auth_required: mut u8
+}
+
+pub type Auth = {
+    public_key: mut bytes.Bytes
+    signature: mut bytes.Bytes
+}
+
+pub type AuthOk = {
+    role: mut u8
+    fingerprint: mut bytes.Bytes
+}
+
+pub type RefInfo = {
+    name: mut bytes.Bytes
+    target: mut bytes.Bytes
+    change_id: mut bytes.Bytes
+    kind: mut u8
+}
+
+pub type UpdateRef = {
+    name: mut bytes.Bytes
+    expected: mut bytes.Bytes
+    target: mut bytes.Bytes
+}
+
+pub type Negotiate = {
+    wants: mut list[bytes.Bytes]
+    haves: mut list[bytes.Bytes]
+}
+
+fn put_u16_be(b: mut buf.Buf, v: u16) void = {
+    buf.Buf.put_u8(b, ((v >> 8) & 255) as u8)
+    buf.Buf.put_u8(b, (v & 255) as u8)
+}
+
+fn read_u16_be(r: mut reader.Reader) result[u16, derr.DecodeError] = {
+    val a: u8 = reader.Reader.read_u8(r)?
+    val c: u8 = reader.Reader.read_u8(r)?
+    return ok (((a as u16) << 8) | (c as u16))
+}
+
+fn put_list(b: mut buf.Buf, xs: list[bytes.Bytes]) void = {
+    buf.Buf.put_varint(b, @len(xs) as u64)
+    for x in xs {
+        buf.Buf.put_length_prefixed(b, x)
+    }
+}
+
+fn read_list(r: mut reader.Reader, max: usize) result[list[bytes.Bytes], derr.DecodeError] = {
+    val n: usize = reader.Reader.read_list_len(r, max)?
+    val out: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val i: mut usize = 0
+    for i < n {
+        val v: bytes.Bytes = reader.Reader.read_bytes(r, 4096)?
+        @append(out, bytes.Bytes.dup(v))
+        i++
+    }
+    return ok out
+}
+
+fn optional_id(b: mut buf.Buf, id: bytes.Bytes) void = {
+    if id.ptr == none || id.len != 32 {
+        buf.Buf.put_u8(b, 0)
+    } else {
+        buf.Buf.put_u8(b, 1)
+        buf.Buf.put_raw(b, id.ptr, 32)
+    }
+}
+
+fn read_optional_id(r: mut reader.Reader) result[bytes.Bytes, derr.DecodeError] = {
+    val tag: u8 = reader.Reader.read_u8(r)?
+    if tag == 0 {
+        return ok bytes.empty()
+    }
+    if tag != 1 {
+        return err derr.fail(derr.ErrorKind.InvalidValue, reader.Reader.offset(r) - 1)
+    }
+    val p: ref u8 = reader.Reader.read_id(r)?
+    return ok bytes.Bytes.slice(bytes.bytes(p, 32), 0, 32)
+}
+
+pub fn encode_hello(h: Hello) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(128)
+    put_u16_be(b, h.min_version)
+    put_u16_be(b, h.max_version)
+    put_list(b, h.capabilities)
+    buf.Buf.put_length_prefixed(b, h.repo)
+    buf.Buf.put_length_prefixed(b, h.client_nonce)
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_hello(data: bytes.Bytes) result[Hello, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val mn: u16 = read_u16_be(r)?
+    val mx: u16 = read_u16_be(r)?
+    val caps: list[bytes.Bytes] = read_list(r, 64)?
+    val repo_raw: bytes.Bytes = reader.Reader.read_bytes(r, 4096)?
+    val nonce_raw: bytes.Bytes = reader.Reader.read_bytes(r, 64)?
+    reader.Reader.finish(r)?
+    return ok Hello{
+        min_version: mn,
+        max_version: mx,
+        capabilities: caps,
+        repo: bytes.Bytes.dup(repo_raw),
+        client_nonce: bytes.Bytes.dup(nonce_raw)
+    }
+}
+
+pub fn encode_hello_ok(h: HelloOk) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(128)
+    put_u16_be(b, h.version)
+    put_list(b, h.capabilities)
+    buf.Buf.put_length_prefixed(b, h.server_nonce)
+    buf.Buf.put_u8(b, h.auth_required)
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_hello_ok(data: bytes.Bytes) result[HelloOk, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val v: u16 = read_u16_be(r)?
+    val caps: list[bytes.Bytes] = read_list(r, 64)?
+    val nonce: bytes.Bytes = reader.Reader.read_bytes(r, 64)?
+    val auth: u8 = reader.Reader.read_u8(r)?
+    reader.Reader.finish(r)?
+    return ok HelloOk{
+        version: v,
+        capabilities: caps,
+        server_nonce: bytes.Bytes.dup(nonce),
+        auth_required: auth
+    }
+}
+
+pub fn encode_auth(a: Auth) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(128)
+    buf.Buf.put_length_prefixed(b, a.public_key)
+    buf.Buf.put_length_prefixed(b, a.signature)
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_auth(data: bytes.Bytes) result[Auth, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val pub_raw: bytes.Bytes = reader.Reader.read_bytes(r, 64)?
+    val sig: bytes.Bytes = reader.Reader.read_bytes(r, 128)?
+    reader.Reader.finish(r)?
+    return ok Auth{
+        public_key: bytes.Bytes.dup(pub_raw),
+        signature: bytes.Bytes.dup(sig)
+    }
+}
+
+pub fn encode_auth_ok(a: AuthOk) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(64)
+    buf.Buf.put_u8(b, a.role)
+    buf.Buf.put_length_prefixed(b, a.fingerprint)
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_auth_ok(data: bytes.Bytes) result[AuthOk, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val role: u8 = reader.Reader.read_u8(r)?
+    val fp: bytes.Bytes = reader.Reader.read_bytes(r, 64)?
+    reader.Reader.finish(r)?
+    return ok AuthOk{role: role, fingerprint: bytes.Bytes.dup(fp)}
+}
+
+pub fn encode_refs(refs: list[RefInfo]) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(256)
+    buf.Buf.put_varint(b, @len(refs) as u64)
+    for r in refs {
+        buf.Buf.put_length_prefixed(b, r.name)
+        buf.Buf.put_raw(b, r.target.ptr, 32)
+        buf.Buf.put_length_prefixed(b, r.change_id)
+        buf.Buf.put_u8(b, r.kind)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_refs(data: bytes.Bytes) result[list[RefInfo], derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val n: usize = reader.Reader.read_list_len(r, 1000000)?
+    val out: mut list[RefInfo] = lists.new[RefInfo]()
+    val i: mut usize = 0
+    for i < n {
+        val name: bytes.Bytes = reader.Reader.read_bytes(r, 4096)?
+        val p: ref u8 = reader.Reader.read_id(r)?
+        val cid: bytes.Bytes = reader.Reader.read_bytes(r, 64)?
+        val rkind: u8 = reader.Reader.read_u8(r)?
+        val target: ref u8 = @alloc(32) as ref u8
+        trust {
+            @memcpy(target as ref void, p as ref void, 32)
+        }
+        @append(
+            out,
+            RefInfo{
+                name: bytes.Bytes.dup(name),
+                target: bytes.bytes(target, 32),
+                change_id: bytes.Bytes.dup(cid),
+                kind: rkind
+            }
+        )
+        i++
+    }
+    reader.Reader.finish(r)?
+    return ok out
+}
+
+pub fn encode_ids(ids: list[bytes.Bytes]) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(ids.len * 32 + 8)
+    buf.Buf.put_varint(b, @len(ids) as u64)
+    for id in ids {
+        buf.Buf.put_raw(b, id.ptr, 32)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_ids(data: bytes.Bytes, max: usize) result[list[bytes.Bytes], derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val n: usize = reader.Reader.read_list_len(r, max)?
+    val out: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val i: mut usize = 0
+    for i < n {
+        val p: ref u8 = reader.Reader.read_id(r)?
+        val copy: ref u8 = @alloc(32) as ref u8
+        trust {
+            @memcpy(copy as ref void, p as ref void, 32)
+        }
+        @append(out, bytes.bytes(copy, 32))
+        i++
+    }
+    reader.Reader.finish(r)?
+    return ok out
+}
+
+pub fn encode_negotiate(wants: list[bytes.Bytes], haves: list[bytes.Bytes]) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(256)
+    buf.Buf.put_varint(b, @len(wants) as u64)
+    for id in wants {
+        buf.Buf.put_raw(b, id.ptr, 32)
+    }
+    buf.Buf.put_varint(b, @len(haves) as u64)
+    for id in haves {
+        buf.Buf.put_raw(b, id.ptr, 32)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_negotiate(
+    data: bytes.Bytes
+) result[Negotiate, derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val nw: usize = reader.Reader.read_list_len(r, 1000000)?
+    val wants: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val i: mut usize = 0
+    for i < nw {
+        val p: ref u8 = reader.Reader.read_id(r)?
+        val copy: ref u8 = @alloc(32) as ref u8
+        trust {
+            @memcpy(copy as ref void, p as ref void, 32)
+        }
+        @append(wants, bytes.bytes(copy, 32))
+        i++
+    }
+    val nh: usize = reader.Reader.read_list_len(r, 1000000)?
+    val haves: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val j: mut usize = 0
+    for j < nh {
+        val p2: ref u8 = reader.Reader.read_id(r)?
+        val copy2: ref u8 = @alloc(32) as ref u8
+        trust {
+            @memcpy(copy2 as ref void, p2 as ref void, 32)
+        }
+        @append(haves, bytes.bytes(copy2, 32))
+        j++
+    }
+    reader.Reader.finish(r)?
+    return ok Negotiate{wants: wants, haves: haves}
+}
+
+pub fn encode_negotiate_ok(known: list[u64], enough: u8) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(64)
+    buf.Buf.put_u8(b, enough)
+    buf.Buf.put_varint(b, @len(known) as u64)
+    for k in known {
+        buf.Buf.put_u8(b, k)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn encode_bitmap(bits: list[u64]) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(bits.len + 8)
+    buf.Buf.put_varint(b, @len(bits) as u64)
+    for x in bits {
+        buf.Buf.put_u8(b, x as u8)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_bitmap(data: bytes.Bytes) result[list[u64], derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val n: usize = reader.Reader.read_list_len(r, 1000000)?
+    val out: mut list[u64] = lists.new[u8]()
+    val i: mut usize = 0
+    for i < n {
+        val bv: u8 = reader.Reader.read_u8(r)?
+        @append(out, bv as u64)
+        i++
+    }
+    reader.Reader.finish(r)?
+    return ok out
+}
+
+pub fn encode_update_refs(updates: list[UpdateRef]) bytes.Bytes = {
+    val b: mut buf.Buf = buf.new(256)
+    buf.Buf.put_varint(b, @len(updates) as u64)
+    for u in updates {
+        buf.Buf.put_length_prefixed(b, u.name)
+        optional_id(b, u.expected)
+        optional_id(b, u.target)
+    }
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn decode_update_refs(data: bytes.Bytes) result[list[UpdateRef], derr.DecodeError] = {
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val n: usize = reader.Reader.read_list_len(r, 1000000)?
+    val out: mut list[UpdateRef] = lists.new[UpdateRef]()
+    val i: mut usize = 0
+    for i < n {
+        val name: bytes.Bytes = reader.Reader.read_bytes(r, 4096)?
+        val expected: bytes.Bytes = read_optional_id(r)?
+        val target: bytes.Bytes = read_optional_id(r)?
+        @append(
+            out,
+            UpdateRef{
+                name: bytes.Bytes.dup(name),
+                expected: bytes.Bytes.dup(expected),
+                target: bytes.Bytes.dup(target)
+            }
+        )
+        i++
+    }
+    reader.Reader.finish(r)?
+    return ok out
+}
+
+pub fn free_hello(h: Hello) void = trust {
+    free_list(h.capabilities)
+    if h.repo.ptr != none {
+        bytes.free_ptr(h.repo.ptr)
+    }
+    if h.client_nonce.ptr != none {
+        bytes.free_ptr(h.client_nonce.ptr)
+    }
+}
+
+pub fn free_hello_ok(h: HelloOk) void = trust {
+    free_list(h.capabilities)
+    if h.server_nonce.ptr != none {
+        bytes.free_ptr(h.server_nonce.ptr)
+    }
+}
+
+pub fn free_refs(rs: list[RefInfo]) void = trust {
+    for r in rs {
+        if r.name.ptr != none {
+            bytes.free_ptr(r.name.ptr)
+        }
+        if r.target.ptr != none {
+            bytes.free_ptr(r.target.ptr)
+        }
+        if r.change_id.ptr != none {
+            bytes.free_ptr(r.change_id.ptr)
+        }
+    }
+    @listfree(rs)
+}
+
+pub fn free_updates(us: list[UpdateRef]) void = trust {
+    for u in us {
+        if u.name.ptr != none {
+            bytes.free_ptr(u.name.ptr)
+        }
+        if u.expected.ptr != none {
+            bytes.free_ptr(u.expected.ptr)
+        }
+        if u.target.ptr != none {
+            bytes.free_ptr(u.target.ptr)
+        }
+    }
+    @listfree(us)
+}
+
+fn free_list(xs: list[bytes.Bytes]) void = trust {
+    for x in xs {
+        if x.ptr != none {
+            bytes.free_owned(x)
+        }
+    }
+    @listfree(xs)
+}

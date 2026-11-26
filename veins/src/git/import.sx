@@ -186,7 +186,7 @@ fn import_blob(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
     val id: objid.Id = lazy.blob_id(oid)
     put_id(ctx.blobs_map, oid, id)
     ctx.new_blobs++
-    return some dup_id(id)
+    return some id
 }
 
 fn import_tree(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
@@ -312,10 +312,9 @@ fn import_tree(ctx: mut ImportCtx, oid: bytes.Bytes) option[objid.Id] = trust {
         rsave.body = copy
         @append(ctx.raw_saves, rsave)
     }
-    val out2: objid.Id = dup_id(id)
     format.free_parsed_tree(parsed)
     object.free_object(obj)
-    return some out2
+    return some id
 }
 
 fn add_branch_target(
@@ -438,6 +437,98 @@ fn set_tag(v: mut ref view.View, name: bytes.Bytes, id: objid.Id) void = trust {
     @append(v.tags, t)
 }
 
+fn set_remote_ref(
+    v: mut ref view.View,
+    remote: bytes.Bytes,
+    name: bytes.Bytes,
+    id: objid.Id
+) void = trust {
+    val i: mut usize = 0
+    for i < @len(v.remote_refs) {
+        val o = @get(v.remote_refs, i)
+        if o is some rr {
+            if bytes.Bytes.eql(rr.remote, remote) && bytes.Bytes.eql(rr.name, name) {
+                rr.target = id
+                return
+            }
+        }
+        i++
+    }
+    val rr: mut ref view.RemoteRef = @alloc(@sizeof(view.RemoteRef)) as ref view.RemoteRef
+    rr.remote = bytes.Bytes.dup(remote)
+    rr.name = bytes.Bytes.dup(name)
+    rr.target = id
+    @append(v.remote_refs, rr)
+}
+
+fn sort_remote_refs(xs: mut list[ref view.RemoteRef]) void = trust {
+    val n: usize = @len(xs)
+    val i: mut usize = 1
+    for i < n {
+        val cur = @get(xs, i)
+        val c: mut ref view.RemoteRef = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut ref view.RemoteRef = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            val cmp: i64 = bytes.Bytes.cmp(prev.remote, c.remote)
+            val ord: mut i64 = cmp
+            if cmp == 0 {
+                ord = bytes.Bytes.cmp(prev.name, c.name)
+            }
+            if ord <= 0 {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+fn var_has_bookmark(v: mut ref view.View, name: bytes.Bytes, id: objid.Id) void = trust {
+    val i: mut usize = 0
+    for i < @len(v.bookmarks) {
+        val o = @get(v.bookmarks, i)
+        if o is some bm {
+            if bytes.Bytes.eql(bm.name, name) {
+                return
+            }
+        }
+        i++
+    }
+    set_bookmark(v, name, id)
+}
+
+type RemoteSplit = {
+    remote: mut bytes.Bytes
+    name: mut bytes.Bytes
+}
+
+fn split_remote(full: bytes.Bytes) RemoteSplit = trust {
+    val i: mut usize = 0
+    for i < full.len {
+        if bytes.Bytes.at(full, i) == 47 {
+            return RemoteSplit{
+                remote: bytes.Bytes.slice(full, 0, i),
+                name: bytes.Bytes.slice(full, i + 1, full.len)
+            }
+        }
+        i++
+    }
+    return RemoteSplit{
+        remote: bytes.Bytes.dup(full),
+        name: bytes.Bytes.dup(bytes.bytes(c"main", 4))
+    }
+}
+
 fn set_workspace(v: mut ref view.View, name: bytes.Bytes, id: objid.Id) void = trust {
     val wi: mut usize = 0
     for wi < @len(v.working_copies) {
@@ -456,30 +547,56 @@ fn set_workspace(v: mut ref view.View, name: bytes.Bytes, id: objid.Id) void = t
     @append(v.working_copies, w)
 }
 
-fn clear_view_view(v: mut ref view.View) void = trust {
+fn clear_view_view(v: mut ref view.View, free_names: bool) void = trust {
     @listfree(v.heads)
     for bm in v.bookmarks {
         @listfree(bm.targets.adds)
         @listfree(bm.targets.removes)
+        if free_names && bm.name.ptr != none {
+            val np: mut ref void = bm.name.ptr as ref void
+            @free(np)
+        }
         val bp: mut ref void = bm as ref void
         @free(bp)
     }
     @listfree(v.bookmarks)
     for t in v.tags {
+        if free_names && t.name.ptr != none {
+            val np: mut ref void = t.name.ptr as ref void
+            @free(np)
+        }
         val tp: mut ref void = t as ref void
         @free(tp)
     }
     @listfree(v.tags)
     for rr in v.remote_refs {
-        val rp: mut ref void = rr as ref void
-        @free(rp)
+        if free_names {
+            if rr.remote.ptr != none {
+                val rp: mut ref void = rr.remote.ptr as ref void
+                @free(rp)
+            }
+            if rr.name.ptr != none {
+                val np: mut ref void = rr.name.ptr as ref void
+                @free(np)
+            }
+        }
+        val rp2: mut ref void = rr as ref void
+        @free(rp2)
     }
     @listfree(v.remote_refs)
     for w in v.working_copies {
+        if free_names && w.workspace.ptr != none {
+            val wp2: mut ref void = w.workspace.ptr as ref void
+            @free(wp2)
+        }
         val wp: mut ref void = w as ref void
         @free(wp)
     }
     @listfree(v.working_copies)
+    if v.owned.ptr != none {
+        val ob: mut ref void = v.owned.ptr as ref void
+        @free(ob)
+    }
     @free(v as ref void)
 }
 
@@ -579,6 +696,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     val maps_ok: mut bool = true
     match commits_map_opt {
         ok m => {
+            oidmap.free(commits_map)
             commits_map = m
         }
         err _ => {
@@ -587,6 +705,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
     match trees_map_opt {
         ok m2 => {
+            oidmap.free(trees_map)
             trees_map = m2
         }
         err _ => {
@@ -595,6 +714,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
     match blobs_map_opt {
         ok m3 => {
+            oidmap.free(blobs_map)
             blobs_map = m3
         }
         err _ => {
@@ -640,6 +760,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
 
     val branches: mut list[ref ImportNamedTarget] = lists.new[ref ImportNamedTarget]()
     val tags: mut list[ref ImportNamedTarget] = lists.new[ref ImportNamedTarget]()
+    val remotes: mut list[ref ImportNamedTarget] = lists.new[ref ImportNamedTarget]()
     val tips: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
     for b in refset.branches {
         val peeled = peel_to_commit(ctx.git, b.oid)
@@ -653,6 +774,13 @@ pub fn run(repo: layout.Repo) i32 = trust {
         if peeled2 is some c2 {
             add_branch_target(tags, t.name, c2)
             @append(tips, bytes.Bytes.dup(c2))
+        }
+    }
+    for rr in refset.remotes {
+        val peeled3 = peel_to_commit(ctx.git, rr.oid)
+        if peeled3 is some c3 {
+            add_branch_target(remotes, rr.name, c3)
+            @append(tips, bytes.Bytes.dup(c3))
         }
     }
     val head_commit: mut option[bytes.Bytes] = none
@@ -829,11 +957,13 @@ pub fn run(repo: layout.Repo) i32 = trust {
         free_commit_records(records)
         free_named_targets(branches)
         free_named_targets(tags)
+        free_named_targets(remotes)
         if head_commit is some h2 {
             val hp: mut ref void = h2.ptr as ref void
             @free(hp)
         }
         refs.free(refset)
+        writer.abort(ctx.writer)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -946,6 +1076,10 @@ pub fn run(repo: layout.Repo) i32 = trust {
             val cp5: mut ref void = cid.ptr as ref void
             @free(cp5)
         }
+        if cid_out.ptr != none {
+            val co: mut ref void = cid_out.ptr as ref void
+            @free(co)
+        }
         oi++
     }
     @listfree(order)
@@ -962,11 +1096,13 @@ pub fn run(repo: layout.Repo) i32 = trust {
         free_commit_records(records)
         free_named_targets(branches)
         free_named_targets(tags)
+        free_named_targets(remotes)
         if head_commit is some h3 {
             val hp2: mut ref void = h3.ptr as ref void
             @free(hp2)
         }
         refs.free(refset)
+        writer.abort(ctx.writer)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -981,11 +1117,13 @@ pub fn run(repo: layout.Repo) i32 = trust {
         free_commit_records(records)
         free_named_targets(branches)
         free_named_targets(tags)
+        free_named_targets(remotes)
         if head_commit is some h4 {
             val hp3: mut ref void = h4.ptr as ref void
             @free(hp3)
         }
         refs.free(refset)
+        writer.abort(ctx.writer)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -999,9 +1137,11 @@ pub fn run(repo: layout.Repo) i32 = trust {
     val current = state.current_view(repo, store_handle.handles)
     val v: mut ref view.View = none
     val old_encoded: mut bytes.Bytes = bytes.empty()
+    val view_from_store: mut bool = false
     match current {
         some cv => {
             v = cv
+            view_from_store = true
             old_encoded = view.encode(v)
         }
         none => {
@@ -1021,8 +1161,17 @@ pub fn run(repo: layout.Repo) i32 = trust {
             set_tag(v, t.name, tid)
         }
     }
+    for r in remotes {
+        val id = get_id(ctx.commits_map, r.oid)
+        if id is some rid {
+            val parts = split_remote(r.name)
+            set_remote_ref(v, parts.remote, parts.name, rid)
+            var_has_bookmark(v, parts.name, rid)
+        }
+    }
     sort_bookmarks(v.bookmarks)
     sort_tags(v.tags)
+    sort_remote_refs(v.remote_refs)
 
     @listfree(v.heads)
     val new_heads: mut list[objid.Id] = lists.new[objid.Id]()
@@ -1030,6 +1179,12 @@ pub fn run(repo: layout.Repo) i32 = trust {
         val id = get_id(ctx.commits_map, b.oid)
         if id is some bid {
             add_unique_head(new_heads, bid)
+        }
+    }
+    for r in remotes {
+        val id = get_id(ctx.commits_map, r.oid)
+        if id is some rid {
+            add_unique_head(new_heads, rid)
         }
     }
     if @len(new_heads) == 0 {
@@ -1073,15 +1228,17 @@ pub fn run(repo: layout.Repo) i32 = trust {
             val np: mut ref void = new_encoded.ptr as ref void
             @free(np)
         }
-        clear_view_view(v)
+        clear_view_view(v, !view_from_store)
         free_commit_records(records)
         free_named_targets(branches)
         free_named_targets(tags)
+        free_named_targets(remotes)
         if head_commit is some h5 {
             val hp4: mut ref void = h5.ptr as ref void
             @free(hp4)
         }
         refs.free(refset)
+        writer.abort(ctx.writer)
         free_raw_saves(ctx.raw_saves)
         oidmap.free(ctx.commits_map)
         oidmap.free(ctx.trees_map)
@@ -1118,10 +1275,16 @@ pub fn run(repo: layout.Repo) i32 = trust {
     op.username = username
     op.description = bytes.bytes(c"git import", 10)
     op.tags = op_tags
+    op.owned = bytes.empty()
     val op_body: bytes.Bytes = operation.encode(op)
     val op_id: objid.Id = append_object(ctx, types.OPERATION, op_body)
     @listfree(op.tags)
+    @free(cmd_kv as ref void)
     @free(op as ref void)
+    if view_id.ptr != none {
+        val vp: mut ref void = view_id.ptr as ref void
+        @free(vp)
+    }
     if hostname.ptr != none {
         val hp5: mut ref void = hostname.ptr as ref void
         @free(hp5)
@@ -1139,7 +1302,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
             val op2: mut ref void = old_encoded.ptr as ref void
             @free(op2)
         }
-        clear_view_view(v)
+        clear_view_view(v, !view_from_store)
         for ph2 in op_parents {
             if ph2.ptr != none {
                 val pp: mut ref void = ph2.ptr as ref void
@@ -1150,9 +1313,14 @@ pub fn run(repo: layout.Repo) i32 = trust {
         free_commit_records(records)
         free_named_targets(branches)
         free_named_targets(tags)
+        free_named_targets(remotes)
         if head_commit is some h6 {
             val hp6: mut ref void = h6.ptr as ref void
             @free(hp6)
+        }
+        if op_id.ptr != none {
+            val oip: mut ref void = op_id.ptr as ref void
+            @free(oip)
         }
         refs.free(refset)
         free_raw_saves(ctx.raw_saves)
@@ -1193,7 +1361,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
         val op3: mut ref void = old_encoded.ptr as ref void
         @free(op3)
     }
-    clear_view_view(v)
+    clear_view_view(v, !view_from_store)
     for ph4 in op_parents {
         if ph4.ptr != none {
             val pp2: mut ref void = ph4.ptr as ref void
@@ -1204,9 +1372,14 @@ pub fn run(repo: layout.Repo) i32 = trust {
     free_commit_records(records)
     free_named_targets(branches)
     free_named_targets(tags)
+        free_named_targets(remotes)
     if head_commit is some h7 {
         val hp7: mut ref void = h7.ptr as ref void
         @free(hp7)
+    }
+    if op_id.ptr != none {
+        val oip2: mut ref void = op_id.ptr as ref void
+        @free(oip2)
     }
     refs.free(refset)
     free_raw_saves(ctx.raw_saves)

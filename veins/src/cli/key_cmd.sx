@@ -1,0 +1,91 @@
+/// `vn key`: manage local Ed25519 keys.
+
+val stdio  = use("std/stdio")
+val str    = use("std/string")
+val bytes  = use("../core/bytes.sx")
+val keys   = use("../auth/keys.sx")
+val ed     = use("../crypto/ed25519.sx")
+val cmsg   = use("../core/msg.sx")
+
+fn print_key(k: keys.Key) void = trust {
+    val pub_text: bytes.Bytes = ed.format_public(k.public_key)
+    stdio.print("name: {s}\n", {str.view(k.name.ptr, k.name.len as i64)})
+    stdio.print("public key: {s}\n", {str.view(pub_text.ptr, pub_text.len as i64)})
+    stdio.print("fingerprint: {s}\n", {str.view(k.fingerprint.ptr, k.fingerprint.len as i64)})
+    bytes.free_owned(pub_text)
+}
+
+pub fn run(args: list[ref u8], start: usize) i32 = trust {
+    val sub_opt = @get(args, start)
+    val sub: mut ref u8 = none
+    match sub_opt {
+        some s => {
+            sub = s
+        }
+        none => {
+            cmsg.error_prefix()
+            stdio.eprint("expected key subcommand (generate, list, show, import)\n", {})
+            return 1
+        }
+    }
+    if @strcmp(sub, c"generate") == 0 {
+        val name_opt = @get(args, start + 1)
+        val name: mut bytes.Bytes = bytes.empty()
+        if name_opt is some nv {
+            name = bytes.from_cstr(nv)
+        } else {
+            cmsg.error_prefix()
+            stdio.eprint("key generate requires a name\n", {})
+            return 1
+        }
+        val k_opt = keys.generate(name)
+        if k_opt is some k {
+            print_key(k)
+            keys.free_key(k)
+            return 0
+        }
+        cmsg.error_prefix()
+        stdio.eprint("cannot create key\n", {})
+        return 1
+    }
+    if @strcmp(sub, c"list") == 0 {
+        val names: list[bytes.Bytes] = keys.list_names()
+        for n in names {
+            val k_opt = keys.load(n)
+            if k_opt is some k {
+                print_key(k)
+                keys.free_key(k)
+            }
+        }
+        keys.free_names(names)
+        return 0
+    }
+    if @strcmp(sub, c"show") == 0 {
+        val name_opt = @get(args, start + 1)
+        val name: mut bytes.Bytes = bytes.empty()
+        if name_opt is some nv {
+            name = bytes.from_cstr(nv)
+        } else {
+            cmsg.error_prefix()
+            stdio.eprint("key show requires a name\n", {})
+            return 1
+        }
+        val k_opt = keys.load(name)
+        if k_opt is some k {
+            print_key(k)
+            keys.free_key(k)
+            return 0
+        }
+        cmsg.error_prefix()
+        stdio.eprint("key not found or has unsafe permissions\n", {})
+        return 1
+    }
+    if @strcmp(sub, c"import") == 0 {
+        cmsg.error_prefix()
+        stdio.eprint("OpenSSH key import is not supported\n", {})
+        return 1
+    }
+    cmsg.error_prefix()
+    stdio.eprint("unknown key subcommand: {s}\n", {str.from_cstr(sub)})
+    return 1
+}

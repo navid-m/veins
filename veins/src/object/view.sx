@@ -40,6 +40,7 @@ pub type View = {
     tags: mut list[ref TagRef]
     remote_refs: mut list[ref RemoteRef]
     working_copies: mut list[ref WorkspaceRef]
+    owned: mut bytes.Bytes
 }
 
 pub fn empty_target_set() TargetSet = {
@@ -316,6 +317,7 @@ fn read_working_copies(r: mut reader.Reader) result[list[ref WorkspaceRef], derr
 pub fn decode(body: bytes.Bytes) result[ref View, derr.DecodeError] = {
     val r: mut reader.Reader = reader.new(body.ptr, body.len)
     val v: mut ref View = @alloc(@sizeof(View)) as ref View
+    v.owned = bytes.empty()
     v.heads = read_heads(r)?
     v.bookmarks = read_bookmarks(r)?
     v.tags = read_tags(r)?
@@ -398,6 +400,10 @@ pub fn free_view(v: ref View) void = {
         trust @free(p)
     }
     @listfree(v.working_copies)
+    if v.owned.ptr != none {
+        val ob: mut ref void = v.owned.ptr as ref void
+        trust @free(ob)
+    }
     val p2: mut ref void = v as ref void
     trust @free(p2)
 }

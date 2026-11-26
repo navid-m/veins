@@ -1,0 +1,856 @@
+
+val time     = use("std/time")
+val bytes    = use("../core/bytes.sx")
+val buf      = use("../core/buf.sx")
+val lists    = use("../core/lists.sx")
+val reader   = use("../core/reader.sx")
+val objid    = use("../object/id.sx")
+val store    = use("../store/store.sx")
+val state    = use("../store/state.sx")
+val layout   = use("../store/layout.sx")
+val writer   = use("../store/writer.sx")
+val zstd     = use("../store/zstd.sx")
+val stream   = use("../net/stream.sx")
+val wire     = use("../protocol/wire.sx")
+val msg      = use("../protocol/messages.sx")
+val ed       = use("../crypto/ed25519.sx")
+val tls      = use("../crypto/tls.sx")
+val keys     = use("../auth/keys.sx")
+val handshake = use("../auth/handshake.sx")
+val b3       = use("../crypto/blake3.sx")
+val random   = use("std/crypto/random")
+
+pub type Client = {
+    s: mut stream.Stream
+    binding: mut bytes.Bytes
+    version: mut u16
+    role: mut u8
+    authed: mut bool
+    fingerprint: mut bytes.Bytes
+    repo_name: mut bytes.Bytes
+}
+
+pub type WhoAmI = {
+    role: mut u8
+    fingerprint: mut bytes.Bytes
+}
+
+type Url = {
+    tls: mut bool
+    host: mut bytes.Bytes
+    port: mut i32
+    path: mut bytes.Bytes
+    ssh: mut bool
+}
+
+type Authority = {
+    host: mut bytes.Bytes
+    port: mut i32
+}
+
+type IncomingRecord = {
+    id: mut bytes.Bytes
+    kind: mut u8
+    body: mut bytes.Bytes
+}
+
+fn copy_bytes(b: bytes.Bytes) bytes.Bytes = trust {
+    return bytes.Bytes.dup(b)
+}
+
+fn parse_port(text: bytes.Bytes) option[i32] = trust {
+    if text.len == 0 {
+        return none
+    }
+    val port: mut i32 = 0
+    val i: mut usize = 0
+    for i < text.len {
+        val c: u8 = bytes.Bytes.at(text, i)
+        if c < 48 || c > 57 {
+            return none
+        }
+        port = port * 10 + (c - 48) as i32
+        i++
+    }
+    return some port
+}
+
+fn find_char(b: bytes.Bytes, needle: u8) i64 = trust {
+    val i: mut usize = 0
+    for i < b.len {
+        if bytes.Bytes.at(b, i) == needle {
+            return i as i64
+        }
+        i++
+    }
+    return -1
+}
+
+fn parse_authority(
+    authority: bytes.Bytes,
+    default_port: i32,
+    strip_user: bool
+) Authority = trust {
+    val hp: mut bytes.Bytes = authority
+    if strip_user {
+        val at: i64 = find_char(authority, 64)
+        if at >= 0 {
+            hp = bytes.Bytes.slice(authority, (at as usize) + 1, authority.len)
+        }
+    }
+    val colon: i64 = find_char(hp, 58)
+    val host: mut bytes.Bytes = hp
+    val port: mut i32 = default_port
+    if colon >= 0 {
+        host = bytes.Bytes.slice(hp, 0, colon as usize)
+        val po = parse_port(bytes.Bytes.slice(hp, (colon as usize) + 1, hp.len))
+        if po is some p {
+            port = p
+        }
+    }
+    return Authority{host: bytes.Bytes.dup(host), port: port}
+}
+
+pub fn parse_url(url: bytes.Bytes) option[Url] = trust {
+    if bytes.Bytes.starts_with(url, bytes.bytes(c"file://", 7)) {
+        return some Url{
+            tls: false,
+            host: bytes.empty(),
+            port: 0,
+            path: bytes.Bytes.dup(bytes.Bytes.slice(url, 7, url.len)),
+            ssh: false
+        }
+    }
+    if bytes.Bytes.starts_with(url, bytes.bytes(c"ssh://", 6)) {
+        val rest: bytes.Bytes = bytes.Bytes.slice(url, 6, url.len)
+        val slash: i64 = find_char(rest, 47)
+        if slash < 0 {
+            return none
+        }
+        val auth: bytes.Bytes = bytes.Bytes.slice(rest, 0, slash as usize)
+        val path: bytes.Bytes = bytes.Bytes.slice(rest, (slash as usize) + 1, rest.len)
+        val parsed = parse_authority(auth, 22, true)
+        return some Url{
+            tls: false,
+            host: parsed.host,
+            port: parsed.port,
+            path: bytes.Bytes.dup(path),
+            ssh: true
+        }
+    }
+    if bytes.Bytes.starts_with(url, bytes.bytes(c"veins://", 8)) {
+        val rest: bytes.Bytes = bytes.Bytes.slice(url, 8, url.len)
+        val slash: i64 = find_char(rest, 47)
+        if slash < 0 {
+            return none
+        }
+        val auth: bytes.Bytes = bytes.Bytes.slice(rest, 0, slash as usize)
+        val path: bytes.Bytes = bytes.Bytes.slice(rest, (slash as usize) + 1, rest.len)
+        val parsed = parse_authority(auth, 7419, false)
+        return some Url{
+            tls: true,
+            host: parsed.host,
+            port: parsed.port,
+            path: bytes.Bytes.dup(path),
+            ssh: false
+        }
+    }
+    return none
+}
+
+fn build_command(parts: list[bytes.Bytes]) bytes.Bytes = trust {
+    val out: mut buf.Buf = buf.new(128)
+    for p in parts {
+        if out.len > 0 {
+            buf.Buf.put_u8(out, 32)
+        }
+        val q: bytes.Bytes = stream.quote(p)
+        buf.Buf.put_bytes(out, q)
+        bytes.free_owned(q)
+    }
+    val r: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(out))
+    buf.Buf.free(out)
+    return r
+}
+
+fn connect_stream(u: Url, tls_pin: bytes.Bytes) option[stream.Stream] = trust {
+    if u.ssh {
+        val parts: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+        @append(parts, copy_bytes(bytes.bytes(c"ssh", 3)))
+        if u.port != 22 {
+            @append(parts, copy_bytes(bytes.bytes(c"-p", 2)))
+            val ps: ref u8 = @fmtalloc("{d}", {u.port})
+            @append(parts, bytes.from_cstr(ps))
+            @free(ps as ref void)
+        }
+        val host_z: ref u8 = bytes.Bytes.to_cstr(u.host)
+        @append(parts, copy_bytes(bytes.from_cstr(host_z)))
+        @free(host_z as ref void)
+        @append(parts, copy_bytes(bytes.bytes(c"vn", 2)))
+        @append(parts, copy_bytes(bytes.bytes(c"serve", 5)))
+        @append(parts, copy_bytes(bytes.bytes(c"-stdio", 6)))
+        @append(parts, copy_bytes(u.path))
+        val cmd: bytes.Bytes = build_command(parts)
+        free_parts(parts)
+        val res = stream.spawn(cmd)
+        bytes.free_owned(cmd)
+        return res
+    }
+    if u.tls {
+        val host_z2: ref u8 = bytes.Bytes.to_cstr(u.host)
+        val fd: i32 = tls.tcp_connect(host_z2, u.port)
+        if fd < 0 {
+            @free(host_z2 as ref void)
+            return none
+        }
+        val ctx: mut ref void = tls.client_ctx()
+        if tls_pin.len > 0 {
+            ctx = tls.client_ctx_pinned()
+        }
+        if ctx == none {
+            @free(host_z2 as ref void)
+            native_close(fd)
+            return none
+        }
+        val ssl: ref void = tls.connect(ctx, fd, host_z2)
+        tls.free_ctx(ctx)
+        @free(host_z2 as ref void)
+        if ssl == none {
+            native_close(fd)
+            return none
+        }
+        return some stream.tls_stream(fd, ssl)
+    }
+    val exe: bytes.Bytes = stream.self_exe()
+    val parts2: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    @append(parts2, exe)
+    @append(parts2, copy_bytes(bytes.bytes(c"serve", 5)))
+    @append(parts2, copy_bytes(bytes.bytes(c"-stdio", 6)))
+    @append(parts2, copy_bytes(u.path))
+    val cmd2: bytes.Bytes = build_command(parts2)
+    free_parts(parts2)
+    val res2 = stream.spawn(cmd2)
+    bytes.free_owned(cmd2)
+    return res2
+}
+
+fn free_parts(parts: list[bytes.Bytes]) void = trust {
+    for p in parts {
+        if p.ptr != none {
+            bytes.free_owned(p)
+        }
+    }
+    @listfree(parts)
+}
+
+extern (C) fn close(fd: i32) i32 = "close"
+
+fn native_close(fd: i32) void = trust {
+    close(fd)
+}
+
+fn free_hello_fields(h: msg.Hello) void = trust {
+    msg.free_hello(h)
+}
+
+/// Connect and authenticate. Empty key name means anonymous unless required.
+pub fn connect(
+    url: bytes.Bytes,
+    key_name: bytes.Bytes,
+    repo_name: bytes.Bytes
+) option[Client] = trust {
+    return connect_pinned(url, key_name, repo_name, bytes.empty())
+}
+
+pub fn connect_pinned(
+    url: bytes.Bytes,
+    key_name: bytes.Bytes,
+    repo_name: bytes.Bytes,
+    tls_pin: bytes.Bytes
+) option[Client] = trust {
+    val u_opt = parse_url(url)
+    val u: mut Url = Url{
+        tls: false,
+        host: bytes.empty(),
+        port: 0,
+        path: bytes.empty(),
+        ssh: false
+    }
+    match u_opt {
+        some v => {
+            u = v
+        }
+        none => {
+            return none
+        }
+    }
+    val st_opt = connect_stream(u, tls_pin)
+    if u.host.ptr != none {
+        bytes.free_ptr(u.host.ptr)
+    }
+    if u.path.ptr != none {
+        bytes.free_ptr(u.path.ptr)
+    }
+    val st: mut stream.Stream = stream.stdio_stream()
+    match st_opt {
+        some v => {
+            st = v
+        }
+        none => {
+            return none
+        }
+    }
+    val binding: mut bytes.Bytes = bytes.empty()
+    if st.kind == stream.K_TLS {
+        val b: ref u8 = @alloc(32) as ref u8
+        if tls.exporter(st.ssl, b, 32) {
+            binding = bytes.bytes(b, 32)
+        } else {
+            @free(b as ref void)
+        }
+        if tls_pin.len > 0 {
+            val digest: ref u8 = @alloc(32) as ref u8
+            val got: bool = tls.peer_sha256(st.ssl, digest)
+            val hex: bytes.Bytes = tls.to_hex(bytes.bytes(digest, 32))
+            val matched: bool = got && tls.hex_equal(hex, tls_pin)
+            bytes.free_ptr(hex.ptr)
+            bytes.free_ptr(digest)
+            if !matched {
+                stream.close(st)
+                if binding.ptr != none {
+                    @free(binding.ptr as ref void)
+                }
+                return none
+            }
+        }
+    }
+    val cn: ref u8 = @alloc(32) as ref u8
+    random.random_bytes(cn as ref void, 32)
+    val client_nonce: bytes.Bytes = bytes.Bytes.dup(bytes.bytes(cn, 32))
+    @free(cn as ref void)
+    val caps: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    @append(caps, copy_bytes(bytes.bytes(c"zstd-records", 12)))
+    @append(caps, copy_bytes(bytes.bytes(c"lazy-chunks", 11)))
+    @append(caps, copy_bytes(bytes.bytes(c"push", 4)))
+    @append(caps, copy_bytes(bytes.bytes(c"auth-ed25519", 12)))
+    val hello: msg.Hello = msg.Hello{
+        min_version: msg.PROTOCOL_VERSION,
+        max_version: msg.PROTOCOL_VERSION,
+        capabilities: caps,
+        repo: bytes.Bytes.dup(repo_name),
+        client_nonce: bytes.Bytes.dup(client_nonce)
+    }
+    val hello_body: bytes.Bytes = msg.encode_hello(hello)
+    free_hello_fields(hello)
+    if !wire.write_frame(st, wire.HELLO, 1, hello_body) {
+        stream.close(st)
+        bytes.free_owned(client_nonce)
+        if binding.ptr != none {
+            bytes.free_owned(binding)
+        }
+        return none
+    }
+    val f_opt = wire.read_frame(st)
+    val f: mut wire.Frame = wire.Frame{
+        kind: 0,
+        request_id: 0,
+        payload: bytes.empty(),
+        base: bytes.empty()
+    }
+    match f_opt {
+        some x => {
+            f = x
+        }
+        none => {
+            stream.close(st)
+            bytes.free_owned(client_nonce)
+            if binding.ptr != none {
+                bytes.free_owned(binding)
+            }
+            return none
+        }
+    }
+    if f.kind != wire.HELLO_OK {
+        wire.free_frame(f)
+        stream.close(st)
+        bytes.free_owned(client_nonce)
+        if binding.ptr != none {
+            bytes.free_owned(binding)
+        }
+        return none
+    }
+    val hd = msg.decode_hello_ok(f.payload)
+    val hok: mut msg.HelloOk = msg.HelloOk{
+        version: 0,
+        capabilities: lists.new[bytes.Bytes](),
+        server_nonce: bytes.empty(),
+        auth_required: 0
+    }
+    val parsed_ok: mut bool = false
+    match hd {
+        ok v => {
+            hok = v
+            parsed_ok = true
+        }
+        err _ => {
+        }
+    }
+    wire.free_frame(f)
+    if !parsed_ok {
+        stream.close(st)
+        bytes.free_owned(client_nonce)
+        if binding.ptr != none {
+            bytes.free_owned(binding)
+        }
+        return none
+    }
+    val key_sel: mut bytes.Bytes = key_name
+    if key_sel.len == 0 && hok.auth_required != 0 {
+        key_sel = bytes.bytes(c"default", 7)
+    }
+    val c: mut ref Client = @alloc(@sizeof(Client)) as ref Client
+    c.s = st
+    c.binding = binding
+    c.version = hok.version
+    c.role = 0
+    c.authed = false
+    c.fingerprint = bytes.empty()
+    c.repo_name = bytes.Bytes.dup(repo_name)
+    if key_sel.len > 0 {
+        val key_opt = keys.load(key_sel)
+        if key_opt is some key {
+            val message: bytes.Bytes = handshake.auth_message(
+                hok.version,
+                repo_name,
+                hok.server_nonce,
+                client_nonce,
+                binding
+            )
+            val sig_opt = ed.sign(key.seed, message)
+            bytes.free_owned(message)
+            if sig_opt is some sig {
+                val a: msg.Auth = msg.Auth{
+                    public_key: bytes.Bytes.dup(key.public_key),
+                    signature: bytes.Bytes.dup(sig)
+                }
+                val ab: bytes.Bytes = msg.encode_auth(a)
+                bytes.free_ptr(a.public_key.ptr)
+                bytes.free_ptr(a.signature.ptr)
+                bytes.free_owned(sig)
+                wire.write_frame(st, wire.AUTH, 2, ab)
+                val af = wire.read_frame(st)
+                if af is some afr {
+                    if afr.kind == wire.AUTH_OK {
+                        val ad = msg.decode_auth_ok(afr.payload)
+                        if ad is ok aok {
+                            c.role = aok.role
+                            c.authed = true
+                            c.fingerprint = bytes.Bytes.dup(aok.fingerprint)
+                            if aok.fingerprint.ptr != none {
+                                bytes.free_ptr(aok.fingerprint.ptr)
+                            }
+                        }
+                    }
+                    wire.free_frame(afr)
+                }
+            }
+            keys.free_key(key)
+        }
+    }
+    val auth_req: bool = hok.auth_required != 0
+    msg.free_hello_ok(hok)
+    bytes.free_owned(client_nonce)
+    if auth_req && !c.authed {
+        free_client(c)
+        return none
+    }
+    return some c
+}
+
+pub fn free_client(c: mut ref Client) void = trust {
+    stream.close(c.s)
+    if c.binding.ptr != none {
+        bytes.free_ptr(c.binding.ptr)
+    }
+    if c.fingerprint.ptr != none {
+        bytes.free_ptr(c.fingerprint.ptr)
+    }
+    if c.repo_name.ptr != none {
+        bytes.free_ptr(c.repo_name.ptr)
+    }
+    @free(c as ref void)
+}
+
+fn request(c: ref Client, kind: u8, payload: bytes.Bytes) option[wire.Frame] = trust {
+    val rid: u32 = (time.unix_now_millis() & 0x7fffffff) as u32
+    if !wire.write_frame(c.s, kind, rid, payload) {
+        return none
+    }
+    return wire.read_frame(c.s)
+}
+
+pub fn list_refs(c: ref Client) option[list[msg.RefInfo]] = trust {
+    val f_opt = request(c, wire.LIST_REFS, bytes.empty())
+    if f_opt is some f {
+        if f.kind != wire.REFS {
+            wire.free_frame(f)
+            return none
+        }
+        val dec = msg.decode_refs(f.payload)
+        wire.free_frame(f)
+        if dec is ok v {
+            return some v
+        }
+    }
+    return none
+}
+
+pub fn negotiate(c: ref Client, wants: list[bytes.Bytes], haves: list[bytes.Bytes]) bool = trust {
+    val body: bytes.Bytes = msg.encode_negotiate(wants, haves)
+    val f_opt = request(c, wire.NEGOTIATE, body)
+    if f_opt is some f {
+        val passed: bool = f.kind == wire.NEGOTIATE_OK
+        wire.free_frame(f)
+        return passed
+    }
+    return false
+}
+
+fn parse_record(data: bytes.Bytes) option[IncomingRecord] = trust {
+    if data.len < 35 {
+        return none
+    }
+    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val idp: ref u8 = reader.Reader.read_id(r)?
+    val kind: u8 = reader.Reader.read_u8(r)?
+    val comp: u8 = reader.Reader.read_u8(r)?
+    val raw_len: u64 = reader.Reader.read_varint(r)?
+    val stored_len: u64 = reader.Reader.read_varint(r)?
+    if raw_len == 0 || raw_len > 67108864 {
+        return none
+    }
+    val stored: bytes.Bytes = reader.Reader.read_raw(r, stored_len as usize)?
+    if !reader.Reader.at_end(r) {
+        return none
+    }
+    val idcopy: ref u8 = @alloc(32) as ref u8
+    @memcpy(idcopy as ref void, idp as ref void, 32)
+    if comp == 0 {
+        if stored.len != raw_len as usize {
+            @free(idcopy as ref void)
+            return none
+        }
+        return some IncomingRecord{
+            id: bytes.bytes(idcopy, 32),
+            kind: kind,
+            body: bytes.Bytes.dup(stored)
+        }
+    }
+    val dec = zstd.decompress(stored, raw_len as usize)
+    if dec is some d {
+        return some IncomingRecord{
+            id: bytes.bytes(idcopy, 32),
+            kind: kind,
+            body: d
+        }
+    }
+    @free(idcopy as ref void)
+    return none
+}
+
+fn receive_stream(c: ref Client, w: mut ref writer.Writer) bool = trust {
+    val hash: ref void = @alloc(b3.hasher_state_size()) as ref void
+    b3.hasher_init(hash)
+    val good: mut bool = true
+    for {
+        val f_opt = wire.read_frame(c.s)
+        val f: mut wire.Frame = wire.Frame{
+            kind: 0,
+            request_id: 0,
+            payload: bytes.empty(),
+            base: bytes.empty()
+        }
+        match f_opt {
+            some x => {
+                f = x
+            }
+            none => {
+                good = false
+                break
+            }
+        }
+        if f.kind == wire.END {
+            val digest: ref u8 = @alloc(32) as ref u8
+            b3.hasher_final(hash, digest)
+            if f.payload.len != 32 || !bytes.Bytes.eql(bytes.bytes(digest, 32), f.payload) {
+                good = false
+            }
+            bytes.free_ptr(digest)
+            wire.free_frame(f)
+            break
+        }
+        if f.kind == wire.ERROR {
+            wire.free_frame(f)
+            good = false
+            break
+        }
+        if f.kind != wire.RECORDS {
+            wire.free_frame(f)
+            good = false
+            break
+        }
+        b3.hasher_update(hash, f.payload.ptr, f.payload.len)
+        val pr = parse_record(f.payload)
+        if pr is none {
+        }
+        if pr is some rec {
+            val computed: objid.Id = objid.object_id(rec.kind, rec.body)
+            if !objid.Id.eql(computed, objid.id(rec.id.ptr)) {
+                good = false
+            } else {
+                writer.add_known(w, rec.kind, objid.id(rec.id.ptr), rec.body)
+            }
+            bytes.free_ptr(computed.ptr)
+            bytes.free_ptr(rec.id.ptr)
+        } else {
+            good = false
+        }
+        wire.free_frame(f)
+        if !good {
+            break
+        }
+    }
+    @free(hash as ref void)
+    return good
+}
+
+fn open_writer(repo: layout.Repo) option[ref writer.Writer] = trust {
+    return writer.open(repo)
+}
+
+pub fn fetch_skeleton(c: ref Client, repo: layout.Repo, wants: list[bytes.Bytes]) bool = trust {
+    val body: bytes.Bytes = msg.encode_ids(wants)
+    val rid: u32 = (time.unix_now_millis() & 0x7fffffff) as u32
+    if !wire.write_frame(c.s, wire.FETCH_SKELETON, rid, body) {
+        return false
+    }
+    val w_opt = open_writer(repo)
+    val w: mut ref writer.Writer = none
+    match w_opt {
+        some x => {
+            w = x
+        }
+        none => {
+            return false
+        }
+    }
+    val passed: bool = receive_stream(c, w)
+    if !passed {
+        writer.abort(w)
+        return false
+    }
+    return writer.finish(w)
+}
+
+pub fn get_chunks(c: ref Client, repo: layout.Repo, ids: list[bytes.Bytes]) bool = trust {
+    if @len(ids) == 0 {
+        return true
+    }
+    val body: bytes.Bytes = msg.encode_ids(ids)
+    val rid: u32 = (time.unix_now_millis() & 0x7fffffff) as u32
+    if !wire.write_frame(c.s, wire.GET_CHUNKS, rid, body) {
+        return false
+    }
+    val w_opt = open_writer(repo)
+    val w: mut ref writer.Writer = none
+    match w_opt {
+        some x => {
+            w = x
+        }
+        none => {
+            return false
+        }
+    }
+    val passed: bool = receive_stream(c, w)
+    if !passed {
+        writer.abort(w)
+        return false
+    }
+    return writer.finish(w)
+}
+
+pub fn have_query(c: ref Client, ids: list[bytes.Bytes]) option[list[u64]] = trust {
+    val body: bytes.Bytes = msg.encode_ids(ids)
+    val f_opt = request(c, wire.HAVE_QUERY, body)
+    if f_opt is some f {
+        if f.kind == wire.HAVE_BITMAP {
+            val dec = msg.decode_bitmap(f.payload)
+            wire.free_frame(f)
+            if dec is ok v {
+                return some v
+            }
+        } else {
+            wire.free_frame(f)
+        }
+    }
+    return none
+}
+
+fn type_of(handles: list[ref store.Handle], id: objid.Id) u8 = trust {
+    val loc: mut store.Loc = store.Loc{pack_index: 0, record_index: 0, kind: 0}
+    if store.find_handles(handles, id, loc) {
+        return loc.kind
+    }
+    return 0
+}
+
+fn make_record(id: objid.Id, kind: u8, body: bytes.Bytes) bytes.Bytes = trust {
+    val b: mut buf.Buf = buf.new(body.len + 64)
+    buf.Buf.put_raw(b, id.ptr, 32)
+    buf.Buf.put_u8(b, kind)
+    buf.Buf.put_u8(b, 0)
+    buf.Buf.put_varint(b, body.len as u64)
+    buf.Buf.put_varint(b, body.len as u64)
+    buf.Buf.put_bytes(b, body)
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+    buf.Buf.free(b)
+    return out
+}
+
+pub fn push_objects(c: ref Client, repo: layout.Repo, ids: list[objid.Id]) bool = trust {
+    val rid: u32 = (time.unix_now_millis() & 0x7fffffff) as u32
+    if !wire.write_frame(c.s, wire.PUT_RECORDS, rid, bytes.empty()) {
+        return false
+    }
+    val st: store.Store = store.open_all(repo)
+    val hash: ref void = @alloc(b3.hasher_state_size()) as ref void
+    b3.hasher_init(hash)
+    val good: mut bool = true
+    for id in ids {
+        val kind: u8 = type_of(st.handles, id)
+        if kind == 0 {
+            good = false
+            break
+        }
+        val body_opt = state.read_body(st.handles, id, kind)
+        val body: mut bytes.Bytes = bytes.empty()
+        if body_opt is some b {
+            body = b
+        } else {
+            good = false
+            break
+        }
+        val rec: bytes.Bytes = make_record(id, kind, body)
+        b3.hasher_update(hash, rec.ptr, rec.len)
+        if !wire.write_frame(c.s, wire.RECORDS, rid, rec) {
+            good = false
+            break
+        }
+        files_free(body)
+    }
+    val digest: ref u8 = @alloc(32) as ref u8
+    b3.hasher_final(hash, digest)
+    if good {
+        wire.write_frame(c.s, wire.END, rid, bytes.bytes(digest, 32))
+    } else {
+        bytes.free_ptr(digest)
+    }
+    @free(hash as ref void)
+    store.close(st)
+    if !good {
+        return false
+    }
+    val ack = wire.read_frame(c.s)
+    if ack is some f {
+        val passed: bool = f.kind == wire.END
+        wire.free_frame(f)
+        return passed
+    }
+    return false
+}
+
+fn files_free(b: bytes.Bytes) void = trust {
+    if b.ptr != none {
+        bytes.free_owned(b)
+    }
+}
+
+pub fn update_refs(c: ref Client, updates: list[msg.UpdateRef]) bool = trust {
+    val body: bytes.Bytes = msg.encode_update_refs(updates)
+    val f_opt = request(c, wire.UPDATE_REFS, body)
+    if f_opt is some f {
+        val passed: bool = f.kind == wire.UPDATE_REFS_OK
+        wire.free_frame(f)
+        return passed
+    }
+    return false
+}
+
+pub fn whoami(
+    url: bytes.Bytes,
+    key_name: bytes.Bytes,
+    repo_name: bytes.Bytes
+) option[WhoAmI] = trust {
+    return whoami_pinned(url, key_name, repo_name, bytes.empty())
+}
+
+pub fn whoami_pinned(
+    url: bytes.Bytes,
+    key_name: bytes.Bytes,
+    repo_name: bytes.Bytes,
+    tls_pin: bytes.Bytes
+) option[WhoAmI] = trust {
+    val c_opt = connect_pinned(url, key_name, repo_name, tls_pin)
+    val c: mut ref Client = none
+    match c_opt {
+        some v => {
+            c = v
+        }
+        none => {
+            return none
+        }
+    }
+    val f_opt = request(c, wire.WHOAMI, bytes.empty())
+    if f_opt is some f {
+        if f.kind == wire.WHOAMI_OK {
+            val r: mut reader.Reader = reader.new(f.payload.ptr, f.payload.len)
+            val role: u8 = reader.Reader.read_u8(r)?
+            val fp: bytes.Bytes = reader.Reader.read_bytes(r, 64)?
+            val out: WhoAmI = WhoAmI{
+                role: role,
+                fingerprint: bytes.Bytes.dup(fp)
+            }
+            wire.free_frame(f)
+            free_client(c)
+            return some out
+        }
+        wire.free_frame(f)
+    }
+    free_client(c)
+    return none
+}
+
+/// The repository name to send in HELLO for a URL.
+pub fn url_repo_name(url: bytes.Bytes) bytes.Bytes = trust {
+    val u_opt = parse_url(url)
+    val u: mut Url = Url{tls: false, host: bytes.empty(), port: 0, path: bytes.empty(), ssh: false}
+    match u_opt {
+        some uv => {
+            u = uv
+        }
+        none => {
+            return bytes.empty()
+        }
+    }
+    val out: mut bytes.Bytes = bytes.empty()
+    if u.tls {
+        out = bytes.Bytes.dup(u.path)
+    }
+    if u.host.ptr != none {
+        bytes.free_ptr(u.host.ptr)
+    }
+    if u.path.ptr != none {
+        bytes.free_ptr(u.path.ptr)
+    }
+    return out
+}

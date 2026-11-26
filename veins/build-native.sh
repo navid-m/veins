@@ -24,6 +24,7 @@ case "$target" in
 esac
 
 "$cc" -O3 -c "$crypto/blake3_c.c" -o "$out/blake3_c.o"
+"$cc" -O3 -c "$crypto/openssl_c.c" -o "$out/openssl_c.o"
 "$cc" -O3 -c "$b3/blake3.c" -o "$out/blake3_impl.o"
 "$cc" -O3 -c "$b3/blake3_dispatch.c" -o "$out/blake3_dispatch.o"
 "$cc" -O3 -c "$b3/blake3_portable.c" -o "$out/blake3_portable.o"
@@ -34,6 +35,19 @@ objects="
     $out/blake3_dispatch.o
     $out/blake3_portable.o
 "
+
+# Link the OpenSSL static libraries into the native object so that the final
+# link does not depend on library ordering.
+ssl_a=$("$cc" -print-file-name=libssl.a)
+crypto_a=$("$cc" -print-file-name=libcrypto.a)
+if [ -f "$ssl_a" ] && [ -f "$crypto_a" ]; then
+    "$cc" -r "$out/openssl_c.o" -Wl,--whole-archive "$ssl_a" "$crypto_a" \
+        -Wl,--no-whole-archive -o "$out/openssl_embed.o"
+    objects="$objects $out/openssl_embed.o"
+else
+    echo "build-native.sh: OpenSSL static libraries not found; TLS will fail to link" >&2
+    objects="$objects $out/openssl_c.o"
+fi
 
 case "$arch" in
     arm64)

@@ -518,7 +518,8 @@ fn make_view(repo: layout.Repo, head: objid.Id) objid.Id = {
         bookmarks: bookmarks,
         tags: tags,
         remote_refs: remotes,
-        working_copies: wcs
+        working_copies: wcs,
+        owned: bytes.empty()
     }
     val body: bytes.Bytes = view.encode(@addr(v))
     val decoded = view.decode(body)
@@ -560,7 +561,8 @@ fn make_operation(repo: layout.Repo, view_id: objid.Id) objid.Id = {
         hostname: bytes.bytes(c"host", 4),
         username: bytes.bytes(c"alice", 5),
         description: bytes.bytes(c"selftest operation", 18),
-        tags: tags
+        tags: tags,
+        owned: bytes.empty()
     }
     val body: bytes.Bytes = operation.encode(@addr(op))
     val decoded = operation.decode(body)

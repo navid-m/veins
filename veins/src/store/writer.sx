@@ -175,11 +175,17 @@ fn compress_items(items: list[ref PendingRecord]) void = trust {
                 err _ => {
                 }
             }
+            allocators.HeapAllocator.free(ac, t)
         }
         j++
     }
-    for job in jobs {
-        val _ = job
+    val jf: mut usize = 0
+    for jf < @len(jobs) {
+        val jo = @get(jobs, jf)
+        if jo is some jobp {
+            @free(jobp as ref void)
+        }
+        jf++
     }
     @listfree(jobs)
     @listfree(thread_refs)
