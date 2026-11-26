@@ -2,6 +2,7 @@
 
 val stdio    = use("std/stdio")
 val msg      = use("../core/msg.sx")
+val terminal = use("std/terminal")
 val str      = use("std/string")
 val objid    = use("../object/id.sx")
 val tree     = use("../object/tree.sx")
@@ -84,14 +85,18 @@ pub fn run(repo: layout.Repo) i32 = trust {
     for c in changes {
         val path_view = str.view(c.path.ptr, c.path.len as i64)
         if c.old_kind == treewalk.KIND_MISSING {
-            stdio.print("A {s}\n", {path_view})
+            terminal.print(str.from_cstr(c"A"), terminal.Color.BrightGreen)
+            stdio.print(" {s}\n", {path_view})
         } elif c.new_kind == treewalk.KIND_MISSING {
-            stdio.print("D {s}\n", {path_view})
+            terminal.print(str.from_cstr(c"D"), terminal.Color.Red)
+            stdio.print(" {s}\n", {path_view})
         } elif c.new_kind == tree.KIND_CONFLICT {
-            stdio.print("C {s}\n", {path_view})
+            terminal.print(str.from_cstr(c"C"), terminal.Color.BrightRed)
+            stdio.print(" {s}\n", {path_view})
             conflicted_count++
         } else {
-            stdio.print("M {s}\n", {path_view})
+            terminal.print(str.from_cstr(c"M"), terminal.Color.Cyan)
+            stdio.print(" {s}\n", {path_view})
         }
     }
     if @len(changes) == 0 {

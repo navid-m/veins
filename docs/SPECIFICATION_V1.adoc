@@ -1087,6 +1087,8 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 
 `vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 
+`vn status` colors its change markers (`A` bright green, `M` cyan, `D` red, and `C` bright red). `vn diff` prints unified hunks with context; removed lines are red and added lines are green.
+
 All commands that change state MUST be atomic with respect to the operation log: they either produce one operation or leave the repository unchanged.
 
 [[sec-perf]]
