@@ -16,6 +16,7 @@ pub fn usage() void = trust {
     stdio.puts("  git          import from or export to git")
     stdio.puts("  co           write a revision into the working directory; alias: checkout")
     stdio.puts("  stat         show working-copy changes; alias: status")
+    stdio.puts("  ls           list tracked files as a tree")
     stdio.puts("  inf          show a repository breakdown")
     stdio.puts("  log          show commit history")
     stdio.puts("  show         show a commit and its diff")
@@ -122,6 +123,18 @@ fn show_status() void = trust {
     stdio.puts("aliases: status")
 }
 
+fn show_ls() void = trust {
+    stdio.puts("usage: vn ls [rev]")
+    stdio.puts("")
+    stdio.puts("list tracked files as an ASCII tree")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [rev]                     revision to list (default: @)")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -rev <rev>                revision to list")
+}
+
 fn show_inf() void = trust {
     stdio.puts("usage: vn inf")
     stdio.puts("")
@@ -152,15 +165,15 @@ fn show_show() void = trust {
 }
 
 fn show_bookmark() void = trust {
-    stdio.puts("usage: vn bmk <set|list|delete> ...")
+    stdio.puts("usage: vn bmk <set|mv|ls|rm> ...")
     stdio.puts("")
     stdio.puts("manage named, movable pointers to commits (branches)")
     stdio.puts("")
     stdio.puts("subcommands:")
     stdio.puts("  set <name> [-rev <rev>]   create or move a bookmark (default: @)")
-    stdio.puts("  move <name> [-rev <rev>]  alias of set")
-    stdio.puts("  list [-no-col-titles]     list bookmarks")
-    stdio.puts("  delete <name>             delete a bookmark")
+    stdio.puts("  mv <name> [-rev <rev>]    alias of set")
+    stdio.puts("  ls [-no-col-titles]       list bookmarks")
+    stdio.puts("  rm <name>                 delete a bookmark")
     stdio.puts("")
     stdio.puts("examples:")
     stdio.puts("  vn bmk set main")
@@ -269,6 +282,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"stat", 4) || cmd_is(cmd, c"status", 6) {
         show_status()
+        return 0
+    }
+    if cmd_is(cmd, c"ls", 2) {
+        show_ls()
         return 0
     }
     if cmd_is(cmd, c"inf", 3) {

@@ -341,7 +341,7 @@ fn run_delete(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
             } else {
                 if name.len > 0 {
                     msg.error_prefix()
-                    stdio.eprint("bmk delete accepts exactly one name\n", {})
+                    stdio.eprint("bmk rm accepts exactly one name\n", {})
                     return 1
                 }
                 name = bytes.from_cstr(a)
@@ -351,7 +351,7 @@ fn run_delete(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     }
     if name.len == 0 {
         msg.error_prefix()
-        stdio.eprint("bmk delete requires a name\n", {})
+        stdio.eprint("bmk rm requires a name\n", {})
         return 1
     }
 
@@ -415,7 +415,7 @@ fn run_list(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
                 return 1
             } else {
                 msg.error_prefix()
-                stdio.eprint("bmk list takes no operands\n", {})
+                stdio.eprint("bmk ls takes no operands\n", {})
                 return 1
             }
         }
@@ -528,15 +528,15 @@ fn run_list(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
 }
 
 fn usage() void = trust {
-    stdio.puts("usage: vn bmk <set|list|delete> ...")
+    stdio.puts("usage: vn bmk <set|mv|ls|rm> ...")
     stdio.puts("")
     stdio.puts("manage named, movable pointers to commits (branches)")
     stdio.puts("")
     stdio.puts("subcommands:")
     stdio.puts("  set <name> [-rev <rev>]   create or move a bookmark (default: @)")
-    stdio.puts("  move <name> [-rev <rev>]  alias of set")
-    stdio.puts("  list [-no-col-titles]     list bookmarks")
-    stdio.puts("  delete <name>             delete a bookmark")
+    stdio.puts("  mv <name> [-rev <rev>]    alias of set")
+    stdio.puts("  ls [-no-col-titles]       list bookmarks")
+    stdio.puts("  rm <name>                 delete a bookmark")
 }
 
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
@@ -551,7 +551,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             return 1
         }
     }
-    if cmd_is(sub, c"set", 3) || cmd_is(sub, c"move", 4) {
+    if cmd_is(sub, c"set", 3) || cmd_is(sub, c"mv", 2) {
         val repo_opt = layout.discover(str.from_cstr(c"."))
         match repo_opt {
             some repo => {
@@ -566,7 +566,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             }
         }
     }
-    if cmd_is(sub, c"list", 4) || cmd_is(sub, c"ls", 2) {
+    if cmd_is(sub, c"ls", 2) {
         val repo_opt = layout.discover(str.from_cstr(c"."))
         match repo_opt {
             some repo => {
@@ -581,7 +581,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             }
         }
     }
-    if cmd_is(sub, c"delete", 6) || cmd_is(sub, c"remove", 6) || cmd_is(sub, c"forget", 6) {
+    if cmd_is(sub, c"rm", 2) {
         val repo_opt = layout.discover(str.from_cstr(c"."))
         match repo_opt {
             some repo => {

@@ -13,6 +13,7 @@ val checkout_cmd = use("cli/checkout_cmd.sx")
 val help_cmd     = use("cli/help_cmd.sx")
 val bench_cmd    = use("cli/bench_cmd.sx")
 val status_cmd   = use("cli/status_cmd.sx")
+val ls_cmd       = use("cli/ls_cmd.sx")
 val log_cmd      = use("cli/log_cmd.sx")
 val show_cmd     = use("cli/show_cmd.sx")
 val diff_cmd     = use("cli/diff_cmd.sx")
@@ -500,6 +501,9 @@ pub fn main() i32 = trust {
     }
     if cmd_is(cmd, c"stat", 4) || cmd_is(cmd, c"status", 6) {
         return run_status()
+    }
+    if cmd_is(cmd, c"ls", 2) {
+        return ls_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"inf", 3) {
         return run_inf()
