@@ -132,9 +132,9 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes, col_titles: bool) i32 = trust {
         stdio.print("commit   {s}\n", {str.view(hex, 64)})
         stdio.print("change   {s}\n", {str.view(cid.ptr, cid.len as i64)})
         stdio.print("author   {s} <{s}>\n", {
-            str.view(author_name.ptr, author_name.len as i64),
-            str.view(author_email.ptr, author_email.len as i64)
-        })
+                str.view(author_name.ptr, author_name.len as i64),
+                str.view(author_email.ptr, author_email.len as i64)
+            })
         stdio.print("date     {s}\n", {str.view(stamp.ptr, stamp.len as i64)})
         stdio.print("parents  ", {})
         if @len(lc.c.parents) == 0 {

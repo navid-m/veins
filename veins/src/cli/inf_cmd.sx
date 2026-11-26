@@ -341,7 +341,7 @@ fn sort_exts(xs: mut list[ref ExtStat]) void = trust {
                 prev = p
             }
             val keep: bool = prev.lines > cur.lines
-                || (prev.lines == cur.lines && bytes.Bytes.cmp(prev.ext, cur.ext) <= 0)
+            || (prev.lines == cur.lines && bytes.Bytes.cmp(prev.ext, cur.ext) <= 0)
             if keep {
                 break
             }
@@ -369,7 +369,7 @@ fn sort_authors(xs: mut list[ref AuthorStat]) void = trust {
                 prev = p
             }
             val keep: bool = prev.commits > cur.commits
-                || (prev.commits == cur.commits && bytes.Bytes.cmp(prev.name, cur.name) <= 0)
+            || (prev.commits == cur.commits && bytes.Bytes.cmp(prev.name, cur.name) <= 0)
             if keep {
                 break
             }

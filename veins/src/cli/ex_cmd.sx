@@ -201,12 +201,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     )
     val data_opt = files.read_all(exclude_path)
     val data: mut bytes.Bytes = bytes.empty()
-    match data_opt {
-        some d => {
-            data = d
-        }
-        none => {
-        }
+    if data_opt is some d {
+        data = d
     }
 
     val additions: mut buf.Buf = buf.new(64)

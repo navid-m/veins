@@ -1,9 +1,9 @@
 /// Author/committer identity from repository config, the user config at
 /// `~/.local/config/veins/veins.toml`, or the environment.
 
-val str    = use("std/string")
-val os     = use("std/os")
-val time   = use("std/time")
+val str        = use("std/string")
+val os         = use("std/os")
+val time       = use("std/time")
 val bytes      = use("../core/bytes.sx")
 val prim       = use("../core/primitives.sx")
 val layout     = use("../store/layout.sx")

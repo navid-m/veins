@@ -955,13 +955,9 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     val target_opt = graph.resolve(store_handle.handles, v, rev)
     val target: mut objid.Id = objid.id_none()
     val have_target: mut bool = false
-    match target_opt {
-        some id => {
-            target = copy_id(id)
-            have_target = true
-        }
-        none => {
-        }
+    if target_opt is some id {
+        target = copy_id(id)
+        have_target = true
     }
     if !have_target {
         msg.error_prefix()

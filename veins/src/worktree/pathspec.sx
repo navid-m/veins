@@ -38,7 +38,7 @@ pub fn cwd_relative(root: bytes.Bytes) option[bytes.Bytes] = trust {
     if bytes.Bytes.eql(cb, root) {
         result = some(bytes.empty())
     } elif cb.len > root.len && bytes.Bytes.starts_with(cb, root)
-        && bytes.Bytes.at(cb, root.len) == 47 {
+    && bytes.Bytes.at(cb, root.len) == 47 {
         result = some(bytes.Bytes.dup(bytes.Bytes.slice(cb, root.len + 1, cb.len)))
     }
     @free(canon as ref void)
@@ -120,7 +120,7 @@ pub fn normalize(
         }
         val result: mut option[bytes.Bytes] = none
         if norm.len > root_view.len && bytes.Bytes.starts_with(norm, root_view)
-            && bytes.Bytes.at(norm, root_view.len) == 47 {
+        && bytes.Bytes.at(norm, root_view.len) == 47 {
             result = some(bytes.Bytes.dup(bytes.Bytes.slice(norm, root_view.len + 1, norm.len)))
         }
         if norm.ptr != none {

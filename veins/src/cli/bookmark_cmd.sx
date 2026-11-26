@@ -254,13 +254,9 @@ fn run_set(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     val resolved = graph.resolve(st.handles, tx.view, rev)
     val target: mut objid.Id = objid.id_none()
     val mut_found: mut bool = false
-    match resolved {
-        some id => {
-            target = copy_id(id)
-            mut_found = true
-        }
-        none => {
-        }
+    if resolved is some id {
+        target = copy_id(id)
+        mut_found = true
     }
     if !mut_found {
         msg.error_prefix()
@@ -374,13 +370,9 @@ fn run_delete(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     val existing = viewops.find_bookmark(tx.view, name)
     val idx: mut usize = 0
     val mut_found: mut bool = false
-    match existing {
-        some i2 => {
-            idx = i2
-            mut_found = true
-        }
-        none => {
-        }
+    if existing is some i2 {
+        idx = i2
+        mut_found = true
     }
     if !mut_found {
         msg.error_prefix()
@@ -534,6 +526,7 @@ fn run_list(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     store.close(st)
     return 0
 }
+
 fn usage() void = trust {
     stdio.puts("usage: vn bookmark <set|list|delete> ...")
     stdio.puts("")
