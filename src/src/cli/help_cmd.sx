@@ -25,7 +25,7 @@ pub fn usage() void = trust {
     stdio.puts("  fsck         verify repository integrity")
     stdio.puts("  self-test    run the format self-tests")
     stdio.puts("  version      print version information")
-    stdio.puts("  bench-import compare lazy import metadata using the git CLI")
+    stdio.puts("  bench-import compare lazy import metadata; requires git")
     stdio.puts("  help         show help for a command")
     stdio.puts("")
     stdio.puts("run 'vn help <command>' for details")
