@@ -491,8 +491,9 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <li><a href="#sec-wc">6. Working copy</a>
 <ul class="sectlevel2">
 <li><a href="#_model_review">6.1. Model <strong>(review)</strong></a></li>
-<li><a href="#_snapshotting">6.2. Snapshotting</a></li>
-<li><a href="#_checkout_safety">6.3. Checkout safety</a></li>
+<li><a href="#_empty_changes">6.2. Empty changes</a></li>
+<li><a href="#_snapshotting">6.3. Snapshotting</a></li>
+<li><a href="#_checkout_safety">6.4. Checkout safety</a></li>
 </ul>
 </li>
 <li><a href="#sec-merge">7. Merging and conflicts</a>
@@ -515,11 +516,12 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <li><a href="#_the_mirror_repository">8.1. The mirror repository</a></li>
 <li><a href="#_id_mapping">8.2. ID mapping</a></li>
 <li><a href="#_import_git_to_veins">8.3. Import (git to veins)</a></li>
-<li><a href="#_export_veins_to_git">8.4. Export (veins to git)</a></li>
-<li><a href="#_refs">8.5. Refs</a></li>
-<li><a href="#_pull_request_workflow">8.6. Pull request workflow</a></li>
-<li><a href="#_leaving_veins">8.7. Leaving veins</a></li>
-<li><a href="#_invariants">8.8. Invariants</a></li>
+<li><a href="#_lazy_git_backed_import_m1">8.4. Lazy git-backed import (M1)</a></li>
+<li><a href="#_export_veins_to_git">8.5. Export (veins to git)</a></li>
+<li><a href="#_refs">8.6. Refs</a></li>
+<li><a href="#_pull_request_workflow">8.7. Pull request workflow</a></li>
+<li><a href="#_leaving_veins">8.8. Leaving veins</a></li>
+<li><a href="#_invariants">8.9. Invariants</a></li>
 </ul>
 </li>
 <li><a href="#sec-protocol">9. Native protocol</a>
@@ -673,6 +675,9 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <h3 id="_conventions">1.5. Conventions</h3>
 <div class="paragraph">
 <p>The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as described in RFC 2119. Byte order is little-endian unless stated. Sections marked <em>informative</em> do not impose requirements.</p>
+</div>
+<div class="paragraph">
+<p>Command-line options use Plan 9 style: a long option is a single dash followed by its name (for example <code>-message</code>, <code>-rev</code>, and <code>-verbose</code>). Short aliases MAY also be accepted. An unrecognized option MUST be reported as an error and MUST NOT be treated as an operand. <code>--</code> terminates option parsing; every argument after it is an operand.</p>
 </div>
 </div>
 <div class="sect2">
@@ -1572,7 +1577,7 @@ record:
 <p>There is no staging area and no stash. Every on-disk edit is captured in history and can be restored through the operation log.</p>
 </li>
 <li>
-<p><code>vn new</code> starts a new empty change on top of <code>@</code>. <code>vn describe</code> sets a message. <code>vn commit -m &lt;msg&gt;</code> is <code>describe</code> followed by <code>new</code>.</p>
+<p><code>vn new</code> starts a new empty change on top of <code>@</code>. <code>vn describe -message &lt;msg&gt;</code> sets a message. <code>vn commit -message &lt;msg&gt;</code> is <code>describe</code> followed by <code>new</code>.</p>
 </li>
 <li>
 <p>Checking out a revision means making it (or a new empty child of it) the working-copy commit, then updating the files.</p>
@@ -1581,7 +1586,19 @@ record:
 </div>
 </div>
 <div class="sect2">
-<h3 id="_snapshotting">6.2. Snapshotting</h3>
+<h3 id="_empty_changes">6.2. Empty changes</h3>
+<div class="paragraph">
+<p><code>@</code> has changes when its root tree differs from the root tree of its first parent. A working-copy commit with no parents has changes when its root tree is not empty; it is compared with the empty tree.</p>
+</div>
+<div class="paragraph">
+<p><code>vn describe</code> MUST NOT create a commit or operation when <code>@</code> has no changes and the requested message is identical to the current message.</p>
+</div>
+<div class="paragraph">
+<p><code>vn commit</code> MUST NOT create a commit or operation when <code>@</code> has no changes, regardless of the requested message. It MUST instead report that there is nothing to commit and leave the repository unchanged. In particular, veins does not create empty commits implicitly.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_snapshotting">6.3. Snapshotting</h3>
 <div class="ulist">
 <ul>
 <li>
@@ -1606,7 +1623,7 @@ record:
 </div>
 </div>
 <div class="sect2">
-<h3 id="_checkout_safety">6.3. Checkout safety</h3>
+<h3 id="_checkout_safety">6.4. Checkout safety</h3>
 <div class="paragraph">
 <p>A checkout or update that would overwrite or delete a file MUST do so only if the file&#8217;s current content matches the snapshot (i.e., it was snapshotted first). Because every command snapshots first, local edits are never lost.</p>
 </div>
@@ -1854,7 +1871,7 @@ record:
 <p>A file-versus-directory conflict is materialized with <code>&lt;path&gt;</code> set to the <code>ours</code> side and the other side written as <code>&lt;path&gt;.theirs</code> (a file or directory tree).</p>
 </li>
 <li>
-<p><code>vn conflicts</code> lists each conflicted path, its kind, and for text conflicts the line ranges of the conflicting hunks within <code>&lt;path&gt;</code> and within each sidecar. The <code>--porcelain</code> format MUST be stable, tab-separated, and documented. An editor integration can use it.</p>
+<p><code>vn conflicts</code> lists each conflicted path, its kind, and for text conflicts the line ranges of the conflicting hunks within <code>&lt;path&gt;</code> and within each sidecar. The <code>-porcelain</code> format MUST be stable, tab-separated, and documented. An editor integration can use it.</p>
 </li>
 <li>
 <p><code>vn status</code> shows conflicted paths and the number of conflicted commits in the ancestry of <code>@</code>.</p>
@@ -1873,16 +1890,16 @@ record:
 <p><code>vn resolve &lt;path&gt;</code> accepts the current content of <code>&lt;path&gt;</code> as the resolution, replacing the conflict entry with that blob.</p>
 </li>
 <li>
-<p><code>vn resolve --take ours|theirs|base &lt;path&gt;</code> resolves to one term.</p>
+<p><code>vn resolve -take ours|theirs|base &lt;path&gt;</code> resolves to one term.</p>
 </li>
 <li>
-<p><code>vn resolve --tool &lt;cmd&gt; &lt;path&gt;</code> runs an external merge tool with the sidecars and <code>&lt;path&gt;</code> as arguments (<code>$BASE</code>, <code>$OURS</code>, <code>$THEIRS</code>, <code>$OUTPUT</code> placeholders), then resolves from <code>$OUTPUT</code> if the tool exits successfully.</p>
+<p><code>vn resolve -tool &lt;cmd&gt; &lt;path&gt;</code> runs an external merge tool with the sidecars and <code>&lt;path&gt;</code> as arguments (<code>$BASE</code>, <code>$OURS</code>, <code>$THEIRS</code>, <code>$OUTPUT</code> placeholders), then resolves from <code>$OUTPUT</code> if the tool exits successfully.</p>
 </li>
 <li>
 <p>On resolution, the sidecars for the path are deleted, and descendants are automatically rebased. Where the conflict cancels (for instance the same conflict appears in descendants), the descendants resolve without further user action.</p>
 </li>
 <li>
-<p><code>vn resolve --list</code> is an alias of <code>vn conflicts</code>.</p>
+<p><code>vn resolve -list</code> is an alias of <code>vn conflicts</code>.</p>
 </li>
 </ul>
 </div>
@@ -1999,7 +2016,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">blobs</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">veins blob ID &lt;&#8594; git blob SHA-1 (cached, because computing it requires hashing the full content)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">veins blob ID &lt;&#8594; git blob SHA-1. Lazy IDs embed the SHA-1, but the mapping is still recorded for materialization and export.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">raw</p></td>
@@ -2043,7 +2060,30 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </div>
 </div>
 <div class="sect2">
-<h3 id="_export_veins_to_git">8.4. Export (veins to git)</h3>
+<h3 id="_lazy_git_backed_import_m1">8.4. Lazy git-backed import (M1)</h3>
+<div class="paragraph">
+<p>To keep import time independent of blob count and blob size, the M1 importer uses lazy blob IDs. It converts commits, trees, refs, the view, and the operation log, but it does not read, chunk, hash, or recompress blob bodies. A blob referenced by an imported tree is represented by a 32-byte lazy ID:</p>
+</div>
+<div class="literalblock">
+<div class="content">
+<pre>`"veins-gitoid"` (12 bytes) followed by the 20-byte git SHA-1</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>The body remains in the <code>.veins/git</code> mirror. Tree entries keep their normal file, executable, or symlink kind, but the target is a lazy blob ID instead of a canonical veins blob ID.</p>
+</div>
+<div class="paragraph">
+<p>Reading a lazy blob reads the corresponding git object from the mirror. <code>vn checkout</code> uses this path, so an imported repository checks out to the same bytes as git. <code>vn fsck</code> treats lazy blob references as promised objects; they are not errors merely because they are absent from <code>.veins/store</code>.</p>
+</div>
+<div class="paragraph">
+<p>Lazy IDs are deterministic for a given git blob. The <code>blobs</code> mapping table records them so that a later materialization pass can replace lazy references with canonical chunked veins blobs. Materialization is a separate operation and will rewrite the affected tree, commit, and view IDs. Deleting <code>.veins/git</code> while lazy references remain makes those blobs unavailable.</p>
+</div>
+<div class="paragraph">
+<p>Lazy import is an importer fast path. Repositories created by a native veins clone use canonical chunked blobs and do not depend on a git mirror.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="_export_veins_to_git">8.5. Export (veins to git)</h3>
 <div class="paragraph">
 <p><code>vn git export</code> writes the commits reachable from bookmarks and tags into the mirror.</p>
 </div>
@@ -2083,13 +2123,13 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </div>
 </div>
 <div class="sect2">
-<h3 id="_refs">8.5. Refs</h3>
+<h3 id="_refs">8.6. Refs</h3>
 <div class="paragraph">
 <p>Bookmarks map to git branches (<code>refs/heads/&lt;name&gt;</code>), and tags to git tags. A bookmark&#8217;s remote tracking state is stored in <code>remote_refs</code> of the view and mirrored under <code>refs/remotes/&lt;remote&gt;/</code> in the mirror. Fetching moves remote refs, not local bookmarks. Local bookmarks move on explicit command or merge.</p>
 </div>
 </div>
 <div class="sect2">
-<h3 id="_pull_request_workflow">8.6. Pull request workflow</h3>
+<h3 id="_pull_request_workflow">8.7. Pull request workflow</h3>
 <div class="olist arabic">
 <ol class="arabic">
 <li>
@@ -2111,13 +2151,13 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </div>
 </div>
 <div class="sect2">
-<h3 id="_leaving_veins">8.7. Leaving veins</h3>
+<h3 id="_leaving_veins">8.8. Leaving veins</h3>
 <div class="paragraph">
-<p><code>vn git export --all</code> followed by copying <code>.veins/git</code> to a normal <code>.git</code> directory MUST yield a git repository whose working tree is identical to the veins working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using veins afterwards.</p>
+<p><code>vn git export -all</code> followed by copying <code>.veins/git</code> to a normal <code>.git</code> directory MUST yield a git repository whose working tree is identical to the veins working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using veins afterwards.</p>
 </div>
 </div>
 <div class="sect2">
-<h3 id="_invariants">8.8. Invariants</h3>
+<h3 id="_invariants">8.9. Invariants</h3>
 <div class="paragraph">
 <p>Conforming implementations MUST satisfy:</p>
 </div>
@@ -2164,17 +2204,17 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <tbody>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>ssh://[user@]host[:port]/path</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">SSH. The client runs <code>ssh host vn serve --stdio &lt;path&gt;</code>.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">SSH. The client runs <code>ssh host vn serve -stdio &lt;path&gt;</code>.</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Secure. No channel binding is available.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>veins://host[:port]/repo</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">TCP with TLS 1.3 (<code>vn serve --listen</code>).</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">TCP with TLS 1.3 (<code>vn serve -listen</code>).</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Secure. Channel binding is the TLS exporter value. The client validates the server certificate against the system trust store, or against a pinned fingerprint set in <code>remote.&lt;name&gt;.tls-pin</code>.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code><a href="file:///path" class="bare">file:///path</a></code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Local. The client spawns <code>vn serve --stdio &lt;path&gt;</code>.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Local. The client spawns <code>vn serve -stdio &lt;path&gt;</code>.</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Secure (local process).</p></td>
 </tr>
 </tbody>
@@ -2295,7 +2335,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <p><code>FETCH_SKELETON</code>. The client writes the records into a pack as they arrive, builds the index in one pass, and verifies each record&#8217;s hash in parallel with receipt. Hashing uses multiple threads.</p>
 </li>
 <li>
-<p>The client chooses a chunk policy (<code>vn clone --blobs &lt;policy&gt;</code>):</p>
+<p>The client chooses a chunk policy (<code>vn clone -blobs &lt;policy&gt;</code>):</p>
 <div class="ulist">
 <ul>
 <li>
@@ -2319,7 +2359,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </ol>
 </div>
 <div class="paragraph">
-<p>The client MAY verify hashes lazily in the background (<code>--verify=lazy</code>) but the default is eager. Failed verification MUST abort the operation and discard the received data.</p>
+<p>The client MAY verify hashes lazily in the background (<code>-verify=lazy</code>) but the default is eager. Failed verification MUST abort the operation and discard the received data.</p>
 </div>
 </div>
 <div class="sect2">
@@ -2380,10 +2420,10 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="olist arabic">
 <ol class="arabic">
 <li>
-<p><code>vn serve --stdio &lt;repo&gt;</code> serves one repository over standard input and output. It is used by the SSH and local transports.</p>
+<p><code>vn serve -stdio &lt;repo&gt;</code> serves one repository over standard input and output. It is used by the SSH and local transports.</p>
 </li>
 <li>
-<p><code>vn serve --listen &lt;addr:port&gt; --root &lt;dir&gt; --tls-cert &lt;file&gt; --tls-key &lt;file&gt;</code> serves every repository under <code>&lt;dir&gt;</code> over TLS. The repository named in <code>HELLO</code> MUST be resolved relative to <code>&lt;dir&gt;</code>. Names containing <code>..</code>, absolute paths, or NUL MUST be rejected.</p>
+<p><code>vn serve -listen &lt;addr:port&gt; -root &lt;dir&gt; -tls-cert &lt;file&gt; -tls-key &lt;file&gt;</code> serves every repository under <code>&lt;dir&gt;</code> over TLS. The repository named in <code>HELLO</code> MUST be resolved relative to <code>&lt;dir&gt;</code>. Names containing <code>..</code>, absolute paths, or NUL MUST be rejected.</p>
 </li>
 </ol>
 </div>
@@ -2522,7 +2562,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <p>A remote selects its key with <code>remote.&lt;name&gt;.key = &lt;key name&gt;</code>. The default key name is <code>default</code>.</p>
 </li>
 <li>
-<p><code>vn key import --openssh &lt;file&gt;</code> MAY be offered to import an OpenSSH Ed25519 private key.</p>
+<p><code>vn key import -openssh &lt;file&gt;</code> MAY be offered to import an OpenSSH Ed25519 private key.</p>
 </li>
 </ul>
 </div>
@@ -2586,7 +2626,7 @@ anonymous read</code></pre>
 </thead>
 <tbody>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn access add --role read|write --key &lt;public key or file&gt; [--name &lt;name&gt;]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn access add -role read|write -key &lt;public key or file&gt; [-name &lt;name&gt;]</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Add a key.</p></td>
 </tr>
 <tr>
@@ -2631,7 +2671,7 @@ anonymous read</code></pre>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Print the public key.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn key import --openssh &lt;file&gt;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn key import -openssh &lt;file&gt;</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Import an OpenSSH Ed25519 key (optional feature).</p></td>
 </tr>
 <tr>
@@ -2817,7 +2857,7 @@ AUTH_OK (server -&gt; client):
 <div class="ulist">
 <ul>
 <li>
-<p><strong>Over SSH.</strong> An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass veins&#8217; authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an <code>authorized_keys</code> entry of the form <code>command="vn serve --stdio /srv/veins/project",restrict ssh-ed25519 &#8230;&#8203;</code>. Then the veins keys, not the SSH accounts, decide each client&#8217;s role.</p>
+<p><strong>Over SSH.</strong> An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass veins' authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an <code>authorized_keys</code> entry of the form <code>command="vn serve -stdio /srv/veins/project",restrict ssh-ed25519 &#8230;&#8203;</code>. Then the veins keys, not the SSH accounts, decide each client&#8217;s role.</p>
 </li>
 <li>
 <p><strong>Public repositories.</strong> Add <code>anonymous read</code> and serve over the TLS transport. Authenticated keys then matter only for pushing.</p>
@@ -2853,7 +2893,7 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Create a repository, optionally importing an existing git repo.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn clone &lt;url&gt; [--blobs head|none|all]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn clone &lt;url&gt; [-blobs head|none|all]</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Clone via the native protocol.</p></td>
 </tr>
 <tr>
@@ -2861,16 +2901,16 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Working-copy changes, conflicts, files needing regeneration.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn log [-r &lt;revset&gt;]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn log [-rev &lt;revset&gt;]</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Show history, flagging conflicted and divergent changes.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn show &lt;rev&gt;</code>, <code>vn diff [-r &lt;rev&gt;]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn show &lt;rev&gt;</code>, <code>vn diff [-rev &lt;rev&gt;]</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Display a commit or a diff.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn new [&lt;rev&gt;&#8230;&#8203;]</code>, <code>vn describe</code>, <code>vn commit</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Create and describe changes.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn new [&lt;rev&gt;&#8230;&#8203;]</code>, <code>vn describe [-message &lt;message&gt;]</code>, <code>vn commit -message &lt;message&gt;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Create and describe changes. <code>vn commit</code> does nothing when the working copy has no changes.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn mv</code>, <code>vn rm</code></p></td>
@@ -2889,7 +2929,7 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Rewrite or remove changes.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn conflicts [--porcelain]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn conflicts [-porcelain]</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">List conflicts with hunk line ranges.</p></td>
 </tr>
 <tr>
@@ -2917,7 +2957,7 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Git bridge.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn serve --stdio &lt;repo&gt;</code>, <code>vn serve --listen &lt;addr:port&gt; --root &lt;dir&gt; &#8230;&#8203;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn serve -stdio &lt;repo&gt;</code>, <code>vn serve -listen &lt;addr:port&gt; -root &lt;dir&gt; &#8230;&#8203;</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Run the native server over stdio or TLS.</p></td>
 </tr>
 <tr>
@@ -2933,12 +2973,16 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Report the role and key fingerprint the server grants.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn fsck</code>, <code>vn gc</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn fsck [-verbose]</code>, <code>vn gc</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Verification and garbage collection.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn config</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Read and write configuration.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn help [&lt;command&gt;]</code>, <code>vn -help</code>, <code>vn version</code>, <code>vn -version</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Show usage or version information.</p></td>
 </tr>
 </tbody>
 </table>
@@ -3248,7 +3292,7 @@ AUTH_OK (server -&gt; client):
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">M5</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Native protocol: serve over stdio and TLS, authentication and authorization (<code>vn key</code>, <code>vn access</code>, <code>vn whoami</code>, anonymous read), clone, fetch, push, lazy chunks, <code>--blobs</code> policies.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Native protocol: serve over stdio and TLS, authentication and authorization (<code>vn key</code>, <code>vn access</code>, <code>vn whoami</code>, anonymous read), clone, fetch, push, lazy chunks, <code>-blobs</code> policies.</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">P3 and P4 measured. Hostile-input tests pass. The authorization matrix tests pass: anonymous and <code>read</code> sessions never mutate the repository, and a revoked key loses access.</p></td>
 </tr>
 <tr>
@@ -3314,7 +3358,7 @@ AUTH_OK (server -&gt; client):
 <p><strong>HTTPS transport.</strong> Whether to add an HTTP/2 transport, which would help with proxies and firewalls and would need its own channel-binding definition.</p>
 </li>
 <li>
-<p><strong>Default TLS port and URL scheme.</strong> No default port is specified for <code>vn serve --listen</code>.</p>
+<p><strong>Default TLS port and URL scheme.</strong> No default port is specified for <code>vn serve -listen</code>.</p>
 </li>
 <li>
 <p><strong>Line endings.</strong> No <code>autocrlf</code>-style conversion exists. Users who work on mixed platforms and mirror to git may need a policy.</p>
@@ -3327,7 +3371,7 @@ AUTH_OK (server -&gt; client):
 <div id="footer">
 <div id="footer-text">
 Version 0.1-draft<br>
-Last updated 2026-11-25 00:14:30 UTC
+Last updated 2026-11-26 01:38:50 UTC
 </div>
 </div>
 </body>

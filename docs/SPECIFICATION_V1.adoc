@@ -52,6 +52,8 @@ The product and file format are named *veins*. The command-line program is named
 
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as described in RFC 2119. Byte order is little-endian unless stated. Sections marked _informative_ do not impose requirements.
 
+Command-line options use Plan 9 style: a long option is a single dash followed by its name (for example `-message`, `-rev`, and `-verbose`). Short aliases MAY also be accepted. An unrecognized option MUST be reported as an error and MUST NOT be treated as an operand. `--` terminates option parsing; every argument after it is an operand.
+
 === Terminology
 
 [cols="1,3",options="header"]
@@ -482,8 +484,16 @@ Two processes that run concurrently may therefore produce two heads. The next co
 The working copy is represented by a commit (conventionally `@`) recorded in the view per workspace. Before each command that reads or writes the working copy, veins MUST snapshot the files on disk into `@` (creating a new commit with the same change ID, and an operation if anything changed). Consequences:
 
 * There is no staging area and no stash. Every on-disk edit is captured in history and can be restored through the operation log.
-* `vn new` starts a new empty change on top of `@`. `vn describe` sets a message. `vn commit -m <msg>` is `describe` followed by `new`.
+* `vn new` starts a new empty change on top of `@`. `vn describe -message <msg>` sets a message. `vn commit -message <msg>` is `describe` followed by `new`.
 * Checking out a revision means making it (or a new empty child of it) the working-copy commit, then updating the files.
+
+=== Empty changes
+
+`@` has changes when its root tree differs from the root tree of its first parent. A working-copy commit with no parents has changes when its root tree is not empty; it is compared with the empty tree.
+
+`vn describe` MUST NOT create a commit or operation when `@` has no changes and the requested message is identical to the current message.
+
+`vn commit` MUST NOT create a commit or operation when `@` has no changes, regardless of the requested message. It MUST instead report that there is nothing to commit and leave the repository unchanged. In particular, veins does not create empty commits implicitly.
 
 === Snapshotting
 
@@ -603,17 +613,17 @@ Rules:
 . Sidecar files are *never snapshotted* while their path is conflicted. Snapshotting skips any file whose name matches `<conflicted path>.(base|ours|theirs|theirsN|baseN)`.
 . If materializing a sidecar would overwrite a different tracked or untracked file, the command MUST fail before modifying the working copy and report the colliding path.
 . A file-versus-directory conflict is materialized with `<path>` set to the `ours` side and the other side written as `<path>.theirs` (a file or directory tree).
-. `vn conflicts` lists each conflicted path, its kind, and for text conflicts the line ranges of the conflicting hunks within `<path>` and within each sidecar. The `--porcelain` format MUST be stable, tab-separated, and documented. An editor integration can use it.
+. `vn conflicts` lists each conflicted path, its kind, and for text conflicts the line ranges of the conflicting hunks within `<path>` and within each sidecar. The `-porcelain` format MUST be stable, tab-separated, and documented. An editor integration can use it.
 . `vn status` shows conflicted paths and the number of conflicted commits in the ancestry of `@`.
 . Edits to `<path>` while the conflict is unresolved are *drafts*. The snapshot stores the draft as a blob, referenced from `.veins/working_copy/` and from the view of the working-copy operation, so that the edit is recorded and survives undo and checkout. A draft never alters the stored conflict.
 
 === Resolving
 
 * `vn resolve <path>` accepts the current content of `<path>` as the resolution, replacing the conflict entry with that blob.
-* `vn resolve --take ours|theirs|base <path>` resolves to one term.
-* `vn resolve --tool <cmd> <path>` runs an external merge tool with the sidecars and `<path>` as arguments (`$BASE`, `$OURS`, `$THEIRS`, `$OUTPUT` placeholders), then resolves from `$OUTPUT` if the tool exits successfully.
+* `vn resolve -take ours|theirs|base <path>` resolves to one term.
+* `vn resolve -tool <cmd> <path>` runs an external merge tool with the sidecars and `<path>` as arguments (`$BASE`, `$OURS`, `$THEIRS`, `$OUTPUT` placeholders), then resolves from `$OUTPUT` if the tool exits successfully.
 * On resolution, the sidecars for the path are deleted, and descendants are automatically rebased. Where the conflict cancels (for instance the same conflict appears in descendants), the descendants resolve without further user action.
-* `vn resolve --list` is an alias of `vn conflicts`.
+* `vn resolve -list` is an alias of `vn conflicts`.
 
 Resolution never requires every conflict to be handled at once. Conflicts can be partially resolved, and the working copy is always usable.
 
@@ -729,7 +739,7 @@ Bookmarks map to git branches (`refs/heads/<name>`), and tags to git tags. A boo
 
 === Leaving veins
 
-`vn git export --all` followed by copying `.veins/git` to a normal `.git` directory MUST yield a git repository whose working tree is identical to the veins working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using veins afterwards.
+`vn git export -all` followed by copying `.veins/git` to a normal `.git` directory MUST yield a git repository whose working tree is identical to the veins working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using veins afterwards.
 
 === Invariants
 
@@ -752,9 +762,9 @@ The reference transports are:
 |===
 | URL form | Transport | Notes
 
-| `ssh://[user@]host[:port]/path` | SSH. The client runs `ssh host vn serve --stdio <path>`. | Secure. No channel binding is available.
-| `veins://host[:port]/repo` | TCP with TLS 1.3 (`vn serve --listen`). | Secure. Channel binding is the TLS exporter value. The client validates the server certificate against the system trust store, or against a pinned fingerprint set in `remote.<name>.tls-pin`.
-| `file:///path` | Local. The client spawns `vn serve --stdio <path>`. | Secure (local process).
+| `ssh://[user@]host[:port]/path` | SSH. The client runs `ssh host vn serve -stdio <path>`. | Secure. No channel binding is available.
+| `veins://host[:port]/repo` | TCP with TLS 1.3 (`vn serve -listen`). | Secure. Channel binding is the TLS exporter value. The client validates the server certificate against the system trust store, or against a pinned fingerprint set in `remote.<name>.tls-pin`.
+| `file:///path` | Local. The client spawns `vn serve -stdio <path>`. | Secure (local process).
 |===
 
 Other transports (for example HTTP/2) MAY be added. A transport is *secure* if it provides confidentiality and integrity and authenticates the server to the client. Plain, unencrypted transports MAY be provided, but are *insecure* and subject to the restrictions in <<sec-auth,Authentication and authorization>>.
@@ -805,14 +815,14 @@ Multiple requests MAY be outstanding. Responses for different `request_id`s MAY 
 . `HELLO`, then `AUTH` (omitted for an anonymous read of a repository that allows it), then `LIST_REFS`.
 . `NEGOTIATE` (for a clone, `haves` is empty and the server can skip to step 3).
 . `FETCH_SKELETON`. The client writes the records into a pack as they arrive, builds the index in one pass, and verifies each record's hash in parallel with receipt. Hashing uses multiple threads.
-. The client chooses a chunk policy (`vn clone --blobs <policy>`):
+. The client chooses a chunk policy (`vn clone -blobs <policy>`):
  * `head` (default): fetch all chunks needed to check out the target commit.
  * `none`: fetch no chunks. Everything is promised.
  * `all`: fetch every chunk in history.
 . For `head` or `all`, the client computes the set of chunk IDs it lacks from the received manifests and issues `GET_CHUNKS`. On an initial clone with `all`, the server MAY satisfy this directly by streaming its packs, because it knows the client has nothing.
 . In incremental fetches, the client sends `GET_CHUNKS` only for chunk IDs it does not already hold (found by index lookup). Revisions of a regenerated file share most chunks, so only the changed chunks cross the wire.
 
-The client MAY verify hashes lazily in the background (`--verify=lazy`) but the default is eager. Failed verification MUST abort the operation and discard the received data.
+The client MAY verify hashes lazily in the background (`-verify=lazy`) but the default is eager. Failed verification MUST abort the operation and discard the received data.
 
 [[sec-lazy]]
 === Lazy chunk fetching
@@ -839,8 +849,8 @@ The operation log is *not* pushed or fetched. Operation history is a local conce
 
 Two modes exist:
 
-. `vn serve --stdio <repo>` serves one repository over standard input and output. It is used by the SSH and local transports.
-. `vn serve --listen <addr:port> --root <dir> --tls-cert <file> --tls-key <file>` serves every repository under `<dir>` over TLS. The repository named in `HELLO` MUST be resolved relative to `<dir>`. Names containing `..`, absolute paths, or NUL MUST be rejected.
+. `vn serve -stdio <repo>` serves one repository over standard input and output. It is used by the SSH and local transports.
+. `vn serve -listen <addr:port> -root <dir> -tls-cert <file> -tls-key <file>` serves every repository under `<dir>` over TLS. The repository named in `HELLO` MUST be resolved relative to `<dir>`. Names containing `..`, absolute paths, or NUL MUST be rejected.
 
 Each repository's access policy is read from its own `.veins/access` file.
 
@@ -892,7 +902,7 @@ There are no accounts, passwords, groups, or per-bookmark and per-path rules in 
 * On POSIX systems `vn` MUST refuse to use a private key file that is readable or writable by group or others.
 * Private keys MUST NOT be written to repositories, configuration files, logs, or error messages.
 * A remote selects its key with `remote.<name>.key = <key name>`. The default key name is `default`.
-* `vn key import --openssh <file>` MAY be offered to import an OpenSSH Ed25519 private key.
+* `vn key import -openssh <file>` MAY be offered to import an OpenSSH Ed25519 private key.
 
 === Server access file
 
@@ -925,7 +935,7 @@ Access is managed only on the server machine, by someone with filesystem access 
 |===
 | Command | Effect
 
-| `vn access add --role read\|write --key <public key or file> [--name <name>]` | Add a key.
+| `vn access add -role read\|write -key <public key or file> [-name <name>]` | Add a key.
 | `vn access list` | List keys with role, name, and fingerprint, and whether anonymous read is on.
 | `vn access remove <fingerprint or name>` | Remove a key (revocation).
 | `vn access anonymous on\|off` | Add or remove the `anonymous read` directive.
@@ -940,7 +950,7 @@ Client-side key commands:
 | `vn key generate <name>` | Create a key pair and print the public key and fingerprint.
 | `vn key list` | List local keys with fingerprints.
 | `vn key show <name>` | Print the public key.
-| `vn key import --openssh <file>` | Import an OpenSSH Ed25519 key (optional feature).
+| `vn key import -openssh <file>` | Import an OpenSSH Ed25519 key (optional feature).
 | `vn whoami [<remote>]` | Connect and report the role and key fingerprint the server grants.
 |===
 
@@ -1035,7 +1045,7 @@ Authentication identifies the *key that pushed*, not the *author of the commits*
 
 === Deployment notes (informative)
 
-* *Over SSH.* An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass veins' authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an `authorized_keys` entry of the form `command="vn serve --stdio /srv/veins/project",restrict ssh-ed25519 ...`. Then the veins keys, not the SSH accounts, decide each client's role.
+* *Over SSH.* An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass veins' authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an `authorized_keys` entry of the form `command="vn serve -stdio /srv/veins/project",restrict ssh-ed25519 ...`. Then the veins keys, not the SSH accounts, decide each client's role.
 * *Public repositories.* Add `anonymous read` and serve over the TLS transport. Authenticated keys then matter only for pushing.
 * *Revoking a key.* Run `vn access remove`. If the key was used to push something undesirable, history in the repository can still be rewritten or abandoned by an operator with local access.
 
@@ -1048,28 +1058,29 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | Command | Description
 
 | `vn init [path] [-git-import:<gitdir>]` | Create a repository, optionally importing an existing git repo.
-| `vn clone <url> [--blobs head\|none\|all]` | Clone via the native protocol.
+| `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol.
 | `vn status` | Working-copy changes, conflicts, files needing regeneration.
-| `vn log [-r <revset>]` | Show history, flagging conflicted and divergent changes.
-| `vn show <rev>`, `vn diff [-r <rev>]` | Display a commit or a diff.
-| `vn new [<rev>...]`, `vn describe`, `vn commit` | Create and describe changes.
+| `vn log [-rev <revset>]` | Show history, flagging conflicted and divergent changes.
+| `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
+| `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
 | `vn mv`, `vn rm` | Move or remove tracked files, recording renames.
 | `vn merge <rev>...` | Create a merge commit. Never fails; may produce conflicts.
 | `vn rebase -s <rev> -d <rev>` | Rewrite commits onto a new parent, auto-rebasing descendants.
 | `vn squash`, `vn split`, `vn abandon` | Rewrite or remove changes.
-| `vn conflicts [--porcelain]` | List conflicts with hunk line ranges.
+| `vn conflicts [-porcelain]` | List conflicts with hunk line ranges.
 | `vn resolve` | See <<sec-merge,Merging and conflicts>>.
 | `vn regenerate` | Run configured regeneration commands for `merge=regenerate` paths.
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
 | `vn bookmark set\|list\|delete`, `vn tag` | Manage named pointers.
 | `vn fetch`, `vn push` | Native protocol.
 | `vn git import [-source:<gitdir>] [path]`, `vn git export`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
-| `vn serve --stdio <repo>`, `vn serve --listen <addr:port> --root <dir> ...` | Run the native server over stdio or TLS.
+| `vn serve -stdio <repo>`, `vn serve -listen <addr:port> -root <dir> ...` | Run the native server over stdio or TLS.
 | `vn key generate\|list\|show\|import` | Manage client keys.
 | `vn access add\|list\|remove\|anonymous` | Manage a served repository's access file (server side, local only).
 | `vn whoami [<remote>]` | Report the role and key fingerprint the server grants.
-| `vn fsck`, `vn gc` | Verification and garbage collection.
+| `vn fsck [-verbose]`, `vn gc` | Verification and garbage collection.
 | `vn config` | Read and write configuration.
+| `vn help [<command>]`, `vn -help`, `vn version`, `vn -version` | Show usage or version information.
 |===
 
 All commands that change state MUST be atomic with respect to the operation log: they either produce one operation or leave the repository unchanged.
@@ -1178,7 +1189,7 @@ This section describes the project owner's intended implementation language, Spe
 | M2 | Working copy snapshotting, `status`, `log`, `diff`, `describe`, `new`, operation log, `undo`, `op restore`, git export. | Round-trip SHA invariants hold. Crash-injection tests pass.
 | M3 | Conflict algebra, tree merge, file merge, renames, materialization with sidecars, `resolve`, rebase with auto-rebase, resolution memory. | Algebra property tests pass. Merge corpus replay explained.
 | M4 | Git import-back, refs, fetch/push through the mirror, pull request workflow. | A contributor pull request can be imported, merged, and shown as merged on the host.
-| M5 | Native protocol: serve over stdio and TLS, authentication and authorization (`vn key`, `vn access`, `vn whoami`, anonymous read), clone, fetch, push, lazy chunks, `--blobs` policies. | P3 and P4 measured. Hostile-input tests pass. The authorization matrix tests pass: anonymous and `read` sessions never mutate the repository, and a revoked key loses access.
+| M5 | Native protocol: serve over stdio and TLS, authentication and authorization (`vn key`, `vn access`, `vn whoami`, anonymous read), clone, fetch, push, lazy chunks, `-blobs` policies. | P3 and P4 measured. Hostile-input tests pass. The authorization matrix tests pass: anonymous and `read` sessions never mutate the repository, and a revoked key loses access.
 | M6 | Path policies (`regenerate`), gc, pack compaction, operation expiry, polish. | Long-running soak test with gc has no data loss.
 |===
 
@@ -1201,5 +1212,5 @@ This section describes the project owner's intended implementation language, Spe
 . *Key lifetime.* Expiry dates on keys, and whether a time-limited key is worth the added file format.
 . *Signed refs and commit signing.* Authenticating ref values on insecure transports and attributing commits cryptographically.
 . *HTTPS transport.* Whether to add an HTTP/2 transport, which would help with proxies and firewalls and would need its own channel-binding definition.
-. *Default TLS port and URL scheme.* No default port is specified for `vn serve --listen`.
+. *Default TLS port and URL scheme.* No default port is specified for `vn serve -listen`.
 . *Line endings.* No `autocrlf`-style conversion exists. Users who work on mixed platforms and mirror to git may need a policy.
