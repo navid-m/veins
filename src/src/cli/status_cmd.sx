@@ -1,0 +1,128 @@
+/// `vn status`: show working-copy changes relative to the parent commit.
+
+val stdio    = use("std/stdio")
+val str      = use("std/string")
+val objid    = use("../object/id.sx")
+val tree     = use("../object/tree.sx")
+val graph    = use("../object/graph.sx")
+val treediff = use("../object/treediff.sx")
+val treewalk = use("../object/treewalk.sx")
+val view     = use("../object/view.sx")
+val store    = use("../store/store.sx")
+val state    = use("../store/state.sx")
+val layout   = use("../store/layout.sx")
+val viewops  = use("../store/viewops.sx")
+val snapshot = use("../worktree/snapshot.sx")
+
+fn first_parent_tree(handles: list[ref store.Handle], id: objid.Id) option[objid.Id] = trust {
+    val lc_opt = graph.load_commit(handles, id)
+    val out: mut option[objid.Id] = none
+    match lc_opt {
+        some lc => {
+            if @len(lc.c.parents) > 0 {
+                val p = @get(lc.c.parents, 0)
+                if p is some pid {
+                    val pl = graph.load_commit(handles, pid)
+                    if pl is some parent {
+                        out = some(graph.copy_id(parent.c.root_tree))
+                        graph.free_loaded(parent)
+                    }
+                }
+            }
+            graph.free_loaded(lc)
+        }
+        none => {
+        }
+    }
+    return out
+}
+
+fn working_tree(handles: list[ref store.Handle], id: objid.Id) option[objid.Id] = trust {
+    val lc_opt = graph.load_commit(handles, id)
+    val out: mut option[objid.Id] = none
+    match lc_opt {
+        some lc => {
+            out = some(graph.copy_id(lc.c.root_tree))
+            graph.free_loaded(lc)
+        }
+        none => {
+        }
+    }
+    return out
+}
+
+pub fn run(repo: layout.Repo) i32 = trust {
+    val snap: i32 = snapshot.run(repo)
+    if snap != 0 {
+        return snap
+    }
+    val st: store.Store = store.open_all(repo)
+    val v_opt = state.current_view(repo, st.handles)
+    val v: mut ref view = none
+    match v_opt {
+        some x => {
+            v = x
+        }
+        none => {
+            store.close(st)
+            stdio.eprint("vn: no operation state\n", {})
+            return 1
+        }
+    }
+    val wc_opt = viewops.working_copy(v)
+    val wc: mut objid.Id = objid.id_none()
+    match wc_opt {
+        some id => {
+            wc = id
+        }
+        none => {
+            stdio.puts("working copy clean")
+            view.free_view(v)
+            store.close(st)
+            return 0
+        }
+    }
+    val new_tree_opt = working_tree(st.handles, wc)
+    val old_tree_opt = first_parent_tree(st.handles, wc)
+    val changes = treediff.compare(st.handles, old_tree_opt, new_tree_opt)
+    val conflicted_count: mut usize = 0
+    for c in changes {
+        val path_view = str.view(c.path.ptr, c.path.len as i64)
+        if c.old_kind == treewalk.KIND_MISSING {
+            stdio.print("A {s}\n", {path_view})
+        } elif c.new_kind == treewalk.KIND_MISSING {
+            stdio.print("D {s}\n", {path_view})
+        } elif c.new_kind == tree.KIND_CONFLICT {
+            stdio.print("C {s}\n", {path_view})
+            conflicted_count++
+        } else {
+            stdio.print("M {s}\n", {path_view})
+        }
+    }
+    if @len(changes) == 0 {
+        stdio.puts("working copy clean")
+    }
+    if conflicted_count > 0 {
+        stdio.print("{d} conflict(s)\n", {conflicted_count})
+    }
+    treediff.free(changes)
+    view.free_view(v)
+    if wc.ptr != none {
+        val wp: mut ref void = wc.ptr as ref void
+        @free(wp)
+    }
+    if new_tree_opt is some nt {
+        if nt.ptr != none {
+            val np: mut ref void = nt.ptr as ref void
+            @free(np)
+        }
+    }
+    if old_tree_opt is some ot {
+        if ot.ptr != none {
+            val op: mut ref void = ot.ptr as ref void
+            @free(op)
+        }
+    }
+    store.close(st)
+    return 0
+}

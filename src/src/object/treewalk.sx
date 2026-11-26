@@ -1,0 +1,282 @@
+/// Helpers for reading, flattening, and comparing tree objects.
+
+val bytes  = use("../core/bytes.sx")
+val lists  = use("../core/lists.sx")
+val objid  = use("../object/id.sx")
+val types  = use("../object/types.sx")
+val tree   = use("../object/tree.sx")
+val read   = use("../store/state.sx")
+val store  = use("../store/store.sx")
+val files  = use("../io/files.sx")
+
+pub val KIND_MISSING: u8 = 0
+
+pub type FlatEntry = {
+    path: mut bytes.Bytes
+    kind: mut u8
+    target: mut objid.Id
+}
+
+fn copy_id(id: objid.Id) objid.Id = trust {
+    val out: ref u8 = @alloc(32) as ref u8
+    @memcpy(out as ref void, id.ptr as ref void, 32)
+    return objid.id(out)
+}
+
+pub fn read_tree(handles: list[ref store.Handle], id: objid.Id) option[ref tree.Tree] = trust {
+    val body_opt = read.read_body(handles, id, types.TREE)
+    val body: mut bytes.Bytes = bytes.empty()
+    match body_opt {
+        some b => {
+            body = b
+        }
+        none => {
+            return none
+        }
+    }
+    val decoded = tree.decode(body)
+    match decoded {
+        ok t => {
+            t.body = body
+            return some t
+        }
+        err _ => {
+            files.free_buffer(body)
+            return none
+        }
+    }
+}
+
+pub fn find_name(t: ref tree.Tree, name: bytes.Bytes) i32 = trust {
+    val lo: mut usize = 0
+    val hi: mut usize = @len(t.entries)
+    for lo < hi {
+        val mid: usize = lo + (hi - lo) / 2
+        val e = @get(t.entries, mid)
+        val c: mut i64 = 0
+        if e is some entry {
+            c = bytes.Bytes.cmp(entry.name, name)
+            if c == 0 {
+                return mid as i32
+            }
+        }
+        if c < 0 {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return -1
+}
+
+fn join_path(prefix: bytes.Bytes, name: bytes.Bytes) bytes.Bytes = trust {
+    if prefix.len == 0 {
+        return bytes.Bytes.dup(name)
+    }
+    val out: ref u8 = @alloc(prefix.len + 1 + name.len) as ref u8
+    @memcpy(out as ref void, prefix.ptr as ref void, prefix.len)
+    @store8(@ptradd(out, prefix.len as i64), 47)
+    @memcpy(
+        @ptradd(out, (prefix.len + 1) as i64) as ref void,
+        name.ptr as ref void,
+        name.len
+    )
+    return bytes.bytes(out, prefix.len + 1 + name.len)
+}
+
+fn new_flat(path: bytes.Bytes, kind: u8, target: objid.Id) ref FlatEntry = trust {
+    val e: mut ref FlatEntry = @alloc(@sizeof(FlatEntry)) as ref FlatEntry
+    e.path = path
+    e.kind = kind
+    e.target = copy_id(target)
+    return e
+}
+
+fn flatten_into(
+    handles: list[ref store.Handle],
+    tree_id: objid.Id,
+    prefix: bytes.Bytes,
+    out: mut list[ref FlatEntry],
+    depth: usize
+) bool = trust {
+    if depth > 4096 {
+        return false
+    }
+    val t_opt = read_tree(handles, tree_id)
+    val t: mut ref tree.Tree = none
+    match t_opt {
+        some x => {
+            t = x
+        }
+        none => {
+            return false
+        }
+    }
+    val good: mut bool = true
+    for e in t.entries {
+        val path: bytes.Bytes = join_path(prefix, e.name)
+        if e.kind == tree.KIND_SUBTREE {
+            if !flatten_into(handles, e.target, path, out, depth + 1) {
+                files.free_buffer(path)
+                good = false
+                break
+            }
+            files.free_buffer(path)
+        } else {
+            @append(out, new_flat(path, e.kind, e.target))
+        }
+    }
+    tree.free_tree(t)
+    return good
+}
+
+fn entry_at(xs: list[ref FlatEntry], i: usize) ref FlatEntry = trust {
+    val o = @get(xs, i)
+    if o is some e {
+        return e
+    }
+    assert false
+    return none
+}
+
+fn merge_sort(xs: mut list[ref FlatEntry], lo: usize, hi: usize, tmp: mut list[ref FlatEntry]) void = trust {
+    if hi - lo <= 1 {
+        return
+    }
+    val mid: usize = lo + (hi - lo) / 2
+    merge_sort(xs, lo, mid, tmp)
+    merge_sort(xs, mid, hi, tmp)
+    val i: mut usize = lo
+    val j: mut usize = mid
+    val k: mut usize = lo
+    for k < hi {
+        val take_left: mut bool = false
+        if i >= mid {
+            take_left = false
+        } elif j >= hi {
+            take_left = true
+        } else {
+            take_left = bytes.Bytes.cmp(entry_at(xs, i).path, entry_at(xs, j).path) <= 0
+        }
+        if take_left {
+            @set(tmp, k, entry_at(xs, i))
+            i++
+        } else {
+            @set(tmp, k, entry_at(xs, j))
+            j++
+        }
+        k++
+    }
+    val m: mut usize = lo
+    for m < hi {
+        @set(xs, m, entry_at(tmp, m))
+        m++
+    }
+}
+
+pub fn sort_flat(xs: mut list[ref FlatEntry]) void = trust {
+    val n: usize = @len(xs)
+    if n <= 1 {
+        return
+    }
+    val tmp: mut list[ref FlatEntry] = lists.new[ref FlatEntry]()
+    val i: mut usize = 0
+    for i < n {
+        @append(tmp, none)
+        i++
+    }
+    merge_sort(xs, 0, n, tmp)
+    @listfree(tmp)
+}
+
+/// Flatten a tree into path entries sorted by full path.
+pub fn flatten(handles: list[ref store.Handle], tree_id: objid.Id) list[ref FlatEntry] = trust {
+    val out: mut list[ref FlatEntry] = lists.new[ref FlatEntry]()
+    if !flatten_into(handles, tree_id, bytes.empty(), out, 0) {
+        // Return what was collected; callers treat a short list as an error
+        // through `tree_conflicted` / direct read failures.
+    }
+    sort_flat(out)
+    return out
+}
+
+pub fn flatten_or_empty(
+    handles: list[ref store.Handle],
+    tree: option[objid.Id]
+) list[ref FlatEntry] = trust {
+    if tree is some id {
+        return flatten(handles, id)
+    }
+    return lists.new[ref FlatEntry]()
+}
+
+pub fn lookup(entries: list[ref FlatEntry], path: bytes.Bytes) option[ref FlatEntry] = trust {
+    val lo: mut usize = 0
+    val hi: mut usize = @len(entries)
+    for lo < hi {
+        val mid: usize = lo + (hi - lo) / 2
+        val c: i64 = bytes.Bytes.cmp(entry_at(entries, mid).path, path)
+        if c == 0 {
+            return some entry_at(entries, mid)
+        }
+        if c < 0 {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return none
+}
+
+fn conflicted_into(
+    handles: list[ref store.Handle],
+    tree_id: objid.Id,
+    depth: usize
+) bool = trust {
+    if depth > 4096 {
+        return true
+    }
+    val t_opt = read_tree(handles, tree_id)
+    val t: mut ref tree.Tree = none
+    match t_opt {
+        some x => {
+            t = x
+        }
+        none => {
+            return true
+        }
+    }
+    val found: mut bool = false
+    for e in t.entries {
+        if e.kind == tree.KIND_CONFLICT {
+            found = true
+            break
+        }
+        if e.kind == tree.KIND_SUBTREE && conflicted_into(handles, e.target, depth + 1) {
+            found = true
+            break
+        }
+    }
+    tree.free_tree(t)
+    return found
+}
+
+pub fn conflicted(handles: list[ref store.Handle], tree_id: objid.Id) bool = trust {
+    return conflicted_into(handles, tree_id, 0)
+}
+
+pub fn free_flat(xs: list[ref FlatEntry]) void = trust {
+    for e in xs {
+        if e.path.ptr != none {
+            val pp: mut ref void = e.path.ptr as ref void
+            @free(pp)
+        }
+        if e.target.ptr != none {
+            val tp: mut ref void = e.target.ptr as ref void
+            @free(tp)
+        }
+        val ep: mut ref void = e as ref void
+        @free(ep)
+    }
+    @listfree(xs)
+}

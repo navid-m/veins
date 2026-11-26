@@ -1,0 +1,148 @@
+/// Sorted path-level comparison between two trees.
+
+val bytes    = use("../core/bytes.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val treewalk = use("treewalk.sx")
+val store    = use("../store/store.sx")
+
+pub type Change = {
+    path: mut bytes.Bytes
+    old_kind: mut u8
+    new_kind: mut u8
+    old_id: mut objid.Id
+    new_id: mut objid.Id
+}
+
+fn copy_id(id: objid.Id) objid.Id = trust {
+    if id.ptr == none {
+        return objid.id(none)
+    }
+    val out: ref u8 = @alloc(32) as ref u8
+    @memcpy(out as ref void, id.ptr as ref void, 32)
+    return objid.id(out)
+}
+
+fn new_change(
+    path: bytes.Bytes,
+    old_kind: u8,
+    new_kind: u8,
+    oid: objid.Id,
+    nid: objid.Id
+) ref Change = trust {
+    val c: mut ref Change = @alloc(@sizeof(Change)) as ref Change
+    c.path = path
+    c.old_kind = old_kind
+    c.new_kind = new_kind
+    c.old_id = copy_id(oid)
+    c.new_id = copy_id(nid)
+    return c
+}
+
+pub fn compare(
+    handles: list[ref store.Handle],
+    old_tree: option[objid.Id],
+    new_tree: option[objid.Id]
+) list[ref Change] = trust {
+    val old = treewalk.flatten_or_empty(handles, old_tree)
+    val new = treewalk.flatten_or_empty(handles, new_tree)
+    val out: mut list[ref Change] = lists.new[ref Change]()
+    val i: mut usize = 0
+    val j: mut usize = 0
+    for i < @len(old) || j < @len(new) {
+        val take: mut i32 = 0
+        if i >= @len(old) {
+            take = 1
+        } elif j >= @len(new) {
+            take = -1
+        } else {
+            val o = @get(old, i)
+            val n = @get(new, j)
+            val op: mut bytes.Bytes = bytes.empty()
+            val np: mut bytes.Bytes = bytes.empty()
+            if o is some oo {
+                op = oo.path
+            }
+            if n is some nn {
+                np = nn.path
+            }
+            take = bytes.Bytes.cmp(op, np) as i32
+        }
+        if take < 0 {
+            val o = @get(old, i)
+            if o is some e {
+                @append(
+                    out,
+                    new_change(
+                        bytes.Bytes.dup(e.path),
+                        e.kind,
+                        treewalk.KIND_MISSING,
+                        e.target,
+                        objid.id(none)
+                    )
+                )
+            }
+            i++
+        } elif take > 0 {
+            val n = @get(new, j)
+            if n is some e2 {
+                @append(
+                    out,
+                    new_change(
+                        bytes.Bytes.dup(e2.path),
+                        treewalk.KIND_MISSING,
+                        e2.kind,
+                        objid.id(none),
+                        e2.target
+                    )
+                )
+            }
+            j++
+        } else {
+            val o = @get(old, i)
+            val n = @get(new, j)
+            if o is some e3 {
+                if n is some e4 {
+                    val same: bool = e3.kind == e4.kind && objid.Id.eql(e3.target, e4.target)
+                    if !same {
+                        @append(
+                            out,
+                            new_change(
+                                bytes.Bytes.dup(e3.path),
+                                e3.kind,
+                                e4.kind,
+                                e3.target,
+                                e4.target
+                            )
+                        )
+                    }
+                }
+            }
+            i++
+            j++
+        }
+    }
+    treewalk.free_flat(old)
+    treewalk.free_flat(new)
+    return out
+}
+
+pub fn free(changes: list[ref Change]) void = trust {
+    for c in changes {
+        if c.path.ptr != none {
+            val pp: mut ref void = c.path.ptr as ref void
+            @free(pp)
+        }
+        if c.old_id.ptr != none {
+            val op: mut ref void = c.old_id.ptr as ref void
+            @free(op)
+        }
+        if c.new_id.ptr != none {
+            val np: mut ref void = c.new_id.ptr as ref void
+            @free(np)
+        }
+        val cp: mut ref void = c as ref void
+        @free(cp)
+    }
+    @listfree(changes)
+}

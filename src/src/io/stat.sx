@@ -1,0 +1,120 @@
+/// Minimal `lstat`/`readlink` helpers used by working-copy snapshots.
+///
+/// The C `struct stat` layout differs by platform, so only the fields the
+/// snapshot code needs are read, from the offsets used by the hosted runtimes
+/// vein targets.
+
+val str        = use("std/string")
+val allocators = use("std/allocators")
+val bytes      = use("../core/bytes.sx")
+
+extern (C) fn lstat(path: ref u8, buf: ref void) i32 = "lstat"
+extern (C) fn readlink(path: ref u8, buf: ref u8, n: usize) i64 = "readlink"
+
+pub val KIND_MISSING: u8 = 0
+pub val KIND_FILE: u8 = 1
+pub val KIND_DIR: u8 = 2
+pub val KIND_LINK: u8 = 3
+
+pub type StatInfo = {
+    kind: mut u8
+    executable: mut bool
+    size: mut u64
+    mtime_ns: mut u64
+    inode: mut u64
+}
+
+fn heap() allocators.HeapAllocator = trust {
+    return @zeroed
+}
+
+fn zstr(p: str.StringView) str.ZString = trust {
+    return str.zstr_from[allocators.HeapAllocator](heap(), p)
+}
+
+fn free_z(z: str.ZString) void = trust {
+    str.zstr_free[allocators.HeapAllocator](heap(), z)
+}
+
+fn kind_from_mode(mode: u32) u8 = trust {
+    val masked: u32 = mode & 61440
+    if masked == 16384 {
+        return KIND_DIR
+    }
+    if masked == 32768 {
+        return KIND_FILE
+    }
+    if masked == 40960 {
+        return KIND_LINK
+    }
+    return KIND_MISSING
+}
+
+pub fn read(path: str.StringView) option[StatInfo] = trust {
+    val z: str.ZString = zstr(path)
+    if z.ptr == none {
+        return none
+    }
+    val buf: ref u8 = @alloc(320) as ref u8
+    @memset(buf as ref void, 0, 320)
+    val rc: i32 = lstat(z.ptr, buf as ref void)
+    free_z(z)
+    if rc != 0 {
+        @free(buf as ref void)
+        return none
+    }
+    val info: mut StatInfo = StatInfo{
+        kind: KIND_MISSING,
+        executable: false,
+        size: 0,
+        mtime_ns: 0,
+        inode: 0
+    }
+    when linux {
+        val mode: u32 = @load32(@ptradd(buf, 24) as ref void) as u32
+        info.kind = kind_from_mode(mode)
+        info.executable = (mode & 73) != 0
+        info.inode = @load64(@ptradd(buf, 8) as ref void) as u64
+        info.size = @load64(@ptradd(buf, 48) as ref void) as u64
+        val sec: u64 = @load64(@ptradd(buf, 88) as ref void) as u64
+        val nsec: u64 = @load64(@ptradd(buf, 96) as ref void) as u64
+        info.mtime_ns = sec * 1000000000 + nsec
+    }
+    or when darwin {
+        val mode2: u32 = @load16(@ptradd(buf, 4) as ref void) as u32
+        info.kind = kind_from_mode(mode2)
+        info.executable = (mode2 & 73) != 0
+        info.inode = @load64(@ptradd(buf, 8) as ref void) as u64
+        info.size = @load64(@ptradd(buf, 96) as ref void) as u64
+        val sec2: u64 = @load64(@ptradd(buf, 48) as ref void) as u64
+        val nsec2: u64 = @load64(@ptradd(buf, 56) as ref void) as u64
+        info.mtime_ns = sec2 * 1000000000 + nsec2
+    }
+    otherwise {
+        info.kind = KIND_FILE
+        info.executable = false
+        info.inode = 0
+        val sz = trust @load64(@ptradd(buf, 48) as ref void) as u64
+        info.size = sz
+        info.mtime_ns = 0
+    }
+    @free(buf as ref void)
+    return some info
+}
+
+/// Read a symlink target. The result is owned by the caller.
+pub fn link_target(path: str.StringView) option[bytes.Bytes] = trust {
+    val z: str.ZString = zstr(path)
+    if z.ptr == none {
+        return none
+    }
+    val cap: usize = 65537
+    val buf: ref u8 = @alloc(cap) as ref u8
+    val n: i64 = readlink(z.ptr, buf, cap - 1)
+    free_z(z)
+    if n < 0 {
+        @free(buf as ref void)
+        return none
+    }
+    return some bytes.bytes(buf, n as usize)
+}

@@ -1,0 +1,478 @@
+/// Operation transactions: load the current view, append objects and a new
+/// operation to a single pack, then advance the operation heads.
+
+val stdio     = use("std/stdio")
+val os        = use("std/os")
+val time      = use("std/time")
+val bytes     = use("../core/bytes.sx")
+val lists     = use("../core/lists.sx")
+val prim      = use("../core/primitives.sx")
+val objid     = use("../object/id.sx")
+val types     = use("../object/types.sx")
+val operation = use("../object/operation.sx")
+val view      = use("../object/view.sx")
+val writer    = use("../store/writer.sx")
+val store     = use("../store/store.sx")
+val state     = use("../store/state.sx")
+val layout    = use("../store/layout.sx")
+
+pub type Txn = {
+    repo: mut layout.Repo
+    writer: mut ref writer.Writer
+    view: mut ref view.View
+    parents: mut list[objid.Id]
+    start_ms: mut i64
+}
+
+fn copy_id(id: objid.Id) objid.Id = trust {
+    val out: ref u8 = @alloc(32) as ref u8
+    @memcpy(out as ref void, id.ptr as ref void, 32)
+    return objid.id(out)
+}
+
+fn free_ids(ids: list[objid.Id]) void = trust {
+    for id in ids {
+        if id.ptr != none {
+            val p: mut ref void = id.ptr as ref void
+            @free(p)
+        }
+    }
+    @listfree(ids)
+}
+
+fn same_id(a: objid.Id, b: objid.Id) bool = trust {
+    return objid.Id.eql(a, b)
+}
+
+fn contains_id(xs: list[objid.Id], id: objid.Id) bool = trust {
+    for x in xs {
+        if same_id(x, id) {
+            return true
+        }
+    }
+    return false
+}
+
+fn add_unique(xs: mut list[objid.Id], id: objid.Id) void = trust {
+    if !contains_id(xs, id) {
+        @append(xs, copy_id(id))
+    }
+}
+
+fn clone_targets(ts: view.TargetSet) view.TargetSet = trust {
+    val out: mut view.TargetSet = view.empty_target_set()
+    for a in ts.adds {
+        @append(out.adds, copy_id(a))
+    }
+    for r in ts.removes {
+        @append(out.removes, copy_id(r))
+    }
+    return out
+}
+
+fn clone_bookmark(bm: ref view.Bookmark) ref view.Bookmark = trust {
+    val b: mut ref view.Bookmark = @alloc(@sizeof(view.Bookmark)) as ref view.Bookmark
+    b.name = bytes.Bytes.dup(bm.name)
+    b.targets = clone_targets(bm.targets)
+    return b
+}
+
+fn clone_tag(t: ref view.TagRef) ref view.TagRef = trust {
+    val out: mut ref view.TagRef = @alloc(@sizeof(view.TagRef)) as ref view.TagRef
+    out.name = bytes.Bytes.dup(t.name)
+    out.target = copy_id(t.target)
+    return out
+}
+
+fn clone_workspace(w: ref view.WorkspaceRef) ref view.WorkspaceRef = trust {
+    val out: mut ref view.WorkspaceRef = @alloc(@sizeof(view.WorkspaceRef)) as ref view.WorkspaceRef
+    out.workspace = bytes.Bytes.dup(w.workspace)
+    out.target = copy_id(w.target)
+    return out
+}
+
+fn find_bookmark(v: ref view.View, name: bytes.Bytes) i32 = trust {
+    val i: mut usize = 0
+    for i < @len(v.bookmarks) {
+        val o = @get(v.bookmarks, i)
+        if o is some bm {
+            if bytes.Bytes.eql(bm.name, name) {
+                return i as i32
+            }
+        }
+        i++
+    }
+    return -1
+}
+
+fn find_tag(v: ref view.View, name: bytes.Bytes) i32 = trust {
+    val i: mut usize = 0
+    for i < @len(v.tags) {
+        val o = @get(v.tags, i)
+        if o is some t {
+            if bytes.Bytes.eql(t.name, name) {
+                return i as i32
+            }
+        }
+        i++
+    }
+    return -1
+}
+
+fn find_workspace(v: ref view.View, name: bytes.Bytes) i32 = trust {
+    val i: mut usize = 0
+    for i < @len(v.working_copies) {
+        val o = @get(v.working_copies, i)
+        if o is some w {
+            if bytes.Bytes.eql(w.workspace, name) {
+                return i as i32
+            }
+        }
+        i++
+    }
+    return -1
+}
+
+fn conflict_targets(a: objid.Id, b: objid.Id) view.TargetSet = trust {
+    val ts: mut view.TargetSet = view.empty_target_set()
+    @append(ts.adds, copy_id(a))
+    @append(ts.adds, copy_id(b))
+    @append(ts.removes, objid.id(none))
+    return ts
+}
+
+fn merge_view_into(dst: mut ref view.View, src: ref view.View) void = trust {
+    for h in src.heads {
+        add_unique(dst.heads, h)
+    }
+    for bm in src.bookmarks {
+        val idx: i32 = find_bookmark(dst, bm.name)
+        if idx < 0 {
+            @append(dst.bookmarks, clone_bookmark(bm))
+        } else {
+            val existing = @get(dst.bookmarks, idx as usize)
+            if existing is some e {
+                val a: mut objid.Id = objid.id_none()
+                val b: mut objid.Id = objid.id_none()
+                if @len(e.targets.adds) > 0 {
+                    val o = @get(e.targets.adds, 0)
+                    if o is some id {
+                        a = id
+                    }
+                }
+                if @len(bm.targets.adds) > 0 {
+                    val o2 = @get(bm.targets.adds, 0)
+                    if o2 is some id2 {
+                        b = id2
+                    }
+                }
+                if !same_id(a, b) || @len(e.targets.adds) != @len(bm.targets.adds) {
+                    @listfree(e.targets.adds)
+                    @listfree(e.targets.removes)
+                    e.targets = conflict_targets(a, b)
+                }
+            }
+        }
+    }
+    for t in src.tags {
+        if find_tag(dst, t.name) < 0 {
+            @append(dst.tags, clone_tag(t))
+        }
+    }
+    for w in src.working_copies {
+        if find_workspace(dst, w.workspace) < 0 {
+            @append(dst.working_copies, clone_workspace(w))
+        }
+    }
+}
+
+fn sort_bookmarks(xs: mut list[ref view.Bookmark]) void = trust {
+    val i: mut usize = 1
+    for i < @len(xs) {
+        val cur = @get(xs, i)
+        val c: mut ref view.Bookmark = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut ref view.Bookmark = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            if bytes.Bytes.cmp(prev.name, c.name) <= 0 {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+fn sort_tags(xs: mut list[ref view.TagRef]) void = trust {
+    val i: mut usize = 1
+    for i < @len(xs) {
+        val cur = @get(xs, i)
+        val c: mut ref view.TagRef = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut ref view.TagRef = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            if bytes.Bytes.cmp(prev.name, c.name) <= 0 {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+fn sort_workspaces(xs: mut list[ref view.WorkspaceRef]) void = trust {
+    val i: mut usize = 1
+    for i < @len(xs) {
+        val cur = @get(xs, i)
+        val c: mut ref view.WorkspaceRef = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut ref view.WorkspaceRef = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            if bytes.Bytes.cmp(prev.workspace, c.workspace) <= 0 {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+fn load_view_for_head(
+    handles: list[ref store.Handle],
+    id: objid.Id
+) option[ref view.View] = trust {
+    val op_opt = state.read_operation(handles, id)
+    val op: mut ref operation.Operation = none
+    match op_opt {
+        some o => {
+            op = o
+        }
+        none => {
+            return none
+        }
+    }
+    val view_id: objid.Id = copy_id(op.view)
+    operation.free_operation(op)
+    val v_opt = state.read_view(handles, view_id)
+    if view_id.ptr != none {
+        val vp: mut ref void = view_id.ptr as ref void
+        @free(vp)
+    }
+    return v_opt
+}
+
+pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
+    val heads: list[objid.Id] = state.heads(repo)
+    val st: store.Store = store.open_all(repo)
+    val v: mut ref view.View = none
+    if @len(heads) == 0 {
+        v = state.empty_view()
+    } elif @len(heads) == 1 {
+        val only = @get(heads, 0)
+        val id: mut objid.Id = objid.id_none()
+        if only is some x {
+            id = x
+        }
+        val loaded = load_view_for_head(st.handles, id)
+        match loaded {
+            some x => {
+                v = x
+            }
+            none => {
+                store.close(st)
+                free_ids(heads)
+                return none
+            }
+        }
+    } else {
+        val first = @get(heads, 0)
+        val first_id: mut objid.Id = objid.id_none()
+        if first is some x {
+            first_id = x
+        }
+        val base = load_view_for_head(st.handles, first_id)
+        val base_view: mut ref view.View = none
+        match base {
+            some x => {
+                base_view = x
+            }
+            none => {
+                store.close(st)
+                free_ids(heads)
+                return none
+            }
+        }
+        val i: mut usize = 1
+        for i < @len(heads) {
+            val o = @get(heads, i)
+            val hid: mut objid.Id = objid.id_none()
+            if o is some x {
+                hid = x
+            }
+            val extra = load_view_for_head(st.handles, hid)
+            match extra {
+                some ev => {
+                    merge_view_into(base_view, ev)
+                    view.free_view(ev)
+                }
+                none => {
+                }
+            }
+            i++
+        }
+        add_unique(base_view.heads, first_id)
+        v = base_view
+    }
+    store.close(st)
+    sort_bookmarks(v.bookmarks)
+    sort_tags(v.tags)
+    sort_workspaces(v.working_copies)
+    val w_opt = writer.open(repo)
+    val w: mut ref writer.Writer = none
+    match w_opt {
+        some x => {
+            w = x
+        }
+        none => {
+            view.free_view(v)
+            free_ids(heads)
+            return none
+        }
+    }
+    val tx: mut ref Txn = @alloc(@sizeof(Txn)) as ref Txn
+    tx.repo = repo
+    tx.writer = w
+    tx.view = v
+    tx.parents = heads
+    tx.start_ms = time.unix_now_millis()
+    return some tx
+}
+
+pub fn add_object(tx: mut ref Txn, kind: u8, body: bytes.Bytes) objid.Id = trust {
+    return writer.add(tx.writer, kind, body)
+}
+
+pub fn add_known(tx: mut ref Txn, kind: u8, id: objid.Id, body: bytes.Bytes) objid.Id = trust {
+    return writer.add_known(tx.writer, kind, id, body)
+}
+
+fn host_from_env() bytes.Bytes = trust {
+    val h = os.env(c"HOSTNAME")
+    match h {
+        some v => {
+            return bytes.Bytes.dup(bytes.from_cstr(v))
+        }
+        none => {
+            return bytes.Bytes.dup(bytes.bytes(c"localhost", 9))
+        }
+    }
+}
+
+fn user_from_env() bytes.Bytes = trust {
+    val u = os.env(c"USER")
+    match u {
+        some v => {
+            return bytes.Bytes.dup(bytes.from_cstr(v))
+        }
+        none => {
+            return bytes.Bytes.dup(bytes.bytes(c"unknown", 7))
+        }
+    }
+}
+
+fn free_txn(tx: mut ref Txn) void = trust {
+    if tx.view != none {
+        view.free_view(tx.view)
+    }
+    free_ids(tx.parents)
+    @free(tx as ref void)
+}
+
+pub fn abort(tx: mut ref Txn) void = trust {
+    writer.abort(tx.writer)
+    free_txn(tx)
+}
+
+/// Encode the view, write an operation, and advance the heads.
+pub fn finish(tx: mut ref Txn, description: bytes.Bytes) i32 = trust {
+    val view_body: bytes.Bytes = view.encode(tx.view)
+    val view_id: objid.Id = writer.add(tx.writer, types.VIEW, view_body)
+    val now: i64 = time.unix_now_millis()
+    val hostname: bytes.Bytes = host_from_env()
+    val username: bytes.Bytes = user_from_env()
+    val tags: mut list[ref prim.KeyValue] = lists.new[ref prim.KeyValue]()
+    val kv: mut ref prim.KeyValue = @alloc(@sizeof(prim.KeyValue)) as ref prim.KeyValue
+    kv.key = bytes.bytes(c"command", 7)
+    kv.value = bytes.Bytes.dup(description)
+    @append(tags, kv)
+    val op: mut ref operation.Operation = @alloc(@sizeof(operation.Operation)) as ref operation.Operation
+    op.parents = lists.new[objid.Id]()
+    for p in tx.parents {
+        @append(op.parents, copy_id(p))
+    }
+    op.view = view_id
+    op.start = prim.TimeMs{ms: tx.start_ms, tz_min: 0}
+    op.end = prim.TimeMs{ms: now, tz_min: 0}
+    op.hostname = hostname
+    op.username = username
+    op.description = bytes.Bytes.dup(description)
+    op.tags = tags
+    val op_body: bytes.Bytes = operation.encode(op)
+    val op_id: objid.Id = writer.add(tx.writer, types.OPERATION, op_body)
+    operation.free_operation(op)
+
+    val wrote: bool = writer.finish(tx.writer)
+    if !wrote {
+        stdio.eprint("vn: failed to write object pack\n", {})
+        free_txn(tx)
+        return 1
+    }
+    val head_ok: bool = state.write_head(tx.repo, op_id)
+    if head_ok {
+        for p in tx.parents {
+            if !objid.Id.is_none(p) {
+                val _ = state.delete_head(tx.repo, p)
+            }
+        }
+    }
+    if view_id.ptr != none {
+        val vp: mut ref void = view_id.ptr as ref void
+        @free(vp)
+    }
+    if op_id.ptr != none {
+        val opp: mut ref void = op_id.ptr as ref void
+        @free(opp)
+    }
+    free_txn(tx)
+    if !head_ok {
+        return 1
+    }
+    return 0
+}

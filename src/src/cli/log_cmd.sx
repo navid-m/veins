@@ -1,0 +1,295 @@
+/// `vn log [-r <revset>]`: show commit history.
+
+val str       = use("std/string")
+val stdio     = use("std/stdio")
+val bytes     = use("../core/bytes.sx")
+val lists     = use("../core/lists.sx")
+val objid     = use("../object/id.sx")
+val view      = use("../object/view.sx")
+val graph     = use("../object/graph.sx")
+val changeid  = use("../object/changeid.sx")
+val treewalk  = use("../object/treewalk.sx")
+val datetime  = use("../core/datetime.sx")
+val store     = use("../store/store.sx")
+val state     = use("../store/state.sx")
+val layout    = use("../store/layout.sx")
+val viewops   = use("../store/viewops.sx")
+val snapshot  = use("../worktree/snapshot.sx")
+
+type LogRec = {
+    id: mut objid.Id
+    cid: mut bytes.Bytes
+    seconds: mut i64
+    tree: mut objid.Id
+    message: mut bytes.Bytes
+    author: mut bytes.Bytes
+    conflicted: mut bool
+}
+
+fn new_rec(
+    id: objid.Id,
+    cid: bytes.Bytes,
+    seconds: i64,
+    tree_id: objid.Id,
+    message: bytes.Bytes,
+    author: bytes.Bytes
+) ref LogRec = trust {
+    val r: mut ref LogRec = @alloc(@sizeof(LogRec)) as ref LogRec
+    r.id = graph.copy_id(id)
+    r.cid = bytes.Bytes.dup(cid)
+    r.seconds = seconds
+    r.tree = graph.copy_id(tree_id)
+    r.message = bytes.Bytes.dup(message)
+    r.author = bytes.Bytes.dup(author)
+    r.conflicted = false
+    return r
+}
+
+fn free_recs(rs: list[ref LogRec]) void = trust {
+    for r in rs {
+        if r.id.ptr != none {
+            val p: mut ref void = r.id.ptr as ref void
+            @free(p)
+        }
+        if r.cid.ptr != none {
+            val p2: mut ref void = r.cid.ptr as ref void
+            @free(p2)
+        }
+        if r.tree.ptr != none {
+            val p3: mut ref void = r.tree.ptr as ref void
+            @free(p3)
+        }
+        if r.message.ptr != none {
+            val p4: mut ref void = r.message.ptr as ref void
+            @free(p4)
+        }
+        if r.author.ptr != none {
+            val p5: mut ref void = r.author.ptr as ref void
+            @free(p5)
+        }
+        val rp: mut ref void = r as ref void
+        @free(rp)
+    }
+    @listfree(rs)
+}
+
+fn rec_at(rs: list[ref LogRec], i: usize) ref LogRec = trust {
+    val o = @get(rs, i)
+    if o is some r {
+        return r
+    }
+    assert false
+    return none
+}
+
+fn sort_recs(rs: mut list[ref LogRec]) void = trust {
+    val i: mut usize = 1
+    for i < @len(rs) {
+        val cur = @get(rs, i)
+        val c: mut ref LogRec = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(rs, j - 1)
+            val prev: mut ref LogRec = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            if prev.seconds >= c.seconds {
+                break
+            }
+            @set(rs, j, prev)
+            j--
+        }
+        @set(rs, j, c)
+        i++
+    }
+}
+
+fn first_line(msg: bytes.Bytes) bytes.Bytes = trust {
+    val i: mut usize = 0
+    for i < msg.len {
+        if bytes.Bytes.at(msg, i) == 10 {
+            return bytes.Bytes.slice(msg, 0, i)
+        }
+        i++
+    }
+    return msg
+}
+
+fn short_cid(rs: list[ref LogRec], idx: usize) bytes.Bytes = trust {
+    val target: ref LogRec = rec_at(rs, idx)
+    val limit: usize = target.cid.len
+    val len: mut usize = 4
+    if len > limit {
+        len = limit
+    }
+    for len < limit {
+        val prefix: bytes.Bytes = bytes.Bytes.slice(target.cid, 0, len)
+        val unique: mut bool = true
+        val j: mut usize = 0
+        for j < @len(rs) {
+            if j != idx {
+                val other: ref LogRec = rec_at(rs, j)
+                if !bytes.Bytes.eql(other.cid, target.cid) {
+                    if bytes.Bytes.starts_with(other.cid, prefix) {
+                        unique = false
+                        break
+                    }
+                }
+            }
+            j++
+        }
+        if unique {
+            break
+        }
+        len++
+    }
+    return bytes.Bytes.dup(bytes.Bytes.slice(target.cid, 0, len))
+}
+
+pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
+    val snap: i32 = snapshot.run(repo)
+    if snap != 0 {
+        return snap
+    }
+    val st: store.Store = store.open_all(repo)
+    val v_opt = state.current_view(repo, st.handles)
+    val v: mut ref view.View = none
+    match v_opt {
+        some x => {
+            v = x
+        }
+        none => {
+            store.close(st)
+            stdio.eprint("vn: no operation state\n", {})
+            return 1
+        }
+    }
+    val wc_opt = viewops.working_copy(v)
+    val wc: mut objid.Id = objid.id_none()
+    if wc_opt is some id {
+        wc = id
+    }
+    val roots: list[objid.Id] = graph.roots(v)
+    val ids: list[objid.Id] = collect_ids(st.handles, v, roots, rev)
+    graph.free_ids(roots)
+    val recs: mut list[ref LogRec] = lists.new[ref LogRec]()
+    for id in ids {
+        val lc_opt = graph.load_commit(st.handles, id)
+        match lc_opt {
+            some lc => {
+                val cid_full: bytes.Bytes = changeid.encode(lc.c.change_id)
+                val msg: bytes.Bytes = first_line(lc.c.message)
+                val rec: mut ref LogRec = new_rec(
+                    id,
+                    cid_full,
+                    lc.c.committer.seconds,
+                    lc.c.root_tree,
+                    msg,
+                    lc.c.author.name
+                )
+                rec.conflicted = treewalk.conflicted(st.handles, lc.c.root_tree)
+                changeid.free(cid_full)
+                graph.free_loaded(lc)
+                @append(recs, rec)
+            }
+            none => {
+            }
+        }
+    }
+    sort_recs(recs)
+    val i: mut usize = 0
+    for i < @len(recs) {
+        val r: ref LogRec = rec_at(recs, i)
+        val marker: mut str.StringView = str.from_cstr(c" ")
+        if objid.Id.eql(r.id, wc) {
+            marker = str.from_cstr(c"@")
+        }
+        val hex: ref u8 = objid.Id.hex(r.id)
+        val short: str.StringView = str.view(hex, 12)
+        val cid: bytes.Bytes = short_cid(recs, i)
+        val stamp: bytes.Bytes = datetime.format_utc(r.seconds)
+        val msg_view = str.view(r.message.ptr, r.message.len as i64)
+        val author_view = str.view(r.author.ptr, r.author.len as i64)
+        stdio.print(
+            "{s} {s} {s} {s} {s} {s}",
+            {
+                marker,
+                short,
+                str.view(cid.ptr, cid.len as i64),
+                str.view(stamp.ptr, stamp.len as i64),
+                author_view,
+                msg_view
+            }
+        )
+        val names = viewops.bookmark_names(v, r.id)
+        for name in names {
+            stdio.print(" [{s}]", {str.view(name.ptr, name.len as i64)})
+        }
+        @listfree(names)
+        val tnames = viewops.tag_names(v, r.id)
+        for name in tnames {
+            stdio.print(" <{s}>", {str.view(name.ptr, name.len as i64)})
+        }
+        @listfree(tnames)
+        if r.conflicted {
+            stdio.print(" (conflicted)", {})
+        }
+        val divergent: mut bool = false
+        val j: mut usize = 0
+        for j < @len(recs) {
+            if j != i {
+                val other = rec_at(recs, j)
+                if bytes.Bytes.eql(other.cid, r.cid) {
+                    divergent = true
+                    break
+                }
+            }
+            j++
+        }
+        if divergent {
+            stdio.print(" (divergent)", {})
+        }
+        stdio.print("\n", {})
+        @free(hex as ref void)
+        changeid.free(cid)
+        // timestamp is freed by the arena-style process exit
+        i++
+    }
+    free_recs(recs)
+    graph.free_ids(ids)
+    view.free_view(v)
+    if wc.ptr != none {
+        val wp: mut ref void = wc.ptr as ref void
+        @free(wp)
+    }
+    store.close(st)
+    return 0
+}
+
+fn collect_ids(
+    handles: list[ref store.Handle],
+    v: ref view.View,
+    roots: list[objid.Id],
+    rev: bytes.Bytes
+) list[objid.Id] = trust {
+    if rev.len == 0 || bytes.Bytes.eql(rev, bytes.bytes(c"all()", 5)) {
+        return graph.collect(handles, roots)
+    }
+    val resolved = graph.resolve(handles, v, rev)
+    match resolved {
+        some id => {
+            val one: mut list[objid.Id] = lists.new[objid.Id]()
+            @append(one, graph.copy_id(id))
+            val out = graph.collect(handles, one)
+            graph.free_ids(one)
+            return out
+        }
+        none => {
+            return lists.new[objid.Id]()
+        }
+    }
+}

@@ -11,6 +11,13 @@ val git_cmd      = use("cli/git_cmd.sx")
 val checkout_cmd = use("cli/checkout_cmd.sx")
 val help_cmd     = use("cli/help_cmd.sx")
 val bench_cmd    = use("cli/bench_cmd.sx")
+val status_cmd   = use("cli/status_cmd.sx")
+val log_cmd      = use("cli/log_cmd.sx")
+val diff_cmd     = use("cli/diff_cmd.sx")
+val new_cmd      = use("cli/new_cmd.sx")
+val op_cmd       = use("cli/op_cmd.sx")
+val lists        = use("core/lists.sx")
+val layout       = use("store/layout.sx")
 
 fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = {
     if a == none {
@@ -67,6 +74,253 @@ fn run_fsck(args: list[ref u8], start: usize) i32 = trust {
     return fsck_cmd.run(mut_path, verbose)
 }
 
+
+fn open_repo_or_error(path: str.StringView) option[layout.Repo] = trust {
+    val repo_opt = layout.discover(path)
+    match repo_opt {
+        some repo => {
+            return some repo
+        }
+        none => {
+            stdio.eprint("vn: not a vein repository\n", {})
+            return none
+        }
+    }
+}
+
+fn run_status() i32 = trust {
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = status_cmd.run(repo)
+            layout.free_repo(repo)
+            return status
+        }
+        none => {
+            return 1
+        }
+    }
+}
+
+fn run_log(args: list[ref u8], start: usize) i32 = trust {
+    val rev: mut bytes.Bytes = bytes.empty()
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            if cmd_is(a, c"-r", 2) || cmd_is(a, c"--rev", 5) {
+                if i + 1 < @len(args) {
+                    val v = @get(args, i + 1)
+                    if v is some rv {
+                        rev = bytes.from_cstr(rv)
+                        i++
+                    }
+                }
+            } elif !cmd_is(a, c"--", 2) {
+                rev = bytes.from_cstr(a)
+            }
+        }
+        i++
+    }
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = log_cmd.run(repo, rev)
+            layout.free_repo(repo)
+            return status
+        }
+        none => {
+            return 1
+        }
+    }
+}
+
+fn run_diff(args: list[ref u8], start: usize) i32 = trust {
+    val revs: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            if cmd_is(a, c"-r", 2) || cmd_is(a, c"--rev", 5) {
+                if i + 1 < @len(args) {
+                    val v = @get(args, i + 1)
+                    if v is some rv {
+                        @append(revs, bytes.from_cstr(rv))
+                        i++
+                    }
+                }
+            } elif !cmd_is(a, c"--", 2) {
+                @append(revs, bytes.from_cstr(a))
+            }
+        }
+        i++
+    }
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = diff_cmd.run(repo, revs)
+            layout.free_repo(repo)
+            @listfree(revs)
+            return status
+        }
+        none => {
+            @listfree(revs)
+            return 1
+        }
+    }
+}
+
+fn run_new(args: list[ref u8], start: usize) i32 = trust {
+    val revs: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            if !cmd_is(a, c"--", 2) {
+                @append(revs, bytes.from_cstr(a))
+            }
+        }
+        i++
+    }
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = new_cmd.new_change(repo, revs)
+            layout.free_repo(repo)
+            @listfree(revs)
+            return status
+        }
+        none => {
+            @listfree(revs)
+            return 1
+        }
+    }
+}
+
+fn parse_message(args: list[ref u8], start: usize) list[bytes.Bytes] = trust {
+    val parts: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            if cmd_is(a, c"-m", 2) || cmd_is(a, c"--message", 9) {
+                if i + 1 < @len(args) {
+                    val v = @get(args, i + 1)
+                    if v is some rv {
+                        @append(parts, bytes.from_cstr(rv))
+                        i++
+                    }
+                }
+            } elif !cmd_is(a, c"--", 2) {
+                @append(parts, bytes.from_cstr(a))
+            }
+        }
+        i++
+    }
+    return parts
+}
+
+fn run_describe(args: list[ref u8], start: usize) i32 = trust {
+    val parts = parse_message(args, start)
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = new_cmd.describe(repo, parts)
+            layout.free_repo(repo)
+            @listfree(parts)
+            return status
+        }
+        none => {
+            @listfree(parts)
+            return 1
+        }
+    }
+}
+
+fn run_commit(args: list[ref u8], start: usize) i32 = trust {
+    val parts = parse_message(args, start)
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val d: i32 = new_cmd.describe(repo, parts)
+            @listfree(parts)
+            if d != 0 {
+                layout.free_repo(repo)
+                return d
+            }
+            val empty: list[bytes.Bytes] = lists.new[bytes.Bytes]()
+            val n: i32 = new_cmd.new_change(repo, empty)
+            @listfree(empty)
+            layout.free_repo(repo)
+            return n
+        }
+        none => {
+            @listfree(parts)
+            return 1
+        }
+    }
+}
+
+fn run_undo() i32 = trust {
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = op_cmd.undo(repo)
+            layout.free_repo(repo)
+            return status
+        }
+        none => {
+            return 1
+        }
+    }
+}
+
+fn run_op(args: list[ref u8], start: usize) i32 = trust {
+    val sub_opt = @get(args, start)
+    val sub: mut ref u8 = none
+    match sub_opt {
+        some s => {
+            sub = s
+        }
+        none => {
+            stdio.eprint("vn: expected an op subcommand (log, restore, revert)\n", {})
+            return 1
+        }
+    }
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    val repo: mut layout.Repo = layout.Repo{root: @zeroed}
+    match repo_opt {
+        some r => {
+            repo = r
+        }
+        none => {
+            return 1
+        }
+    }
+    val status: mut i32 = 1
+    if cmd_is(sub, c"log", 3) {
+        status = op_cmd.log(repo)
+    } elif cmd_is(sub, c"restore", 7) {
+        val o = @get(args, start + 1)
+        if o is some t {
+            status = op_cmd.restore(repo, bytes.from_cstr(t))
+        } else {
+            stdio.eprint("vn: op restore requires an operation id\n", {})
+        }
+    } elif cmd_is(sub, c"revert", 6) {
+        val o = @get(args, start + 1)
+        if o is some t {
+            status = op_cmd.revert(repo, bytes.from_cstr(t))
+        } else {
+            stdio.eprint("vn: op revert requires an operation id\n", {})
+        }
+    } else {
+        stdio.eprint("vn: unknown op subcommand: {s}\n", {str.from_cstr(sub)})
+    }
+    layout.free_repo(repo)
+    return status
+}
+
 pub fn main() i32 = trust {
     val args: list[ref u8] = @args()
     if @len(args) < 2 {
@@ -93,6 +347,30 @@ pub fn main() i32 = trust {
     }
     if cmd_is(cmd, c"checkout", 8) {
         return checkout_cmd.run(args, 2)
+    }
+    if cmd_is(cmd, c"status", 6) {
+        return run_status()
+    }
+    if cmd_is(cmd, c"log", 3) {
+        return run_log(args, 2)
+    }
+    if cmd_is(cmd, c"diff", 4) {
+        return run_diff(args, 2)
+    }
+    if cmd_is(cmd, c"new", 3) {
+        return run_new(args, 2)
+    }
+    if cmd_is(cmd, c"describe", 8) {
+        return run_describe(args, 2)
+    }
+    if cmd_is(cmd, c"commit", 6) {
+        return run_commit(args, 2)
+    }
+    if cmd_is(cmd, c"undo", 4) {
+        return run_undo()
+    }
+    if cmd_is(cmd, c"op", 2) {
+        return run_op(args, 2)
     }
     if cmd_is(cmd, c"fsck", 4) {
         return run_fsck(args, 2)

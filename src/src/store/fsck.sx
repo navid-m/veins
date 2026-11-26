@@ -555,6 +555,12 @@ fn verify_objects(ctx: mut Ctx, handles: list[ref store.Handle]) void = trust {
     }
 }
 
+fn copy_id(id: objid.Id) objid.Id = trust {
+    val out: ref u8 = @alloc(32) as ref u8
+    @memcpy(out as ref void, id.ptr as ref void, 32)
+    return objid.id(out)
+}
+
 fn seen_contains(seen: list[objid.Id], id: objid.Id) bool = {
     for x in seen {
         if objid.Id.eql(x, id) {
@@ -599,7 +605,7 @@ fn load_op(
     match operation.decode(body) {
         ok o => {
             for p in o.parents {
-                @append(frontier, p)
+                @append(frontier, copy_id(p))
             }
             val _ = check_ref(ctx, handles, path, o.view, types.VIEW, "operation view")
             operation.free_operation(o)

@@ -24,6 +24,7 @@ pub type TreeEntry = {
 
 pub type Tree = {
     entries: mut list[ref TreeEntry]
+    body: mut bytes.Bytes
 }
 
 pub fn entry(name: bytes.Bytes, kind: u8, target: objid.Id) ref TreeEntry = {
@@ -67,6 +68,7 @@ pub fn decode(body: bytes.Bytes) result[ref Tree, derr.DecodeError] = {
     val count: usize = reader.Reader.read_list_len(r, prim.MAX_TREE_ENTRIES)?
     val t: mut ref Tree = @alloc(@sizeof(Tree)) as ref Tree
     t.entries = lists.new[ref TreeEntry]()
+    t.body = bytes.empty()
     val prev: mut bytes.Bytes = bytes.empty()
     val have_prev: mut bool = false
     val i: mut usize = 0
@@ -139,6 +141,10 @@ pub fn encode(entries: list[ref TreeEntry]) result[bytes.Bytes, derr.DecodeError
 }
 
 pub fn free_tree(t: ref Tree) void = {
+    if t.body.ptr != none {
+        val bp: mut ref void = t.body.ptr as ref void
+        trust @free(bp)
+    }
     for e in t.entries {
         val p: mut ref void = e as ref void
         trust @free(p)

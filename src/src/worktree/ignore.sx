@@ -1,0 +1,306 @@
+/// Gitignore-style ignore rules for working-copy snapshots.
+///
+/// Supports the subset of `.vnexclude` / `.gitignore` syntax that matters for
+/// deciding which new files enter a snapshot: comments, negation, directory
+/// patterns, anchored patterns, `*`, `?`, and `**`.
+
+val str    = use("std/string")
+val bytes  = use("../core/bytes.sx")
+val lists  = use("../core/lists.sx")
+val files  = use("../io/files.sx")
+
+pub type Rule = {
+    pattern: mut bytes.Bytes
+    negated: mut bool
+    dir_only: mut bool
+    anchored: mut bool
+    has_slash: mut bool
+    base: mut bytes.Bytes
+}
+
+pub type Rules = {
+    items: mut list[ref Rule]
+}
+
+fn new_rule(
+    pattern: bytes.Bytes,
+    negated: bool,
+    dir_only: bool,
+    anchored: bool,
+    has_slash: bool,
+    base: bytes.Bytes
+) ref Rule = trust {
+    val r: mut ref Rule = @alloc(@sizeof(Rule)) as ref Rule
+    r.pattern = pattern
+    r.negated = negated
+    r.dir_only = dir_only
+    r.anchored = anchored
+    r.has_slash = has_slash
+    r.base = base
+    return r
+}
+
+pub fn empty() Rules = trust {
+    return Rules{items: lists.new[ref Rule]()}
+}
+
+fn trim(b: bytes.Bytes) bytes.Bytes = trust {
+    val start: mut usize = 0
+    val end: mut usize = b.len
+    for start < end {
+        val c: u8 = bytes.Bytes.at(b, start)
+        if c != 32 && c != 9 && c != 13 {
+            break
+        }
+        start++
+    }
+    for end > start {
+        val c2: u8 = bytes.Bytes.at(b, end - 1)
+        if c2 != 32 && c2 != 9 && c2 != 13 {
+            break
+        }
+        end--
+    }
+    return bytes.Bytes.slice(b, start, end)
+}
+
+fn add_line(rules: mut Rules, base: bytes.Bytes, line_in: bytes.Bytes) void = trust {
+    val line: bytes.Bytes = trim(line_in)
+    if line.len == 0 {
+        return
+    }
+    if bytes.Bytes.at(line, 0) == 35 {
+        return
+    }
+    val negated: mut bool = false
+    val start: mut usize = 0
+    if bytes.Bytes.at(line, 0) == 33 {
+        negated = true
+        start = 1
+    }
+    if start >= line.len {
+        return
+    }
+    val mut_end: mut usize = line.len
+    val dir_only: mut bool = false
+    if bytes.Bytes.at(line, mut_end - 1) == 47 {
+        dir_only = true
+        mut_end--
+    }
+    if start >= mut_end {
+        return
+    }
+    val anchored: mut bool = false
+    if bytes.Bytes.at(line, start) == 47 {
+        anchored = true
+        start++
+    }
+    if start >= mut_end {
+        return
+    }
+    val pattern: bytes.Bytes = bytes.Bytes.slice(line, start, mut_end)
+    val has_slash: mut bool = false
+    val i: mut usize = 0
+    for i < pattern.len {
+        if bytes.Bytes.at(pattern, i) == 47 {
+            has_slash = true
+        }
+        i++
+    }
+    @append(
+        rules.items,
+        new_rule(pattern, negated, dir_only, anchored, has_slash, base)
+    )
+}
+
+pub fn load_file(rules: mut Rules, repo_root: str.StringView, base: bytes.Bytes, name: str.StringView) void = trust {
+    val base_view: str.StringView = files.to_view(base)
+    val dir: str.StringView = files.join(repo_root, base_view)
+    val path: str.StringView = files.join(dir, name)
+    val data_opt = files.read_all(path)
+    files.free_path(dir)
+    files.free_path(path)
+    match data_opt {
+        some data => {
+            val pos: mut usize = 0
+            val line_start: mut usize = 0
+            for pos <= data.len {
+                val at_end: bool = pos == data.len
+                if at_end || bytes.Bytes.at(data, pos) == 10 {
+                    add_line(rules, bytes.Bytes.dup(base), bytes.Bytes.slice(data, line_start, pos))
+                    line_start = pos + 1
+                }
+                pos++
+            }
+            files.free_buffer(data)
+        }
+        none => {
+        }
+    }
+}
+
+/// Load root-level `.vnexclude` and `.gitignore`. Per-directory files are
+/// added during traversal by `load_file`.
+pub fn load_root(rules: mut Rules, repo_root: str.StringView) void = trust {
+    load_file(rules, repo_root, bytes.empty(), str.from_cstr(c".vnexclude"))
+    load_file(rules, repo_root, bytes.empty(), str.from_cstr(c".gitignore"))
+}
+
+fn glob_here(pattern: bytes.Bytes, pi: usize, text: bytes.Bytes, ti: usize) bool = trust {
+    if pi >= pattern.len {
+        return ti >= text.len
+    }
+    val pc: u8 = bytes.Bytes.at(pattern, pi)
+    if pc == 42 {
+        val double: bool = pi + 1 < pattern.len && bytes.Bytes.at(pattern, pi + 1) == 42
+        if double {
+            val next: usize = pi + 2
+            if next < pattern.len && bytes.Bytes.at(pattern, next) == 47 {
+                val after: usize = next + 1
+                val j: mut usize = ti
+                for {
+                    if glob_here(pattern, after, text, j) {
+                        return true
+                    }
+                    if j >= text.len {
+                        break
+                    }
+                    if bytes.Bytes.at(text, j) == 47 {
+                        j++
+                        continue
+                    }
+                    j++
+                    for j < text.len && bytes.Bytes.at(text, j) != 47 {
+                        j++
+                    }
+                }
+                return false
+            }
+            val j2: mut usize = ti
+            for {
+                if glob_here(pattern, next, text, j2) {
+                    return true
+                }
+                if j2 >= text.len {
+                    break
+                }
+                j2++
+            }
+            return false
+        }
+        val j3: mut usize = ti
+        for {
+            if glob_here(pattern, pi + 1, text, j3) {
+                return true
+            }
+            if j3 >= text.len || bytes.Bytes.at(text, j3) == 47 {
+                break
+            }
+            j3++
+        }
+        return false
+    }
+    if ti >= text.len {
+        return false
+    }
+    if pc == 63 {
+        if bytes.Bytes.at(text, ti) == 47 {
+            return false
+        }
+        return glob_here(pattern, pi + 1, text, ti + 1)
+    }
+    if pc != bytes.Bytes.at(text, ti) {
+        return false
+    }
+    return glob_here(pattern, pi + 1, text, ti + 1)
+}
+
+fn component_end(text: bytes.Bytes, start: usize) usize = trust {
+    val i: mut usize = start
+    for i < text.len && bytes.Bytes.at(text, i) != 47 {
+        i++
+    }
+    return i
+}
+
+fn match_component(pattern: bytes.Bytes, text: bytes.Bytes) bool = trust {
+    return glob_here(pattern, 0, text, 0)
+}
+
+fn relative_to(base: bytes.Bytes, path: bytes.Bytes) option[bytes.Bytes] = trust {
+    if base.len == 0 {
+        return some path
+    }
+    if path.len <= base.len {
+        return none
+    }
+    val prefix: bytes.Bytes = bytes.Bytes.slice(path, 0, base.len)
+    if !bytes.Bytes.eql(prefix, base) {
+        return none
+    }
+    if bytes.Bytes.at(path, base.len) != 47 {
+        return none
+    }
+    return some bytes.Bytes.slice(path, base.len + 1, path.len)
+}
+
+fn rule_matches(rule: ref Rule, path: bytes.Bytes, is_dir: bool) bool = trust {
+    val rel_opt = relative_to(rule.base, path)
+    val rel: mut bytes.Bytes = bytes.empty()
+    match rel_opt {
+        some r => {
+            rel = r
+        }
+        none => {
+            return false
+        }
+    }
+    if rel.len == 0 {
+        return false
+    }
+    if rule.dir_only && !is_dir {
+        return false
+    }
+    if !rule.has_slash && !rule.anchored {
+        val start: mut usize = 0
+        for {
+            val end: usize = component_end(rel, start)
+            if match_component(rule.pattern, bytes.Bytes.slice(rel, start, end)) {
+                return true
+            }
+            if end >= rel.len {
+                break
+            }
+            start = end + 1
+        }
+        return false
+    }
+    return glob_here(rule.pattern, 0, rel, 0)
+}
+
+/// True when `path` is ignored. Later rules override earlier ones.
+pub fn ignored(rules: Rules, path: bytes.Bytes, is_dir: bool) bool = trust {
+    val ignored_flag: mut bool = false
+    for r in rules.items {
+        if rule_matches(r, path, is_dir) {
+            ignored_flag = !r.negated
+        }
+    }
+    return ignored_flag
+}
+
+pub fn free(rules: Rules) void = trust {
+    for r in rules.items {
+        if r.pattern.ptr != none {
+            val pp: mut ref void = r.pattern.ptr as ref void
+            @free(pp)
+        }
+        if r.base.ptr != none {
+            val bp: mut ref void = r.base.ptr as ref void
+            @free(bp)
+        }
+        val rp: mut ref void = r as ref void
+        @free(rp)
+    }
+    @listfree(rules.items)
+}

@@ -1,0 +1,113 @@
+/// Materialize a blob into memory for diff and inspection commands.
+
+val bytes  = use("../core/bytes.sx")
+val buf    = use("../core/buf.sx")
+val objid  = use("../object/id.sx")
+val types  = use("../object/types.sx")
+val blob   = use("../object/blob.sx")
+val state  = use("../store/state.sx")
+val store  = use("../store/store.sx")
+val files  = use("../io/files.sx")
+val lazy   = use("../git/lazy.sx")
+val object = use("../git/object.sx")
+
+fn append_blob(
+    handles: list[ref store.Handle],
+    out: mut buf.Buf,
+    id: objid.Id,
+    depth: usize,
+    git: object.GitRepo,
+    has_git: bool
+) bool = trust {
+    if depth > 64 {
+        return false
+    }
+    if lazy.is_lazy(id) {
+        if !has_git {
+            return false
+        }
+        val read = object.read_fast(git, lazy.git_oid(id))
+        match read {
+            ok o => {
+                val read_ok: mut bool = false
+                if o.kind == object.KIND_BLOB {
+                    buf.Buf.put_bytes(out, o.body)
+                    read_ok = true
+                }
+                object.free_object(o)
+                return read_ok
+            }
+            err _ => {
+                return false
+            }
+        }
+    }
+    val body_opt = state.read_body(handles, id, types.BLOB)
+    val body: mut bytes.Bytes = bytes.empty()
+    match body_opt {
+        some b => {
+            body = b
+        }
+        none => {
+            return false
+        }
+    }
+    val decoded = blob.decode(body)
+    val b: mut ref blob.Blob = none
+    match decoded {
+        ok x => {
+            b = x
+        }
+        err _ => {
+            files.free_buffer(body)
+            return false
+        }
+    }
+    val good: mut bool = true
+    if b.form == blob.FORM_INLINE {
+        buf.Buf.put_bytes(out, b.data)
+    } elif b.form == blob.FORM_LEAF {
+        for e in b.entries {
+            val chunk_opt = state.read_body(handles, e.id, types.CHUNK)
+            match chunk_opt {
+                some chunk => {
+                    buf.Buf.put_bytes(out, chunk)
+                    files.free_buffer(chunk)
+                }
+                none => {
+                    good = false
+                }
+            }
+            if !good {
+                break
+            }
+        }
+    } else {
+        for e in b.entries {
+            if !append_blob(handles, out, e.id, depth + 1, git, has_git) {
+                good = false
+                break
+            }
+        }
+    }
+    blob.free_blob(b)
+    files.free_buffer(body)
+    return good
+}
+
+/// Read the full content of a blob. The returned bytes are owned by the caller.
+pub fn read_blob(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    git: object.GitRepo,
+    has_git: bool
+) option[bytes.Bytes] = trust {
+    val out: mut buf.Buf = buf.new(4096)
+    val good: bool = append_blob(handles, out, id, 0, git, has_git)
+    val result: mut option[bytes.Bytes] = none
+    if good {
+        result = some(bytes.Bytes.dup(buf.Buf.view(out)))
+    }
+    buf.Buf.free(out)
+    return result
+}

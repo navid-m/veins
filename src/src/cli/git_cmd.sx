@@ -6,6 +6,7 @@ val stdio  = use("std/stdio")
 val layout = use("../store/layout.sx")
 val mirror = use("../git/mirror.sx")
 val import = use("../git/import.sx")
+val export = use("../git/export.sx")
 
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val sub_opt = @get(args, start)
@@ -19,11 +20,14 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             return 1
         }
     }
-    if @strcmp(sub, c"import") != 0 {
-        stdio.eprint("vn: unknown git subcommand: {s}\n", {str.from_cstr(sub)})
-        return 1
+    if @strcmp(sub, c"import") == 0 {
+        return run_import(args, start + 1)
     }
-    return run_import(args, start + 1)
+    if @strcmp(sub, c"export") == 0 {
+        return run_export(args, start + 1)
+    }
+    stdio.eprint("vn: unknown git subcommand: {s}\n", {str.from_cstr(sub)})
+    return 1
 }
 
 fn run_import(args: list[ref u8], start: usize) i32 = trust {
@@ -73,6 +77,38 @@ fn run_import(args: list[ref u8], start: usize) i32 = trust {
         }
     }
     val status: i32 = import.run(repo)
+    layout.free_repo(repo)
+    return status
+}
+
+
+fn run_export(args: list[ref u8], start: usize) i32 = trust {
+    val repo_path: mut str.StringView = str.from_cstr(c".")
+    val i: mut usize = start
+    for i < @len(args) {
+        val arg_opt = @get(args, i)
+        if arg_opt is some a {
+            val av: bytes.Bytes = bytes.from_cstr(a)
+            if av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
+            }
+            repo_path = str.from_cstr(a)
+        }
+        i++
+    }
+    val repo_opt = layout.discover(repo_path)
+    val repo: mut layout.Repo = layout.Repo{root: @zeroed}
+    match repo_opt {
+        some r => {
+            repo = r
+        }
+        none => {
+            stdio.eprint("vn: not a vein repository: {s}\n", {repo_path})
+            return 1
+        }
+    }
+    val status: i32 = export.run(repo)
     layout.free_repo(repo)
     return status
 }

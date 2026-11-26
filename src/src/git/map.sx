@@ -2,6 +2,7 @@
 
 val str    = use("std/string")
 val bytes  = use("../core/bytes.sx")
+val lists  = use("../core/lists.sx")
 val buf    = use("../core/buf.sx")
 val objid  = use("../object/id.sx")
 val layout = use("../store/layout.sx")
@@ -146,4 +147,65 @@ pub fn load_raw(repo: layout.Repo, id: objid.Id) option[bytes.Bytes] = trust {
     files.free_path(path)
     @free(hex as ref void)
     return data
+}
+
+fn native_path(repo: layout.Repo) str.StringView = {
+    val base: str.StringView = layout.git_map_dir(repo)
+    val p: str.StringView = files.join(base, str.from_cstr(c"native"))
+    files.free_path(base)
+    return p
+}
+
+/// Remember that a commit was created natively so the exporter knows whether
+/// to add the `vein-change-id` header.
+pub fn mark_native(repo: layout.Repo, id: objid.Id) bool = trust {
+    val hex: ref u8 = objid.Id.hex(id)
+    val line: ref u8 = @fmtalloc("{s}\n", {str.from_cstr(hex)})
+    val p: str.StringView = native_path(repo)
+    val appended: bool = files.append_all(p, bytes.from_cstr(line))
+    files.free_path(p)
+    @free(hex as ref void)
+    @free(line as ref void)
+    return appended
+}
+
+pub fn load_native(repo: layout.Repo) list[objid.Id] = trust {
+    val out: mut list[objid.Id] = lists.new[objid.Id]()
+    val p: str.StringView = native_path(repo)
+    val data_opt = files.read_all(p)
+    files.free_path(p)
+    match data_opt {
+        some data => {
+            val start: mut usize = 0
+            val i: mut usize = 0
+            for i <= data.len {
+                if i == data.len || bytes.Bytes.at(data, i) == 10 {
+                    val line: bytes.Bytes = bytes.Bytes.slice(data, start, i)
+                    if line.len >= 64 {
+                        val raw: ref u8 = @alloc(32) as ref u8
+                        if objid.hex_decode(line.ptr, 32, raw) {
+                            @append(out, objid.id(raw))
+                        } else {
+                            @free(raw as ref void)
+                        }
+                    }
+                    start = i + 1
+                }
+                i++
+            }
+            files.free_buffer(data)
+        }
+        none => {
+        }
+    }
+    return out
+}
+
+pub fn is_native(native: list[objid.Id], id: objid.Id) bool = {
+    for x in native {
+        if objid.Id.eql(x, id) {
+            return true
+        }
+    }
+    return false
 }
