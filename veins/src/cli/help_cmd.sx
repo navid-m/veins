@@ -16,7 +16,7 @@ pub fn usage() void = trust {
     stdio.puts("  git          import from or export to git")
     stdio.puts("  co           write a revision into the working directory; alias: checkout")
     stdio.puts("  stat         show working-copy changes; alias: status")
-    stdio.puts("  ls           list tracked files as a tree")
+    stdio.puts("  ls           list tracked files as a tree; -plain for paths only")
     stdio.puts("  inf          show a repository breakdown")
     stdio.puts("  log          show commit history")
     stdio.puts("  show         show a commit and its diff")
@@ -124,7 +124,7 @@ fn show_status() void = trust {
 }
 
 fn show_ls() void = trust {
-    stdio.puts("usage: vn ls [rev]")
+    stdio.puts("usage: vn ls [rev] [-plain]")
     stdio.puts("")
     stdio.puts("list tracked files as an ASCII tree")
     stdio.puts("")
@@ -133,6 +133,7 @@ fn show_ls() void = trust {
     stdio.puts("")
     stdio.puts("options:")
     stdio.puts("  -rev <rev>                revision to list")
+    stdio.puts("  -plain, -p                print one tracked path per line")
 }
 
 fn show_inf() void = trust {
