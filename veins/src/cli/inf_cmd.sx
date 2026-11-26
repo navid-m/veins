@@ -528,7 +528,7 @@ fn show_date(label: str.StringView, seconds: i64) void = trust {
 
 fn print_languages(exts: mut list[ref ExtStat], totals: Totals) void = trust {
     terminal.puts_styled(
-        "Languages (by lines of code)",
+        "Languages",
         terminal.Color.BrightCyan,
         terminal.Color.Default,
         terminal.Style.Bold
@@ -571,7 +571,7 @@ fn print_languages(exts: mut list[ref ExtStat], totals: Totals) void = trust {
 
 fn print_authors(authors: mut list[ref AuthorStat], commits: u64) void = trust {
     terminal.puts_styled(
-        "Authors (by commits)",
+        "Authors",
         terminal.Color.BrightCyan,
         terminal.Color.Default,
         terminal.Style.Bold
