@@ -1,4 +1,4 @@
-/// `vn describe`, `vn new`, and `vn commit`.
+/// `vn desc` (alias `vn describe`), `vn new`, and `vn go` (alias `vn commit`).
 
 val stdio    = use("std/stdio")
 val msg      = use("../core/msg.sx")

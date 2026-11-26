@@ -1,4 +1,5 @@
-/// `vn status`: show working-copy changes relative to the parent commit.
+/// `vn stat` (alias `vn status`): show working-copy changes relative to the
+/// parent commit.
 
 val stdio    = use("std/stdio")
 val msg      = use("../core/msg.sx")

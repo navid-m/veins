@@ -1,4 +1,5 @@
-/// `vn checkout [rev]`: materialize a revision into the working directory.
+/// `vn co [rev]` (alias `vn checkout`): materialize a revision into the
+/// working directory.
 
 val str      = use("std/string")
 val stdio    = use("std/stdio")

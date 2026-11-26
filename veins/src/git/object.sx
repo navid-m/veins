@@ -1170,6 +1170,8 @@ fn open_pack(
     return ok p
 }
 
+/// Open the git mirror. On success the returned repository owns `git_dir`;
+/// on error the caller retains ownership of `git_dir`.
 pub fn open(git_dir: str.StringView) result[GitRepo, GitError] = trust {
     val packs: mut list[ref GitPack] = lists.new[ref GitPack]()
     val pack_dir: str.StringView = files.join(git_dir, str.from_cstr(c"objects/pack"))

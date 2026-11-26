@@ -834,15 +834,16 @@ pub fn run(repo: layout.Repo) i32 = trust {
         return 1
     }
     val git_opt = object.open(gitp)
-    files.free_path(gitp)
     val git_repo: mut object.GitRepo = @zeroed
     val git_open: mut bool = false
     match git_opt {
         ok g => {
+            // object.open takes ownership of the path on success.
             git_repo = g
             git_open = true
         }
         err _ => {
+            files.free_path(gitp)
         }
     }
 

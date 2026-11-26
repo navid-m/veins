@@ -39,14 +39,15 @@ pub type GitSource = {
 pub fn open_git(repo: layout.Repo) GitSource = trust {
     val p: str.StringView = layout.git_dir(repo)
     val r = object.open(p)
-    files.free_path(p)
     val g: mut GitSource = GitSource{repo: @zeroed, open: false}
     match r {
         ok x => {
+            // object.open takes ownership of the path on success.
             g.repo = x
             g.open = true
         }
         err _ => {
+            files.free_path(p)
         }
     }
     return g

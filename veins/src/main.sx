@@ -17,6 +17,7 @@ val log_cmd      = use("cli/log_cmd.sx")
 val diff_cmd     = use("cli/diff_cmd.sx")
 val new_cmd      = use("cli/new_cmd.sx")
 val op_cmd       = use("cli/op_cmd.sx")
+val inf_cmd      = use("cli/inf_cmd.sx")
 val lists        = use("core/lists.sx")
 val layout       = use("store/layout.sx")
 
@@ -114,6 +115,20 @@ fn run_status() i32 = trust {
     match repo_opt {
         some repo => {
             val status: i32 = status_cmd.run(repo)
+            layout.free_repo(repo)
+            return status
+        }
+        none => {
+            return 1
+        }
+    }
+}
+
+fn run_inf() i32 = trust {
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = inf_cmd.run(repo)
             layout.free_repo(repo)
             return status
         }
@@ -429,11 +444,14 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"git", 3) {
         return git_cmd.run(args, 2)
     }
-    if cmd_is(cmd, c"checkout", 8) {
+    if cmd_is(cmd, c"co", 2) || cmd_is(cmd, c"checkout", 8) {
         return checkout_cmd.run(args, 2)
     }
-    if cmd_is(cmd, c"status", 6) || cmd_is(cmd, c"stat", 4) {
+    if cmd_is(cmd, c"stat", 4) || cmd_is(cmd, c"status", 6) {
         return run_status()
+    }
+    if cmd_is(cmd, c"inf", 3) {
+        return run_inf()
     }
     if cmd_is(cmd, c"log", 3) {
         return run_log(args, 2)
@@ -444,10 +462,10 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"new", 3) {
         return run_new(args, 2)
     }
-    if cmd_is(cmd, c"describe", 8) {
+    if cmd_is(cmd, c"desc", 4) || cmd_is(cmd, c"describe", 8) {
         return run_describe(args, 2)
     }
-    if cmd_is(cmd, c"commit", 6) {
+    if cmd_is(cmd, c"go", 2) || cmd_is(cmd, c"commit", 6) {
         return run_commit(args, 2)
     }
     if cmd_is(cmd, c"undo", 4) {

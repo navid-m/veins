@@ -1,0 +1,243 @@
+/// User-level configuration from `~/.local/config/veins/veins.toml`.
+///
+/// The file is optional. The only table currently understood is `[user]`:
+///
+///     [user]
+///     name = "Your Name"
+///     email = "you@example.com"
+///
+/// Values are returned as owned byte spans so callers can hand them to the
+/// same signature path used for repository configuration and environment
+/// overrides.
+
+val str   = use("std/string")
+val fs    = use("std/fs")
+val bytes = use("../core/bytes.sx")
+val buf   = use("../core/buf.sx")
+val files = use("../io/files.sx")
+
+fn trim(b: bytes.Bytes) bytes.Bytes = trust {
+    val start: mut usize = 0
+    val end: mut usize = b.len
+    for start < end {
+        val c: u8 = bytes.Bytes.at(b, start)
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            break
+        }
+        start++
+    }
+    for end > start {
+        val c2: u8 = bytes.Bytes.at(b, end - 1)
+        if c2 != 32 && c2 != 9 && c2 != 13 && c2 != 10 {
+            break
+        }
+        end--
+    }
+    return bytes.Bytes.slice(b, start, end)
+}
+
+fn config_path() option[str.StringView] = trust {
+    val home = fs.home_dir_cstr()
+    match home {
+        some h => {
+            return some files.join3(
+                str.from_cstr(h),
+                str.from_cstr(c".local/config/veins"),
+                str.from_cstr(c"veins.toml")
+            )
+        }
+        none => {
+            return none
+        }
+    }
+}
+
+/// Remove a trailing TOML comment that is outside a quoted string.
+fn strip_comment(v: bytes.Bytes) bytes.Bytes = trust {
+    val i: mut usize = 0
+    val in_double: mut bool = false
+    val in_single: mut bool = false
+    val escaped: mut bool = false
+    for i < v.len {
+        val c: u8 = bytes.Bytes.at(v, i)
+        if in_double {
+            if escaped {
+                escaped = false
+            } elif c == 92 {
+                escaped = true
+            } elif c == 34 {
+                in_double = false
+            }
+        } elif in_single {
+            if c == 39 {
+                in_single = false
+            }
+        } elif c == 34 {
+            in_double = true
+        } elif c == 39 {
+            in_single = true
+        } elif c == 35 {
+            return trim(bytes.Bytes.slice(v, 0, i))
+        }
+        i++
+    }
+    return trim(v)
+}
+
+/// Decode a TOML string value. Unquoted values are accepted as a convenience.
+fn unquote(v: bytes.Bytes) option[bytes.Bytes] = trust {
+    if v.len >= 2 {
+        val first: u8 = bytes.Bytes.at(v, 0)
+        val last: u8 = bytes.Bytes.at(v, v.len - 1)
+        if first == 39 && last == 39 {
+            return some(bytes.Bytes.dup(bytes.Bytes.slice(v, 1, v.len - 1)))
+        }
+        if first == 34 && last == 34 {
+            val inner: bytes.Bytes = bytes.Bytes.slice(v, 1, v.len - 1)
+            val out: mut buf.Buf = buf.new(inner.len + 1)
+            val i: mut usize = 0
+            for i < inner.len {
+                val c: u8 = bytes.Bytes.at(inner, i)
+                if c == 92 && i + 1 < inner.len {
+                    val next: u8 = bytes.Bytes.at(inner, i + 1)
+                    if next == 34 {
+                        buf.Buf.put_u8(out, 34)
+                    } elif next == 92 {
+                        buf.Buf.put_u8(out, 92)
+                    } elif next == 110 {
+                        buf.Buf.put_u8(out, 10)
+                    } elif next == 114 {
+                        buf.Buf.put_u8(out, 13)
+                    } elif next == 116 {
+                        buf.Buf.put_u8(out, 9)
+                    } else {
+                        buf.Buf.put_u8(out, 92)
+                        buf.Buf.put_u8(out, next)
+                    }
+                    i = i + 2
+                } else {
+                    buf.Buf.put_u8(out, c)
+                    i++
+                }
+            }
+            val result: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(out))
+            buf.Buf.free(out)
+            return some(result)
+        }
+    }
+    if v.len == 0 {
+        return none
+    }
+    return some(bytes.Bytes.dup(v))
+}
+
+fn key_matches(key: bytes.Bytes, in_user: bool, want_name: bool) bool = trust {
+    if in_user {
+        if want_name {
+            return bytes.Bytes.eql(key, bytes.bytes(c"name", 4))
+        }
+        return bytes.Bytes.eql(key, bytes.bytes(c"email", 5))
+    }
+    if want_name {
+        return bytes.Bytes.eql(key, bytes.bytes(c"user.name", 9))
+    }
+    return bytes.Bytes.eql(key, bytes.bytes(c"user.email", 10))
+}
+
+fn scan(data: bytes.Bytes, want_name: bool) option[bytes.Bytes] = trust {
+    val in_user: mut bool = false
+    val pos: mut usize = 0
+    val start: mut usize = 0
+    for pos <= data.len {
+        val at_end: bool = pos == data.len
+        if at_end || bytes.Bytes.at(data, pos) == 10 {
+            val raw: bytes.Bytes = bytes.Bytes.slice(data, start, pos)
+            val line: bytes.Bytes = trim(raw)
+            if line.len > 0 && bytes.Bytes.at(line, 0) != 35 {
+                if bytes.Bytes.at(line, 0) == 91 {
+                    val close: mut i64 = -1
+                    val j: mut usize = 1
+                    for j < line.len {
+                        if bytes.Bytes.at(line, j) == 93 {
+                            close = j as i64
+                            break
+                        }
+                        j++
+                    }
+                    if close > 0 {
+                        val table: bytes.Bytes = trim(
+                            bytes.Bytes.slice(line, 1, close as usize)
+                        )
+                        in_user = bytes.Bytes.eql(table, bytes.bytes(c"user", 4))
+                    }
+                } else {
+                    val eq: mut i64 = -1
+                    val k: mut usize = 0
+                    for k < line.len {
+                        if bytes.Bytes.at(line, k) == 61 {
+                            eq = k as i64
+                            break
+                        }
+                        k++
+                    }
+                    if eq >= 0 {
+                        val key: bytes.Bytes = trim(
+                            bytes.Bytes.slice(line, 0, eq as usize)
+                        )
+                        if key_matches(key, in_user, want_name) {
+                            val raw_value: bytes.Bytes = strip_comment(
+                                trim(bytes.Bytes.slice(line, eq as usize + 1, line.len))
+                            )
+                            val decoded = unquote(raw_value)
+                            if decoded is some value {
+                                if value.len > 0 {
+                                    return some value
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            start = pos + 1
+        }
+        pos++
+    }
+    return none
+}
+
+fn read_value(want_name: bool) option[bytes.Bytes] = trust {
+    val path_opt = config_path()
+    val path: mut str.StringView = str.view(none, 0)
+    match path_opt {
+        some p => {
+            path = p
+        }
+        none => {
+            return none
+        }
+    }
+    val data_opt = files.read_all(path)
+    files.free_path(path)
+    val data: mut bytes.Bytes = bytes.empty()
+    match data_opt {
+        some d => {
+            data = d
+        }
+        none => {
+            return none
+        }
+    }
+    val out: option[bytes.Bytes] = scan(data, want_name)
+    files.free_buffer(data)
+    return out
+}
+
+/// The configured author name, if the user file exists and defines one.
+pub fn author_name() option[bytes.Bytes] = trust {
+    return read_value(true)
+}
+
+/// The configured author email, if the user file exists and defines one.
+pub fn author_email() option[bytes.Bytes] = trust {
+    return read_value(false)
+}

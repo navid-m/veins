@@ -1,12 +1,14 @@
-/// Author/committer identity from the local config or environment.
+/// Author/committer identity from repository config, the user config at
+/// `~/.local/config/veins/veins.toml`, or the environment.
 
 val str    = use("std/string")
 val os     = use("std/os")
 val time   = use("std/time")
-val bytes  = use("../core/bytes.sx")
-val prim   = use("../core/primitives.sx")
-val layout = use("../store/layout.sx")
-val files  = use("../io/files.sx")
+val bytes      = use("../core/bytes.sx")
+val prim       = use("../core/primitives.sx")
+val layout     = use("../store/layout.sx")
+val files      = use("../io/files.sx")
+val userconfig = use("userconfig.sx")
 
 fn trim(b: bytes.Bytes) bytes.Bytes = trust {
     val start: mut usize = 0
@@ -86,11 +88,21 @@ fn env_dup(name: ref u8) option[bytes.Bytes] = trust {
 fn first_config(
     repo: layout.Repo,
     key: bytes.Bytes,
+    want_name: bool,
     env1: ref u8,
     env2: ref u8
 ) bytes.Bytes = trust {
     val c = config_value(repo, key)
     if c is some v {
+        return v
+    }
+    val u: mut option[bytes.Bytes] = none
+    if want_name {
+        u = userconfig.author_name()
+    } else {
+        u = userconfig.author_email()
+    }
+    if u is some v {
         return v
     }
     val e1 = env_dup(env1)
@@ -108,12 +120,14 @@ pub fn signature(repo: layout.Repo) prim.Sig = trust {
     val name: bytes.Bytes = first_config(
         repo,
         bytes.bytes(c"user.name", 9),
+        true,
         c"GIT_AUTHOR_NAME",
         c"USER"
     )
     val email: bytes.Bytes = first_config(
         repo,
         bytes.bytes(c"user.email", 10),
+        false,
         c"GIT_AUTHOR_EMAIL",
         c"EMAIL"
     )
