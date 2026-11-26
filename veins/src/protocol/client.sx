@@ -631,7 +631,11 @@ pub fn list_refs(c: mut ref Client) option[list[msg.RefInfo]] = trust {
     return none
 }
 
-pub fn negotiate(c: mut ref Client, wants: list[bytes.Bytes], haves: list[bytes.Bytes]) bool = trust {
+pub fn negotiate(
+    c: mut ref Client,
+    wants: list[bytes.Bytes],
+    haves: list[bytes.Bytes]
+) bool = trust {
     val body: bytes.Bytes = msg.encode_negotiate(wants, haves)
     val f_opt = request(c, wire.NEGOTIATE, body)
     if f_opt is some f {

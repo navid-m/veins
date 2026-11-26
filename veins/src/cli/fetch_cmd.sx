@@ -9,6 +9,7 @@ val store         = use("../store/store.sx")
 val state         = use("../store/state.sx")
 val layout        = use("../store/layout.sx")
 val remote_config = use("../git/remote.sx")
+val credentials   = use("../auth/credentials.sx")
 val client        = use("../protocol/client.sx")
 val transfer      = use("../protocol/transfer.sx")
 val msg_refs      = use("../protocol/messages.sx")
@@ -58,9 +59,9 @@ fn report_client_error(c: ref client.Client, context: bytes.Bytes) void = trust 
     cmsg.error_prefix()
     if detail.len > 0 {
         stdio.eprint("{s}: {s}\n", {
-            str.view(context.ptr, context.len as i64),
-            str.view(detail.ptr, detail.len as i64)
-        })
+                str.view(context.ptr, context.len as i64),
+                str.view(detail.ptr, detail.len as i64)
+            })
     } else {
         stdio.eprint("{s}\n", {str.view(context.ptr, context.len as i64)})
     }
@@ -70,13 +71,16 @@ fn report_client_error(c: ref client.Client, context: bytes.Bytes) void = trust 
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val remote_name: mut bytes.Bytes = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
     val path: mut str.StringView = str.from_cstr(c".")
+    val explicit_key: mut bytes.Bytes = bytes.empty()
     val have_remote: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
             val av: bytes.Bytes = bytes.from_cstr(a)
-            if av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+            if bytes.Bytes.starts_with(av, bytes.bytes(c"-key:", 5)) {
+                explicit_key = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
+            } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
                 cmsg.error_prefix()
                 stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
@@ -119,8 +123,20 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     val key_name = remote_config.key_name_of(repo, remote_name)
     val key: mut bytes.Bytes = bytes.empty()
-    if key_name is some k {
-        key = k
+    if explicit_key.ptr != none {
+        key = explicit_key
+    } else {
+        match key_name {
+            some k => {
+                key = k
+            }
+            none => {
+                val fallback = credentials.key_for_url(url)
+                if fallback is some ck {
+                    key = ck
+                }
+            }
+        }
     }
     val pin_opt = remote_config.tls_pin_of(repo, remote_name)
     val pin: mut bytes.Bytes = bytes.empty()

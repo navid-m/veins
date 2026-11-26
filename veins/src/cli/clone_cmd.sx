@@ -10,6 +10,7 @@ val layout        = use("../store/layout.sx")
 val files         = use("../io/files.sx")
 val config        = use("../core/repoconfig.sx")
 val remote_config = use("../git/remote.sx")
+val credentials   = use("../auth/credentials.sx")
 val client        = use("../protocol/client.sx")
 val msg_refs      = use("../protocol/messages.sx")
 val transfer      = use("../protocol/transfer.sx")
@@ -91,9 +92,9 @@ fn report_client_error(c: ref client.Client, context: bytes.Bytes) void = trust 
     cmsg.error_prefix()
     if detail.len > 0 {
         stdio.eprint("{s}: {s}\n", {
-            str.view(context.ptr, context.len as i64),
-            str.view(detail.ptr, detail.len as i64)
-        })
+                str.view(context.ptr, context.len as i64),
+                str.view(detail.ptr, detail.len as i64)
+            })
     } else {
         stdio.eprint("{s}\n", {str.view(context.ptr, context.len as i64)})
     }
@@ -105,6 +106,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val path: mut bytes.Bytes = bytes.empty()
     val policy: mut bytes.Bytes = bytes.bytes(c"head", 4)
     val key_name: mut bytes.Bytes = bytes.empty()
+    val key_explicit: mut bool = false
     val tls_pin: mut bytes.Bytes = bytes.empty()
     val i: mut usize = start
     for i < @len(args) {
@@ -115,6 +117,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                 policy = bytes.Bytes.dup(bytes.Bytes.slice(av, 7, av.len))
             } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-key:", 5)) {
                 key_name = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
+                key_explicit = true
             } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-pin:", 5)) {
                 tls_pin = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
             } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
@@ -156,11 +159,17 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             return 1
         }
     }
+    if key_name.ptr == none {
+        val fallback = credentials.key_for_url(url)
+        if fallback is some ck {
+            key_name = ck
+        }
+    }
     val remote_name: bytes.Bytes = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
     val url_key: bytes.Bytes = remote_config.key_for(remote_name, bytes.bytes(c"url", 3))
     config.set(repo, url_key, url)
     bytes.free_owned(url_key)
-    if key_name.ptr != none {
+    if key_explicit && key_name.ptr != none {
         val remote_key: bytes.Bytes = remote_config.key_for(remote_name, bytes.bytes(c"key", 3))
         config.set(repo, remote_key, key_name)
         bytes.free_owned(remote_key)

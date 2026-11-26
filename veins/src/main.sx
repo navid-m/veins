@@ -15,6 +15,7 @@ val fetch_cmd    = use("cli/fetch_cmd.sx")
 val push_cmd     = use("cli/push_cmd.sx")
 val serve_cmd    = use("cli/serve_cmd.sx")
 val key_cmd      = use("cli/key_cmd.sx")
+val auth_cmd     = use("cli/auth_cmd.sx")
 val access_cmd   = use("cli/access_cmd.sx")
 val whoami_cmd   = use("cli/whoami_cmd.sx")
 val checkout_cmd = use("cli/checkout_cmd.sx")
@@ -908,6 +909,9 @@ fn run_main() i32 = trust {
     }
     if cmd_is(cmd, c"key", 3) {
         return key_cmd.run(args, 2)
+    }
+    if cmd_is(cmd, c"auth", 4) {
+        return auth_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"access", 6) {
         return access_cmd.run(args, 2)

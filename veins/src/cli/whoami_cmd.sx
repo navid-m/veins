@@ -5,6 +5,7 @@ val str           = use("std/string")
 val bytes         = use("../core/bytes.sx")
 val layout        = use("../store/layout.sx")
 val remote_config = use("../git/remote.sx")
+val credentials   = use("../auth/credentials.sx")
 val ed            = use("../crypto/ed25519.sx")
 val client        = use("../protocol/client.sx")
 val cmsg          = use("../core/msg.sx")
@@ -73,6 +74,12 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         }
         repo_name = client.url_repo_name(url)
         layout.free_repo(repo)
+    }
+    if key.ptr == none {
+        val fallback = credentials.key_for_url(url)
+        if fallback is some ck {
+            key = ck
+        }
     }
     val w = client.whoami_pinned(url, key, repo_name, pin)
     if url.ptr != none {
