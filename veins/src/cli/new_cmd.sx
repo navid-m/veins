@@ -102,13 +102,18 @@ fn join_args(args: list[bytes.Bytes]) bytes.Bytes = trust {
     return out
 }
 
-fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bool) i32 = trust {
-    val snap: i32 = snapshot.run(repo)
+fn describe_impl(
+    repo: layout.Repo,
+    args: list[bytes.Bytes],
+    require_changes: bool,
+    st: mut store.Store
+) i32 = trust {
+    val snap: i32 = snapshot.run_with(repo, st)
     if snap != 0 {
         return snap
     }
     val message: bytes.Bytes = join_args(args)
-    val tx_opt = txn.begin(repo)
+    val tx_opt = txn.begin_with(repo, st)
     val tx: mut ref txn.Txn = none
     match tx_opt {
         some t => {
@@ -137,12 +142,11 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
         @free(mp2)
         return 1
     }
-    val st: store.Store = store.open_all(repo)
-    val lc_opt = graph.load_commit(st.handles, wc)
+    val handles: list[ref store.Handle] = txn.handles(tx)
+    val lc_opt = graph.load_commit(handles, wc)
     if lc_opt is none {
         msg.error_prefix()
         stdio.eprint("cannot read working-copy commit\n", {})
-        store.close(st)
         txn.abort(tx)
         val mp2: mut ref void = message.ptr as ref void
         @free(mp2)
@@ -152,14 +156,13 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
     if lc_opt is some x {
         lc = x
     }
-    val changed: bool = graph.has_changes(st.handles, lc)
+    val changed: bool = graph.has_changes(handles, lc)
     val same_message: bool = bytes.Bytes.eql(message, lc.c.message)
     if !changed && (require_changes || same_message) {
         if require_changes {
             msg.info_prefix()
             stdio.print("nothing to commit, working copy clean\n", {})
         }
-        store.close(st)
         txn.abort(tx)
         graph.free_loaded(lc)
         val mp: mut ref void = message.ptr as ref void
@@ -201,9 +204,9 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
     viewops.rebuild_heads(tx.view)
     val status: i32 = txn.finish(tx, bytes.bytes(c"describe", 8))
     if status == 0 {
+        store.refresh(st, repo)
         val _ = gitmap.mark_native(repo, new_id)
     }
-    store.close(st)
     graph.free_loaded(lc)
     @listfree(parents)
     free_renames(renames)
@@ -223,29 +226,43 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
 }
 
 pub fn describe(repo: layout.Repo, args: list[bytes.Bytes]) i32 = trust {
-    return describe_impl(repo, args, false)
+    val st: mut store.Store = store.open_all(repo)
+    val status: i32 = describe_impl(repo, args, false, st)
+    store.close(st)
+    return status
 }
 
 pub fn commit_changes(repo: layout.Repo, args: list[bytes.Bytes]) i32 = trust {
-    val d: i32 = describe_impl(repo, args, true)
+    val st: mut store.Store = store.open_all(repo)
+    val d: i32 = describe_impl(repo, args, true, st)
     if d == NOTHING_TO_COMMIT {
+        store.close(st)
         return 0
     }
     if d != 0 {
+        store.close(st)
         return d
     }
     val empty: list[bytes.Bytes] = lists.new[bytes.Bytes]()
-    val status: i32 = new_change(repo, empty)
+    val status: i32 = new_change_impl(repo, empty, false, st)
+    store.close(st)
     @listfree(empty)
     return status
 }
 
-pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
-    val snap: i32 = snapshot.run(repo)
-    if snap != 0 {
-        return snap
+fn new_change_impl(
+    repo: layout.Repo,
+    revs: list[bytes.Bytes],
+    do_snapshot: bool,
+    st: mut store.Store
+) i32 = trust {
+    if do_snapshot {
+        val snap: i32 = snapshot.run_with(repo, st)
+        if snap != 0 {
+            return snap
+        }
     }
-    val tx_opt = txn.begin(repo)
+    val tx_opt = txn.begin_with(repo, st)
     val tx: mut ref txn.Txn = none
     match tx_opt {
         some t => {
@@ -257,7 +274,7 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
             return 1
         }
     }
-    val st: store.Store = store.open_all(repo)
+    val handles: list[ref store.Handle] = txn.handles(tx)
     val wc_opt = viewops.working_copy(tx.view)
     val wc: mut objid.Id = objid.id_none()
     val have_wc: mut bool = false
@@ -267,7 +284,7 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
     }
     val old_root: mut option[objid.Id] = none
     if have_wc {
-        val old_lc_opt = graph.load_commit(st.handles, wc)
+        val old_lc_opt = graph.load_commit(handles, wc)
         if old_lc_opt is some old_lc {
             old_root = some(copy_id(old_lc.c.root_tree))
             graph.free_loaded(old_lc)
@@ -279,11 +296,10 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
         if !have_wc {
             msg.error_prefix()
             stdio.eprint("no working-copy commit\n", {})
-            store.close(st)
             txn.abort(tx)
             return 1
         }
-        val lc_opt = graph.load_commit(st.handles, wc)
+        val lc_opt = graph.load_commit(handles, wc)
         match lc_opt {
             some lc => {
                 @append(parents, copy_id(wc))
@@ -293,7 +309,6 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
             none => {
                 msg.error_prefix()
                 stdio.eprint("cannot read working-copy commit\n", {})
-                store.close(st)
                 txn.abort(tx)
                 return 1
             }
@@ -307,12 +322,12 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
             if r is some v {
                 rev = v
             }
-            val resolved = graph.resolve(st.handles, tx.view, rev)
+            val resolved = graph.resolve(handles, tx.view, rev)
             match resolved {
                 some id => {
                     @append(parents, copy_id(id))
                     if i == 0 {
-                        val lc_opt = graph.load_commit(st.handles, id)
+                        val lc_opt = graph.load_commit(handles, id)
                         match lc_opt {
                             some lc => {
                                 root_tree = copy_id(lc.c.root_tree)
@@ -333,7 +348,6 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
         if mut_failed {
             msg.error_prefix()
             stdio.eprint("unknown revision\n", {})
-            store.close(st)
             txn.abort(tx)
             graph.free_ids(parents)
             return 1
@@ -364,6 +378,7 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
     viewops.rebuild_heads(tx.view)
     val status: mut i32 = txn.finish(tx, bytes.bytes(c"new", 3))
     if status == 0 {
+        store.refresh(st, repo)
         val _ = gitmap.mark_native(repo, new_id)
         if @len(revs) > 0 {
             // The new commit was created from the requested revision, but the
@@ -371,7 +386,6 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
             status = checkout.materialize_commit(repo, st.handles, old_root, root_tree)
         }
     }
-    store.close(st)
     @listfree(parents)
     @listfree(renames)
     @listfree(extra)
@@ -391,5 +405,12 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
         }
     }
     identity.free_sig(sig)
+    return status
+}
+
+pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
+    val st: mut store.Store = store.open_all(repo)
+    val status: i32 = new_change_impl(repo, revs, true, st)
+    store.close(st)
     return status
 }

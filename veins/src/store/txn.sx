@@ -21,6 +21,8 @@ pub type Txn = {
     repo: mut layout.Repo
     writer: mut ref writer.Writer
     view: mut ref view.View
+    store: mut store.Store
+    owns_store: mut bool
     parents: mut list[objid.Id]
     start_ms: mut i64
 }
@@ -290,8 +292,18 @@ fn load_view_for_head(
 }
 
 pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
-    val heads: list[objid.Id] = state.heads(repo)
     val st: store.Store = store.open_all(repo)
+    return begin_owned(repo, st, true)
+}
+
+/// Start a transaction on an already open store. The caller keeps ownership of
+/// the store and must close it after the transaction finishes.
+pub fn begin_with(repo: layout.Repo, st: store.Store) option[ref Txn] = trust {
+    return begin_owned(repo, st, false)
+}
+
+fn begin_owned(repo: layout.Repo, st: store.Store, owns: bool) option[ref Txn] = trust {
+    val heads: list[objid.Id] = state.heads(repo)
     val v: mut ref view.View = none
     if @len(heads) == 0 {
         v = state.empty_view()
@@ -307,7 +319,9 @@ pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
                 v = x
             }
             none => {
-                store.close(st)
+                if owns {
+                    store.close(st)
+                }
                 free_ids(heads)
                 return none
             }
@@ -325,7 +339,9 @@ pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
                 base_view = x
             }
             none => {
-                store.close(st)
+                if owns {
+                    store.close(st)
+                }
                 free_ids(heads)
                 return none
             }
@@ -347,7 +363,6 @@ pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
         add_unique(base_view.heads, first_id)
         v = base_view
     }
-    store.close(st)
     sort_bookmarks(v.bookmarks)
     sort_tags(v.tags)
     sort_workspaces(v.working_copies)
@@ -358,6 +373,9 @@ pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
             w = x
         }
         none => {
+            if owns {
+                store.close(st)
+            }
             view.free_view(v)
             free_ids(heads)
             return none
@@ -367,9 +385,17 @@ pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
     tx.repo = repo
     tx.writer = w
     tx.view = v
+    tx.store = st
+    tx.owns_store = owns
     tx.parents = heads
     tx.start_ms = time.unix_now_millis()
     return some tx
+}
+
+/// Handles for the store snapshot the transaction loaded. Valid until the
+/// transaction is finished or aborted.
+pub fn handles(tx: ref Txn) list[ref store.Handle] = {
+    return tx.store.handles
 }
 
 pub fn add_object(tx: mut ref Txn, kind: u8, body: bytes.Bytes) objid.Id = trust {
@@ -415,6 +441,9 @@ fn user_from_env() bytes.Bytes = trust {
 fn free_txn(tx: mut ref Txn) void = trust {
     if tx.view != none {
         view.free_view(tx.view)
+    }
+    if tx.owns_store {
+        store.close(tx.store)
     }
     free_ids(tx.parents)
     @free(tx as ref void)

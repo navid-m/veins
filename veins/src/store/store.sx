@@ -11,11 +11,13 @@ val index  = use("index.sx")
 val layout = use("layout.sx")
 val files  = use("../io/files.sx")
 val native = use("../io/native.sx")
+val stat   = use("../io/stat.sx")
 
 pub type Handle = {
     path: mut str.StringView
     pack: mut ref pack.Pack
     idx: mut ref index.Index
+    mtime_ns: mut u64
 }
 
 pub type Store = {
@@ -42,6 +44,7 @@ pub fn add_handle(
     h.path = path
     h.pack = p
     h.idx = idx
+    h.mtime_ns = 0
     @append(handles, h)
 }
 
@@ -51,13 +54,96 @@ pub fn add(store: mut Store, path: str.StringView, p: ref pack.Pack, idx: ref in
 
 pub fn close_handles(handles: list[ref Handle]) void = {
     for h in handles {
-        pack.free_pack(h.pack)
-        index.free_index(h.idx)
+        if h.pack != none {
+            pack.free_pack(h.pack)
+        }
+        if h.idx != none {
+            index.free_index(h.idx)
+        }
         files.free_path(h.path)
         val p: mut ref void = h as ref void
         trust @free(p)
     }
     @listfree(handles)
+}
+
+/// Load a handle's index on first use, and its pack only when an object body is
+/// actually needed. Most commands touch a handful of recent objects, so eagerly
+/// decoding every pack makes each invocation cost time proportional to the
+/// whole store.
+pub fn ensure_index(h: mut ref Handle) bool = trust {
+    if h.idx != none {
+        return true
+    }
+    if h.path.len <= 6 {
+        return false
+    }
+    val base_view: str.StringView = str.view(h.path.ptr, h.path.len - 6)
+    val iview: str.StringView = files.with_suffix(base_view, str.from_cstr(c".vidx"))
+    val idata_opt = files.read_all(iview)
+    files.free_path(iview)
+    val idata: mut bytes.Bytes = bytes.empty()
+    match idata_opt {
+        some d => {
+            idata = d
+        }
+        none => {
+            return false
+        }
+    }
+    val decoded = index.decode(idata, bytes.empty())
+    match decoded {
+        ok idx => {
+            val base: str.StringView = files.basename(h.path)
+            if base.len <= 6 || !pack_name_matches_trailer(
+                str.view(base.ptr, base.len - 6),
+                idx.pack_trailer
+            ) {
+                index.free_index(idx)
+                return false
+            }
+            h.idx = idx
+            return true
+        }
+        err _ => {
+            files.free_buffer(idata)
+            return false
+        }
+    }
+}
+
+pub fn ensure_pack(h: mut ref Handle) bool = trust {
+    if h.pack != none {
+        return true
+    }
+    if !ensure_index(h) {
+        return false
+    }
+    val data_opt = files.read_all(h.path)
+    val data: mut bytes.Bytes = bytes.empty()
+    match data_opt {
+        some d => {
+            data = d
+        }
+        none => {
+            return false
+        }
+    }
+    val decoded = pack.decode(data)
+    match decoded {
+        ok p => {
+            if !bytes.Bytes.eql(p.trailer, h.idx.pack_trailer) {
+                pack.free_pack(p)
+                return false
+            }
+            h.pack = p
+            return true
+        }
+        err _ => {
+            files.free_buffer(data)
+            return false
+        }
+    }
 }
 
 pub fn close(store: Store) void = {
@@ -80,13 +166,21 @@ pub fn find_handles(
     handles: list[ref Handle],
     id: objid.Id,
     out: mut Loc
-) bool = {
+) bool = trust {
     val i: mut usize = 0
     for i < @len(handles) {
-        val h = handle_list_at(handles, i)
+        val h: mut ref Handle = handle_list_at(handles, i)
+        if !ensure_index(h) {
+            i++
+            continue
+        }
         val found = index.Index.find(h.idx, id)
         if found is some pos {
             val off: u64 = index.Index.offset_at(h.idx, pos)
+            if !ensure_pack(h) {
+                i++
+                continue
+            }
             val rec = pack.Pack.find_by_offset(h.pack, off)
             if rec is some r {
                 val pidx: usize = i
@@ -104,7 +198,7 @@ pub fn find_handles(
 }
 
 /// Compatibility wrapper for callers that prefer an option.
-pub fn lookup_handles(handles: list[ref Handle], id: objid.Id) option[Loc] = {
+pub fn lookup_handles(handles: list[ref Handle], id: objid.Id) option[Loc] = trust {
     val out: mut Loc = Loc{pack_index: 0, record_index: 0, kind: 0}
     if find_handles(handles, id, out) {
         return some out
@@ -113,11 +207,11 @@ pub fn lookup_handles(handles: list[ref Handle], id: objid.Id) option[Loc] = {
 }
 
 /// Find an object across all loaded packs.
-pub fn lookup(store: Store, id: objid.Id) option[Loc] = {
+pub fn lookup(store: Store, id: objid.Id) option[Loc] = trust {
     return lookup_handles(store.handles, id)
 }
 
-pub fn handle_list_at(handles: list[ref Handle], i: usize) ref Handle = {
+pub fn handle_list_at(handles: list[ref Handle], i: usize) mut ref Handle = {
     val o = @get(handles, i)
     if o is some h {
         return h
@@ -129,118 +223,157 @@ pub fn handle_list_at(handles: list[ref Handle], i: usize) ref Handle = {
 pub fn get_handles(
     handles: list[ref Handle],
     loc: Loc
-) result[bytes.Bytes, derr.DecodeError] = {
+) result[bytes.Bytes, derr.DecodeError] = trust {
     pre {
         pack_in_bounds: loc.pack_index < @len(handles)
     }
-    val h = handle_list_at(handles, loc.pack_index)
+    val h: mut ref Handle = handle_list_at(handles, loc.pack_index)
+    if !ensure_pack(h) {
+        return err derr.fail(derr.ErrorKind.Corrupt, 0)
+    }
     return pack.get(h.pack, loc.record_index)
 }
 
-pub fn get(store: Store, loc: Loc) result[bytes.Bytes, derr.DecodeError] = {
+pub fn get(store: Store, loc: Loc) result[bytes.Bytes, derr.DecodeError] = trust {
     return get_handles(store.handles, loc)
 }
 
-fn load_pair(
-    packs_dir: str.StringView,
-    name: str.StringView
-) option[Handle] = {
+fn pack_name_matches_trailer(name: str.StringView, trailer: bytes.Bytes) bool = trust {
+    if name.len != 64 || trailer.len != 32 {
+        return false
+    }
+    val hex: ref u8 = @alloc(65) as ref u8
+    objid.hex_encode(trailer.ptr, 32, hex)
+    @store8(@ptradd(hex, 64), 0)
+    val same: bool = bytes.Bytes.eql(bytes.bytes(name.ptr, 64), bytes.from_cstr(hex))
+    @free(hex as ref void)
+    return same
+}
+
+fn lazy_handle(packs_dir: str.StringView, name: str.StringView) mut ref Handle = trust {
     val pview: str.StringView = files.join(packs_dir, name)
-    val pdata_opt = files.read_all(pview)
-    if pdata_opt is none {
-        files.free_path(pview)
-        return none
-    }
-    val pdata: mut bytes.Bytes = bytes.empty()
-    match pdata_opt {
-        some d => {
-            pdata = d
-        }
-        none => {
-            files.free_path(pview)
-            return none
-        }
-    }
-    val p = trust pack.decode(pdata)
-    val pp: mut ref pack.Pack = none
-    match p {
-        ok x => {
-            pp = x
-        }
-        err _ => {
-            files.free_buffer(pdata)
-            files.free_path(pview)
-            return none
-        }
-    }
-    if name.len <= 6 {
-        pack.free_pack(pp)
-        files.free_path(pview)
-        return none
-    }
-    val base: str.StringView = str.view(name.ptr, name.len - 6)
-    val iname: str.StringView = files.with_suffix(base, ".vidx")
-    val iview: str.StringView = files.join(packs_dir, iname)
-    files.free_path(iname)
-    val idata_opt = files.read_all(iview)
-    if idata_opt is none {
-        pack.free_pack(pp)
-        files.free_path(pview)
-        files.free_path(iview)
-        return none
-    }
-    val idata: mut bytes.Bytes = bytes.empty()
-    match idata_opt {
-        some d => {
-            idata = d
-        }
-        none => {
-            pack.free_pack(pp)
-            files.free_path(pview)
-            files.free_path(iview)
-            return none
-        }
-    }
-    val idxr = index.decode(idata, pp.trailer)
-    val idx: mut ref index.Index = none
-    match idxr {
-        ok x => {
-            idx = x
-        }
-        err _ => {
-            files.free_buffer(idata)
-            pack.free_pack(pp)
-            files.free_path(pview)
-            files.free_path(iview)
-            return none
-        }
-    }
-    files.free_path(iview)
     val h: mut ref Handle = @alloc(@sizeof(Handle)) as ref Handle
     h.path = pview
-    h.pack = pp
-    h.idx = idx
-    return some h
+    h.pack = none
+    h.idx = none
+    h.mtime_ns = 0
+    val info = stat.read(pview)
+    if info is some si {
+        h.mtime_ns = si.mtime_ns
+    }
+    return h
+}
+
+fn handle_ref_at(xs: list[ref Handle], i: usize) ref Handle = trust {
+    val o = @get(xs, i)
+    if o is some h {
+        return h
+    }
+    assert false
+    return none
+}
+
+fn merge_sort_handles(
+    xs: mut list[ref Handle],
+    lo: usize,
+    hi: usize,
+    tmp: mut list[ref Handle]
+) void = trust {
+    if hi - lo <= 1 {
+        return
+    }
+    val mid: usize = lo + (hi - lo) / 2
+    merge_sort_handles(xs, lo, mid, tmp)
+    merge_sort_handles(xs, mid, hi, tmp)
+    val i: mut usize = lo
+    val j: mut usize = mid
+    val k: mut usize = lo
+    for k < hi {
+        val take_left: mut bool = false
+        if i >= mid {
+            take_left = false
+        } elif j >= hi {
+            take_left = true
+        } else {
+            take_left = handle_ref_at(xs, i).mtime_ns >= handle_ref_at(xs, j).mtime_ns
+        }
+        if take_left {
+            @set(tmp, k, handle_ref_at(xs, i))
+            i++
+        } else {
+            @set(tmp, k, handle_ref_at(xs, j))
+            j++
+        }
+        k++
+    }
+    val m: mut usize = lo
+    for m < hi {
+        @set(xs, m, handle_ref_at(tmp, m))
+        m++
+    }
+}
+
+/// Order packs newest first so lookups usually touch only the most recent one.
+fn sort_handles(xs: mut list[ref Handle]) void = trust {
+    val n: usize = @len(xs)
+    if n <= 1 {
+        return
+    }
+    val tmp: mut list[ref Handle] = lists.new[ref Handle]()
+    val i: mut usize = 0
+    for i < n {
+        @append(tmp, none)
+        i++
+    }
+    merge_sort_handles(xs, 0, n, tmp)
+    @listfree(tmp)
 }
 
 /// Load every valid pack/index pair. Invalid pairs are skipped; `fsck` reports
 /// them in detail.
-pub fn open_all(repo: layout.Repo) Store = {
+pub fn open_all(repo: layout.Repo) Store = trust {
     val store: mut Store = new_store()
     val dir: str.StringView = layout.packs_dir(repo)
     val names: list[ref u8] = files.list_dir(dir)
     for n in names {
         val nv: str.StringView = str.from_cstr(n)
-        if files.name_ends_with(n, c".vpack") {
-            val h = load_pair(dir, nv)
-            if h is some handle {
-                @append(store.handles, handle)
-            }
+        if files.name_ends_with(n, c".vpack") && nv.len > 6 {
+            @append(store.handles, lazy_handle(dir, nv))
         }
     }
     files.free_names(names)
     files.free_path(dir)
+    sort_handles(store.handles)
     return store
+}
+
+fn has_name(handles: list[ref Handle], name: ref u8) bool = trust {
+    for h in handles {
+        if files.name_ends_with(h.path.ptr, name) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Add any packs written since the store was opened. Commands that perform
+/// several transactions can keep one store instead of rescanning from scratch.
+pub fn refresh(store: mut Store, repo: layout.Repo) void = trust {
+    val dir: str.StringView = layout.packs_dir(repo)
+    if !files.exists_dir(dir) {
+        files.free_path(dir)
+        return
+    }
+    val names: list[ref u8] = files.list_dir(dir)
+    for n in names {
+        val nv: str.StringView = str.from_cstr(n)
+        if files.name_ends_with(n, c".vpack") && nv.len > 6 && !has_name(store.handles, n) {
+            @append(store.handles, lazy_handle(dir, nv))
+        }
+    }
+    files.free_names(names)
+    files.free_path(dir)
+    sort_handles(store.handles)
 }
 
 /// Write one pack and its index durably.
