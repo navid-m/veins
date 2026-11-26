@@ -651,7 +651,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
 
     stdio.print("\n", {})
     terminal.puts_styled(
-        "veins repository overview",
+        "repository overview",
         terminal.Color.BrightCyan,
         terminal.Color.Default,
         terminal.Style.Bold
