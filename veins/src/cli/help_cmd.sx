@@ -16,7 +16,7 @@ pub fn usage() void = trust {
     stdio.puts("  git          import from or export to git")
     stdio.puts("  co           write a revision into the working directory; alias: checkout")
     stdio.puts("  stat         show working-copy changes; alias: status")
-    stdio.puts("  ls           list tracked files as a tree; -plain for paths only")
+    stdio.puts("  ls           list tracked files")
     stdio.puts("  inf          show a repository breakdown")
     stdio.puts("  log          show commit history")
     stdio.puts("  show         show a commit and its diff")
