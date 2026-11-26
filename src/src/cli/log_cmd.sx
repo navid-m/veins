@@ -1,7 +1,8 @@
-/// `vn log [-r <revset>]`: show commit history.
+/// `vn log [-rev <revset>]`: show commit history, newest first.
 
 val str       = use("std/string")
 val stdio     = use("std/stdio")
+val terminal  = use("std/terminal")
 val bytes     = use("../core/bytes.sx")
 val lists     = use("../core/lists.sx")
 val objid     = use("../object/id.sx")
@@ -119,6 +120,30 @@ fn first_line(msg: bytes.Bytes) bytes.Bytes = trust {
     return msg
 }
 
+fn print_cell(
+    text: str.StringView,
+    width: usize,
+    color: terminal.Color,
+    dim: bool
+) void = trust {
+    if dim {
+        terminal.print_styled(text, color, terminal.Color.Default, terminal.Style.Dim)
+    } elif color == terminal.Color.Default {
+        stdio.print("{s}", {text})
+    } else {
+        terminal.print(text, color)
+    }
+    val pad: mut i64 = width as i64 - text.len
+    for pad > 0 {
+        stdio.print(" ", {})
+        pad--
+    }
+}
+
+fn print_gap() void = trust {
+    stdio.print("  ", {})
+}
+
 fn short_cid(rs: list[ref LogRec], idx: usize) bytes.Bytes = trust {
     val target: ref LogRec = rec_at(rs, idx)
     val limit: usize = target.cid.len
@@ -150,7 +175,7 @@ fn short_cid(rs: list[ref LogRec], idx: usize) bytes.Bytes = trust {
     return bytes.Bytes.dup(bytes.Bytes.slice(target.cid, 0, len))
 }
 
-pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
+pub fn run(repo: layout.Repo, rev: bytes.Bytes, col_titles: bool) i32 = trust {
     val snap: i32 = snapshot.run(repo)
     if snap != 0 {
         return snap
@@ -201,6 +226,36 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
         }
     }
     sort_recs(recs)
+    val w_commit: usize = 12
+    val w_change: mut usize = 6
+    val w_date: usize = 19
+    val w_author: mut usize = 6
+    val k: mut usize = 0
+    for k < @len(recs) {
+        val r: ref LogRec = rec_at(recs, k)
+        val cid: bytes.Bytes = short_cid(recs, k)
+        if cid.len > w_change {
+            w_change = cid.len
+        }
+        changeid.free(cid)
+        if r.author.len > w_author {
+            w_author = r.author.len
+        }
+        k++
+    }
+    if col_titles {
+        print_cell(str.from_cstr(c""), 1, terminal.Color.Default, false)
+        stdio.print(" ", {})
+        print_cell(str.from_cstr(c"Commit"), w_commit, terminal.Color.Default, false)
+        print_gap()
+        print_cell(str.from_cstr(c"Change"), w_change, terminal.Color.Default, false)
+        print_gap()
+        print_cell(str.from_cstr(c"Date"), w_date, terminal.Color.Default, false)
+        print_gap()
+        print_cell(str.from_cstr(c"Author"), w_author, terminal.Color.Default, false)
+        print_gap()
+        stdio.print("Message\n", {})
+    }
     val i: mut usize = 0
     for i < @len(recs) {
         val r: ref LogRec = rec_at(recs, i)
@@ -214,17 +269,29 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
         val stamp: bytes.Bytes = datetime.format_utc(r.seconds)
         val msg_view = str.view(r.message.ptr, r.message.len as i64)
         val author_view = str.view(r.author.ptr, r.author.len as i64)
-        stdio.print(
-            "{s} {s} {s} {s} {s} {s}",
-            {
-                marker,
-                short,
-                str.view(cid.ptr, cid.len as i64),
-                str.view(stamp.ptr, stamp.len as i64),
-                author_view,
-                msg_view
-            }
+        print_cell(marker, 1, terminal.Color.Default, false)
+        stdio.print(" ", {})
+        print_cell(short, w_commit, terminal.Color.Red, false)
+        print_gap()
+        print_cell(
+            str.view(cid.ptr, cid.len as i64),
+            w_change,
+            terminal.Color.Red,
+            false
         )
+        print_gap()
+        print_cell(
+            str.view(stamp.ptr, stamp.len as i64),
+            w_date,
+            terminal.Color.Cyan,
+            true
+        )
+        print_gap()
+        print_cell(author_view, w_author, terminal.Color.Cyan, false)
+        print_gap()
+        if msg_view.len > 0 {
+            terminal.print(msg_view, terminal.Color.Green)
+        }
         val names = viewops.bookmark_names(v, r.id)
         for name in names {
             stdio.print(" [{s}]", {str.view(name.ptr, name.len as i64)})

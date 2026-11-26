@@ -113,9 +113,13 @@ fn show_status() void = trust {
 }
 
 fn show_log() void = trust {
-    stdio.puts("usage: vn log [-rev <revset>]")
+    stdio.puts("usage: vn log [-rev <revset>] [-no-col-titles]")
     stdio.puts("")
-    stdio.puts("show commit history")
+    stdio.puts("show commit history, newest first")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -rev <revset>             show only the given revision set")
+    stdio.puts("  -no-col-titles            omit column titles")
 }
 
 fn show_diff() void = trust {

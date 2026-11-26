@@ -120,6 +120,7 @@ fn run_status() i32 = trust {
 
 fn run_log(args: list[ref u8], start: usize) i32 = trust {
     val rev: mut bytes.Bytes = bytes.empty()
+    val col_titles: mut bool = true
     val end_flags: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
@@ -138,6 +139,8 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
                     stdio.eprint("vn: {s} requires a revision\n", {str.from_cstr(a)})
                     return 1
                 }
+            } elif !end_flags && cmd_is(a, c"-no-col-titles", 14) {
+                col_titles = false
             } elif !end_flags && is_flag(a) {
                 stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
@@ -150,7 +153,7 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
     val repo_opt = open_repo_or_error(str.from_cstr(c"."))
     match repo_opt {
         some repo => {
-            val status: i32 = log_cmd.run(repo, rev)
+            val status: i32 = log_cmd.run(repo, rev, col_titles)
             layout.free_repo(repo)
             return status
         }

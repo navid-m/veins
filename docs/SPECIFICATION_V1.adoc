@@ -1060,7 +1060,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn init [path] [-git-import:<gitdir>]` | Create a repository, optionally importing an existing git repo.
 | `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol.
 | `vn status` | Working-copy changes, conflicts, files needing regeneration.
-| `vn log [-rev <revset>]` | Show history, flagging conflicted and divergent changes.
+| `vn log [-rev <revset>] [-no-col-titles]` | Show history, newest first, flagging conflicted and divergent changes.
 | `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
 | `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
 | `vn mv`, `vn rm` | Move or remove tracked files, recording renames.
@@ -1082,6 +1082,8 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn config` | Read and write configuration.
 | `vn help [<command>]`, `vn -help`, `vn version`, `vn -version` | Show usage or version information.
 |===
+
+`vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 
 All commands that change state MUST be atomic with respect to the operation log: they either produce one operation or leave the repository unchanged.
 
