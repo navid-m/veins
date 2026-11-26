@@ -23,6 +23,12 @@ val b3         = use("../crypto/blake3.sx")
 
 extern (C) fn sysconf(name: i32) i64 = "sysconf"
 
+type CachedObj = {
+    kind: mut u8
+    id: mut objid.Id
+    body: mut bytes.Bytes
+}
+
 type PendingRecord = {
     id: mut objid.Id
     kind: mut u8
@@ -49,6 +55,8 @@ pub type Writer = {
     pending_bytes: mut usize
     failed: mut bool
     seen: mut idmap.IdSet
+    cache: mut list[ref CachedObj]
+    cache_chunks: mut bool
 }
 
 fn worker_count() usize = trust {
@@ -65,6 +73,22 @@ fn worker_count() usize = trust {
         }
     }
     return 4
+}
+
+fn free_cached(items: list[ref CachedObj]) void = trust {
+    for c in items {
+        if c.body.ptr != none {
+            val bp: mut ref void = c.body.ptr as ref void
+            @free(bp)
+        }
+        if c.id.ptr != none {
+            val ip: mut ref void = c.id.ptr as ref void
+            @free(ip)
+        }
+        val cp: mut ref void = c as ref void
+        @free(cp)
+    }
+    @listfree(items)
 }
 
 fn free_items(items: list[ref PendingRecord]) void = trust {
@@ -220,6 +244,8 @@ pub fn open(repo: layout.Repo) option[ref Writer] = trust {
     buf.Buf.free(header)
     w.failed = false
     w.seen = idmap.new(1024)
+    w.cache = lists.new[ref CachedObj]()
+    w.cache_chunks = false
     return some w
 }
 
@@ -241,6 +267,15 @@ pub fn add_known(w: mut Writer, kind: u8, id: objid.Id, body: bytes.Bytes) objid
         return id
     }
     val _ = idmap.put(w.seen, id_view)
+    // Chunks dominate memory for large snapshots, so they are only retained
+    // when a command needs to read objects it wrote in the same transaction.
+    if kind != 1 || w.cache_chunks {
+        val c: mut ref CachedObj = @alloc(@sizeof(CachedObj)) as ref CachedObj
+        c.kind = kind
+        c.id = copy_id(id)
+        c.body = bytes.Bytes.dup(body)
+        @append(w.cache, c)
+    }
     val r: mut ref PendingRecord = @alloc(@sizeof(PendingRecord)) as ref PendingRecord
     r.id = copy_id(id)
     r.kind = kind
@@ -269,6 +304,7 @@ fn free_writer(w: mut ref Writer) void = trust {
         w.fd = -1
     }
     free_meta_list(w.metas)
+    free_cached(w.cache)
     if @len(w.items) > 0 {
         free_items(w.items)
     } else {
@@ -346,6 +382,21 @@ fn write_pending(w: mut ref Writer) bool = trust {
     w.items = lists.new[ref PendingRecord]()
     w.pending_bytes = 0
     return true
+}
+
+pub fn enable_chunk_cache(w: mut Writer) void = trust {
+    w.cache_chunks = true
+}
+
+/// Look up an object written during this writer's lifetime. The returned body
+/// is borrowed from the writer.
+pub fn find_cached(w: ref Writer, kind: u8, id: objid.Id) option[bytes.Bytes] = trust {
+    for c in w.cache {
+        if c.kind == kind && objid.Id.eql(c.id, id) {
+            return some c.body
+        }
+    }
+    return none
 }
 
 /// Finish the pack and write its index. `w` is consumed.

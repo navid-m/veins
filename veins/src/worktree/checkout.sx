@@ -13,6 +13,8 @@ val types      = use("../object/types.sx")
 val names      = use("../object/names.sx")
 val blob       = use("../object/blob.sx")
 val tree       = use("../object/tree.sx")
+val conflict   = use("../object/conflict.sx")
+val repoconfig = use("../core/repoconfig.sx")
 val graph      = use("../object/graph.sx")
 val treewalk   = use("../object/treewalk.sx")
 val view       = use("../object/view.sx")
@@ -27,6 +29,7 @@ val native     = use("../io/native.sx")
 val stat       = use("../io/stat.sx")
 val object     = use("../git/object.sx")
 val lazy       = use("../git/lazy.sx")
+val filemerge  = use("../merge/filemerge.sx")
 
 extern (C) fn openat(dirfd: i32, path: ref u8, flags: i32, ...) i32 = "openat"
 extern (C) fn mkdirat(dirfd: i32, path: ref u8, mode: i32) i32 = "mkdirat"
@@ -116,10 +119,16 @@ pub type CheckoutTask = {
     target: mut objid.Id
 }
 
+pub type ConflictTask = {
+    path: mut bytes.Bytes
+    target: mut objid.Id
+}
+
 pub type CheckoutWalk = {
     handles: list[ref store.Handle]
     tasks: mut list[ref CheckoutTask]
     dirs: mut list[bytes.Bytes]
+    conflicts: mut list[ref ConflictTask]
     failed: mut bool
     error: mut bytes.Bytes
 }
@@ -602,6 +611,7 @@ fn walk_tree(
         }
         if !valid_checkout_name(e.name) {
             walk.failed = true
+            walk.error = bytes.Bytes.dup(e.name)
             break
         }
         val path: bytes.Bytes = join_bytes(prefix, e.name)
@@ -614,7 +624,13 @@ fn walk_tree(
             add_task(walk, path, e.kind, e.target)
         } elif e.kind == tree.KIND_SUBMODULE {
             @append(walk.dirs, path)
+        } elif e.kind == tree.KIND_CONFLICT {
+            val ct: mut ref ConflictTask = @alloc(@sizeof(ConflictTask)) as ref ConflictTask
+            ct.path = path
+            ct.target = copy_id(e.target)
+            @append(walk.conflicts, ct)
         } else {
+            walk.error = bytes.Bytes.dup(path)
             files.free_buffer(path)
             walk.failed = true
         }
@@ -704,18 +720,509 @@ fn delete_stale(
     return success
 }
 
+
+fn adjacent_config(repo: layout.Repo) bool = trust {
+    val v = repoconfig.get(repo, bytes.bytes(c"merge.adjacent", 14))
+    if v is some value {
+        val on: bool = bytes.Bytes.eql(value, bytes.bytes(c"merge", 5))
+        files.free_buffer(value)
+        return on
+    }
+    return false
+}
+
+fn abs_rel(repo: layout.Repo, path: bytes.Bytes) str.StringView = trust {
+    return files.join3(layout.root_view(repo), str.from_cstr(c""), files.to_view(path))
+}
+
+fn suffix_path(path: bytes.Bytes, suffix: bytes.Bytes) bytes.Bytes = trust {
+    val out: ref u8 = @alloc(path.len + suffix.len) as ref u8
+    if path.len > 0 {
+        @memcpy(out as ref void, path.ptr as ref void, path.len)
+    }
+    if suffix.len > 0 {
+        @memcpy(
+            @ptradd(out, path.len as i64) as ref void,
+            suffix.ptr as ref void,
+            suffix.len
+        )
+    }
+    return bytes.bytes(out, path.len + suffix.len)
+}
+
+fn remove_path(repo: layout.Repo, path: bytes.Bytes) void = trust {
+    val abs: str.StringView = abs_rel(repo, path)
+    val info_opt = stat.read(abs)
+    if info_opt is some info {
+        if info.kind == stat.KIND_DIR {
+            val names: list[ref u8] = files.list_dir(abs)
+            for n in names {
+                val child: bytes.Bytes = suffix_path(path, bytes.bytes(c"/", 1))
+                val child2: bytes.Bytes = suffix_path(child, bytes.from_cstr(n))
+                remove_path(repo, child2)
+                files.free_buffer(child)
+                files.free_buffer(child2)
+            }
+            files.free_names(names)
+            val _ = fs.rmdir_path(abs)
+        } else {
+            val _ = files.delete(abs)
+        }
+    }
+    files.free_path(abs)
+}
+
+fn delete_sidecars(repo: layout.Repo, path: bytes.Bytes) void = trust {
+    val suffixes: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    @append(suffixes, bytes.bytes(c".base", 5))
+    @append(suffixes, bytes.bytes(c".ours", 5))
+    @append(suffixes, bytes.bytes(c".theirs", 7))
+    val n: mut usize = 2
+    for n <= 64 {
+        val b1: ref u8 = @fmtalloc(".base{d}", {n})
+        @append(suffixes, bytes.from_cstr(b1))
+        val b2: ref u8 = @fmtalloc(".theirs{d}", {n})
+        @append(suffixes, bytes.from_cstr(b2))
+        n++
+    }
+    for suffix in suffixes {
+        val full: bytes.Bytes = suffix_path(path, suffix)
+        remove_path(repo, full)
+        files.free_buffer(full)
+    }
+    @listfree(suffixes)
+}
+
+fn write_bytes_path(
+    root_fd: i32,
+    path: bytes.Bytes,
+    data: bytes.Bytes,
+    executable: bool
+) bool = trust {
+    val target_opt = open_parent(root_fd, path)
+    if target_opt is none {
+        return false
+    }
+    val t: mut CheckoutTarget = CheckoutTarget{fd: 0, name: none, owned_fd: false}
+    if target_opt is some tt {
+        t = tt
+    }
+    val flags: i32 = o_wronly() | o_creat() | o_trunc() | o_nofollow() | o_cloexec()
+    val mut_fd: mut i32 = openat(t.fd, t.name, flags, FILE_MODE as i32)
+    if mut_fd < 0 {
+        val _ = unlinkat(t.fd, t.name, 0)
+        mut_fd = openat(t.fd, t.name, flags, FILE_MODE as i32)
+    }
+    val fd: i32 = mut_fd
+    val success: mut bool = false
+    if fd >= 0 {
+        success = native.write_fd_all(fd, data)
+        if success {
+            val want: mut u32 = FILE_MODE
+            if executable {
+                want = EXEC_MODE
+            }
+            if fchmod(fd, want) != 0 {
+                success = false
+            }
+        }
+        close(fd)
+    }
+    close_target(t)
+    return success
+}
+
+fn write_path_task(
+    handles: list[ref store.Handle],
+    root_fd: i32,
+    git: object.GitRepo,
+    git_lock: ref void,
+    has_git: bool,
+    path: bytes.Bytes,
+    kind: u8,
+    target: objid.Id
+) bool = trust {
+    val job: mut ref CheckoutJob = @alloc(@sizeof(CheckoutJob)) as ref CheckoutJob
+    job.handles = handles
+    job.root_fd = root_fd
+    job.tasks = lists.new[ref CheckoutTask]()
+    job.start = 0
+    job.step = 1
+    job.failed = false
+    job.error = bytes.empty()
+    job.git = git
+    job.git_lock = git_lock
+    job.has_git = has_git
+    val task: mut ref CheckoutTask = @alloc(@sizeof(CheckoutTask)) as ref CheckoutTask
+    task.path = bytes.Bytes.dup(path)
+    task.kind = kind
+    task.target = copy_id(target)
+    val success: bool = write_task(job, task)
+    if !success {
+        val hx: ref u8 = objid.Id.hex(target)
+        msg.error_prefix()
+        stdio.eprint(
+            "cannot materialize object {s} at {s}\n",
+            {str.from_cstr(hx), str.view(path.ptr, path.len as i64)}
+        )
+        val hp: mut ref void = hx as ref void
+        @free(hp)
+    }
+    files.free_buffer(task.path)
+    free_id(task.target)
+    @free(task as ref void)
+    @listfree(job.tasks)
+    @free(job as ref void)
+    return success
+}
+
+fn free_walk_lists(walk: CheckoutWalk) void = trust {
+    for t in walk.tasks {
+        files.free_buffer(t.path)
+        free_id(t.target)
+        val tp: mut ref void = t as ref void
+        @free(tp)
+    }
+    @listfree(walk.tasks)
+    for d in walk.dirs {
+        files.free_buffer(d)
+    }
+    @listfree(walk.dirs)
+    for c in walk.conflicts {
+        files.free_buffer(c.path)
+        free_id(c.target)
+        val cp: mut ref void = c as ref void
+        @free(cp)
+    }
+    @listfree(walk.conflicts)
+}
+
+fn write_tree_side(
+    handles: list[ref store.Handle],
+    root_fd: i32,
+    git: object.GitRepo,
+    git_lock: ref void,
+    has_git: bool,
+    tree_id: objid.Id,
+    prefix: bytes.Bytes
+) bool = trust {
+    val walk: mut CheckoutWalk = CheckoutWalk{
+        handles: handles,
+        tasks: lists.new[ref CheckoutTask](),
+        dirs: lists.new[bytes.Bytes](),
+        conflicts: lists.new[ref ConflictTask](),
+        failed: false,
+        error: bytes.empty()
+    }
+    walk_tree(walk, tree_id, prefix, 0)
+    val success: mut bool = !walk.failed
+    if success && prefix.len > 0 {
+        if !ensure_dir(root_fd, prefix) {
+            success = false
+        }
+    }
+    if success {
+        for d in walk.dirs {
+            if !ensure_dir(root_fd, d) {
+                success = false
+                msg.error_prefix()
+                stdio.eprint(
+                    "cannot create conflict directory: {s}\n",
+                    {str.view(d.ptr, d.len as i64)}
+                )
+                break
+            }
+        }
+    }
+    if success {
+        for task in walk.tasks {
+            if !write_path_task(
+                handles,
+                root_fd,
+                git,
+                git_lock,
+                has_git,
+                task.path,
+                task.kind,
+                task.target
+            ) {
+                success = false
+                msg.error_prefix()
+                stdio.eprint(
+                    "cannot write conflict sidecar: {s}\n",
+                    {str.view(task.path.ptr, task.path.len as i64)}
+                )
+                break
+            }
+        }
+    }
+    free_walk_lists(walk)
+    return success
+}
+
+fn load_conflict(
+    handles: list[ref store.Handle],
+    id: objid.Id
+) option[ref conflict.Conflict] = trust {
+    val body_opt = state.read_body(handles, id, types.CONFLICT)
+    val body: mut bytes.Bytes = bytes.empty()
+    match body_opt {
+        some b => {
+            body = b
+        }
+        none => {
+            return none
+        }
+    }
+    val decoded = conflict.decode(body)
+    val out: mut option[ref conflict.Conflict] = none
+    match decoded {
+        ok c => {
+            out = some c
+        }
+        err _ => {
+        }
+    }
+    if out is none {
+        files.free_buffer(body)
+    }
+    return out
+}
+
+fn materialize_value(
+    repo: layout.Repo,
+    handles: list[ref store.Handle],
+    root_fd: i32,
+    git: object.GitRepo,
+    git_lock: ref void,
+    has_git: bool,
+    path: bytes.Bytes,
+    v: ref conflict.ConflictValue
+) bool = trust {
+    if v.kind == 0 {
+        remove_path(repo, path)
+        return true
+    }
+    if v.kind == tree.KIND_SUBTREE {
+        remove_path(repo, path)
+        return write_tree_side(handles, root_fd, git, git_lock, has_git, v.target, path)
+    }
+    remove_path(repo, path)
+    return write_path_task(
+        handles,
+        root_fd,
+        git,
+        git_lock,
+        has_git,
+        path,
+        v.kind,
+        v.target
+    )
+}
+
+fn materialize_conflict(
+    repo: layout.Repo,
+    handles: list[ref store.Handle],
+    root_fd: i32,
+    git: object.GitRepo,
+    git_lock: ref void,
+    has_git: bool,
+    path: bytes.Bytes,
+    target: objid.Id
+) bool = trust {
+    val c_opt = load_conflict(handles, target)
+    if c_opt is none {
+        return false
+    }
+    val c: mut ref conflict.Conflict = none
+    if c_opt is some cc {
+        c = cc
+    }
+    val success: mut bool = true
+    // Base sidecars.
+    val ri: mut usize = 0
+    for ri < @len(c.removes) {
+        val rv = @get(c.removes, ri)
+        if rv is some value {
+            val suffix: mut bytes.Bytes = bytes.bytes(c".base", 5)
+            if ri > 0 {
+                val s: ref u8 = @fmtalloc(".base{d}", {ri + 1})
+                suffix = bytes.from_cstr(s)
+            }
+            val sp: bytes.Bytes = suffix_path(path, suffix)
+            if !materialize_value(
+                repo,
+                handles,
+                root_fd,
+                git,
+                git_lock,
+                has_git,
+                sp,
+                value
+            ) {
+                success = false
+            }
+            files.free_buffer(sp)
+        }
+        ri++
+    }
+    // Add sidecars and the clean merged file.
+    val ai: mut usize = 0
+    for ai < @len(c.adds) {
+        val av = @get(c.adds, ai)
+        if av is some value {
+            val suffix: mut bytes.Bytes = bytes.empty()
+            if ai == 0 {
+                suffix = bytes.bytes(c".ours", 5)
+            } elif ai == 1 {
+                suffix = bytes.bytes(c".theirs", 7)
+            } else {
+                val s2: ref u8 = @fmtalloc(".theirs{d}", {ai + 1})
+                suffix = bytes.from_cstr(s2)
+            }
+            val sp2: bytes.Bytes = suffix_path(path, suffix)
+            if !materialize_value(
+                repo,
+                handles,
+                root_fd,
+                git,
+                git_lock,
+                has_git,
+                sp2,
+                value
+            ) {
+                success = false
+            }
+            files.free_buffer(sp2)
+        }
+        ai++
+    }
+    // The main path is the merged file with conflicts resolved to ours.
+    if @len(c.adds) == 0 {
+        remove_path(repo, path)
+    } else {
+        val ours = @get(c.adds, 0)
+        if ours is some ov {
+            if ov.kind == 0 {
+                remove_path(repo, path)
+            } elif ov.kind == tree.KIND_SUBTREE {
+                if !write_tree_side(
+                    handles,
+                    root_fd,
+                    git,
+                    git_lock,
+                    has_git,
+                    ov.target,
+                    path
+                ) {
+                    success = false
+                }
+            } else {
+                val merged_ok: mut bool = false
+                if @len(c.adds) == 2 && @len(c.removes) == 1 {
+                    val theirs = @get(c.adds, 1)
+                    val base = @get(c.removes, 0)
+                    if theirs is some tv {
+                        if base is some bv {
+                            if tv.kind != 0 && bv.kind != 0
+                            && tv.kind != tree.KIND_SUBTREE
+                            && bv.kind != tree.KIND_SUBTREE {
+                                val git_copy: mut object.GitRepo = git
+                                val merged = filemerge.merge_blobs(
+                                    handles,
+                                    @addr(git_copy),
+                                    has_git,
+                                    bv.target,
+                                    ov.target,
+                                    tv.target,
+                                    adjacent_config(repo)
+                                )
+                                if merged is some m {
+                                    val exec: bool = ov.kind == tree.KIND_EXECUTABLE
+                                    remove_path(repo, path)
+                                    merged_ok = write_bytes_path(root_fd, path, m.data, exec)
+                                    filemerge.free_edit(m)
+                                }
+                            }
+                        }
+                    }
+                }
+                if !merged_ok {
+                    if !write_path_task(
+                        handles,
+                        root_fd,
+                        git,
+                        git_lock,
+                        has_git,
+                        path,
+                        ov.kind,
+                        ov.target
+                    ) {
+                        success = false
+                    }
+                }
+            }
+        }
+    }
+    conflict.free_conflict(c)
+    return success
+}
+
+fn free_conflict_tasks(xs: list[ref ConflictTask]) void = trust {
+    for c in xs {
+        files.free_buffer(c.path)
+        free_id(c.target)
+        val cp: mut ref void = c as ref void
+        @free(cp)
+    }
+    @listfree(xs)
+}
+
+fn sidecar_collision(
+    handles: list[ref store.Handle],
+    old_tree: option[objid.Id],
+    conflicts: list[ref ConflictTask]
+) option[bytes.Bytes] = trust {
+    val tracked: list[ref treewalk.FlatEntry] = treewalk.flatten_or_empty(handles, old_tree)
+    val out: mut option[bytes.Bytes] = none
+    for ct in conflicts {
+        val suffixes: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+        @append(suffixes, bytes.bytes(c".base", 5))
+        @append(suffixes, bytes.bytes(c".ours", 5))
+        @append(suffixes, bytes.bytes(c".theirs", 7))
+        val n: mut usize = 2
+        for n <= 64 {
+            val b1: ref u8 = @fmtalloc(".base{d}", {n})
+            @append(suffixes, bytes.from_cstr(b1))
+            val b2: ref u8 = @fmtalloc(".theirs{d}", {n})
+            @append(suffixes, bytes.from_cstr(b2))
+            n++
+        }
+        for suffix in suffixes {
+            val full: bytes.Bytes = suffix_path(ct.path, suffix)
+            if treewalk.lookup(tracked, full) is some _ {
+                out = some bytes.Bytes.dup(full)
+            }
+            files.free_buffer(full)
+            if out is some _ {
+                break
+            }
+        }
+        @listfree(suffixes)
+        if out is some _ {
+            break
+        }
+    }
+    treewalk.free_flat(tracked)
+    return out
+}
+
 fn materialize_tree(
     repo: layout.Repo,
     handles: list[ref store.Handle],
     old_tree: option[objid.Id],
     new_root: objid.Id
 ) i32 = trust {
-    if !delete_stale(repo, handles, old_tree, some(new_root)) {
-        msg.error_prefix()
-        stdio.eprint("cannot remove files that are absent from the target tree\n", {})
-        return 1
-    }
-
     val root: str.StringView = layout.root_view(repo)
     val root_c: ref u8 = bytes.Bytes.to_cstr(bytes.from_cstr(root.ptr))
     val root_fd: i32 = openat(-100, root_c, o_directory() | o_cloexec(), 0)
@@ -728,17 +1235,52 @@ fn materialize_tree(
 
     val tasks: list[ref CheckoutTask] = lists.new[ref CheckoutTask]()
     val dirs: list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val conflicts: list[ref ConflictTask] = lists.new[ref ConflictTask]()
     val walk: mut CheckoutWalk = CheckoutWalk{
         handles: handles,
         tasks: tasks,
         dirs: dirs,
+        conflicts: conflicts,
         failed: false,
         error: bytes.empty()
     }
     walk_tree(walk, new_root, bytes.empty(), 0)
     if walk.failed {
         msg.error_prefix()
-        stdio.eprint("checkout tree validation failed\n", {})
+        if walk.error.len > 0 {
+            stdio.eprint(
+                "checkout tree validation failed at: {s}\n",
+                {str.view(walk.error.ptr, walk.error.len as i64)}
+            )
+        } else {
+            stdio.eprint("checkout tree validation failed\n", {})
+        }
+        close(root_fd)
+        return 1
+    }
+    val collision = sidecar_collision(handles, old_tree, conflicts)
+    if collision is some cpath {
+        msg.error_prefix()
+        stdio.eprint(
+            "conflict sidecar would overwrite a tracked path: {s}\n",
+            {str.view(cpath.ptr, cpath.len as i64)}
+        )
+        files.free_buffer(cpath)
+        close(root_fd)
+        return 1
+    }
+    // Remove sidecars from a previous materialization before writing new ones.
+    val old_flat: list[ref treewalk.FlatEntry] = treewalk.flatten_or_empty(handles, old_tree)
+    for oe in old_flat {
+        if oe.kind == tree.KIND_CONFLICT {
+            delete_sidecars(repo, oe.path)
+        }
+    }
+    treewalk.free_flat(old_flat)
+
+    if !delete_stale(repo, handles, old_tree, some(new_root)) {
+        msg.error_prefix()
+        stdio.eprint("cannot remove files that are absent from the target tree\n", {})
         close(root_fd)
         return 1
     }
@@ -849,6 +1391,24 @@ fn materialize_tree(
         j++
     }
 
+    for ct in conflicts {
+        if !materialize_conflict(
+            repo,
+            handles,
+            root_fd,
+            git_repo,
+            git_lock,
+            git_usable,
+            ct.path,
+            ct.target
+        ) {
+            had_failure = true
+            if failed_path.len == 0 {
+                failed_path = bytes.Bytes.dup(ct.path)
+            }
+        }
+    }
+    free_conflict_tasks(conflicts)
     if git_lock != none {
         thread.Mutex.free[allocators.HeapAllocator](ac, git_lock)
     }

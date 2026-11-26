@@ -1,0 +1,121 @@
+/// Repository-local configuration (`key = value` lines in `.veins/config`).
+///
+/// The file is intentionally simple so that local configuration can be read by
+/// every command without a dependency on a TOML parser. Values are returned as
+/// owned byte spans; callers release them with `bytes.free`-style helpers.
+
+val bytes  = use("bytes.sx")
+val str    = use("std/string")
+val layout = use("../store/layout.sx")
+val files  = use("../io/files.sx")
+
+fn trim(b: bytes.Bytes) bytes.Bytes = trust {
+    val start: mut usize = 0
+    val end: mut usize = b.len
+    for start < end {
+        val c: u8 = bytes.Bytes.at(b, start)
+        if c != 32 && c != 9 && c != 13 && c != 10 {
+            break
+        }
+        start++
+    }
+    for end > start {
+        val c2: u8 = bytes.Bytes.at(b, end - 1)
+        if c2 != 32 && c2 != 9 && c2 != 13 && c2 != 10 {
+            break
+        }
+        end--
+    }
+    return bytes.Bytes.slice(b, start, end)
+}
+
+fn strip_comment(b: bytes.Bytes) bytes.Bytes = trust {
+    val i: mut usize = 0
+    for i < b.len {
+        if bytes.Bytes.at(b, i) == 35 {
+            return trim(bytes.Bytes.slice(b, 0, i))
+        }
+        i++
+    }
+    return trim(b)
+}
+
+/// Look up one key. The result is owned by the caller.
+pub fn get(repo: layout.Repo, key: bytes.Bytes) option[bytes.Bytes] = trust {
+    val path: str.StringView = layout.config_path(repo)
+    val data_opt = files.read_all(path)
+    files.free_path(path)
+    val data: mut bytes.Bytes = bytes.empty()
+    match data_opt {
+        some d => {
+            data = d
+        }
+        none => {
+            return none
+        }
+    }
+    val pos: mut usize = 0
+    val start: mut usize = 0
+    for pos <= data.len {
+        val at_end: bool = pos == data.len
+        if at_end || bytes.Bytes.at(data, pos) == 10 {
+            val line: bytes.Bytes = trim(bytes.Bytes.slice(data, start, pos))
+            if line.len > 0 && bytes.Bytes.at(line, 0) != 35 {
+                val eq: mut i64 = -1
+                val i: mut usize = 0
+                for i < line.len {
+                    if bytes.Bytes.at(line, i) == 61 && eq < 0 {
+                        eq = i as i64
+                    }
+                    i++
+                }
+                if eq >= 0 {
+                    val k: bytes.Bytes = trim(bytes.Bytes.slice(line, 0, eq as usize))
+                    if bytes.Bytes.eql(k, key) {
+                        val v: bytes.Bytes = strip_comment(
+                            bytes.Bytes.slice(line, eq as usize + 1, line.len)
+                        )
+                        val out: bytes.Bytes = bytes.Bytes.dup(v)
+                        files.free_buffer(data)
+                        return some out
+                    }
+                }
+            }
+            start = pos + 1
+        }
+        pos++
+    }
+    files.free_buffer(data)
+    return none
+}
+
+pub fn free_value(v: bytes.Bytes) void = trust {
+    files.free_buffer(v)
+}
+
+fn is_true(v: bytes.Bytes) bool = trust {
+    return bytes.Bytes.eql(v, bytes.bytes(c"true", 4))
+    || bytes.Bytes.eql(v, bytes.bytes(c"1", 1))
+    || bytes.Bytes.eql(v, bytes.bytes(c"yes", 3))
+    || bytes.Bytes.eql(v, bytes.bytes(c"on", 2))
+}
+
+/// Read a boolean key. Missing values use `default`.
+pub fn get_bool(repo: layout.Repo, key: bytes.Bytes, default: bool) bool = trust {
+    val v = get(repo, key)
+    match v {
+        some value => {
+            val out: bool = is_true(value)
+            files.free_buffer(value)
+            return out
+        }
+        none => {
+            return default
+        }
+    }
+}
+
+/// Read a text key. The result is owned by the caller.
+pub fn get_text(repo: layout.Repo, key: bytes.Bytes) option[bytes.Bytes] = trust {
+    return get(repo, key)
+}

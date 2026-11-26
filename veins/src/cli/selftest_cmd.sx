@@ -28,6 +28,8 @@ val pack      = use("../store/pack.sx")
 val index     = use("../store/index.sx")
 val fsck      = use("../store/fsck.sx")
 val files     = use("../io/files.sx")
+val algebra   = use("../merge/algebra.sx")
+val filemerge = use("../merge/filemerge.sx")
 
 fn fill_pattern(p: ref u8, n: usize, seed: usize) void = trust {
     val i: mut usize = 0
@@ -151,6 +153,94 @@ fn fuzz_once(data: bytes.Bytes) void = trust {
             break
         }
     }
+}
+
+fn mkid(seed: u8) objid.Id = trust {
+    val p: ref u8 = @alloc(32) as ref u8
+    val i: mut usize = 0
+    for i < 32 {
+        @store8(@ptradd(p, i as i64), (seed + i) as u8)
+        i++
+    }
+    return objid.id(p)
+}
+
+fn test_algebra() void = trust {
+    val handles: list[ref store.Handle] = lists.new[ref store.Handle]()
+    val a: objid.Id = mkid(1)
+    val b: objid.Id = mkid(2)
+    val c: objid.Id = mkid(3)
+
+    val adds: mut list[ref conflict.ConflictValue] = lists.new[ref conflict.ConflictValue]()
+    val rems: mut list[ref conflict.ConflictValue] = lists.new[ref conflict.ConflictValue]()
+    @append(adds, conflict.value(tree.KIND_FILE, a))
+    @append(adds, conflict.value(tree.KIND_FILE, b))
+    @append(rems, conflict.value(tree.KIND_FILE, a))
+    val s1: algebra.Sum = algebra.simplify(handles, adds, rems)
+    assert @len(s1.adds) == 1
+    assert @len(s1.removes) == 0
+    algebra.free_sum(s1)
+
+    val adds2: mut list[ref conflict.ConflictValue] = lists.new[ref conflict.ConflictValue]()
+    val rems2: mut list[ref conflict.ConflictValue] = lists.new[ref conflict.ConflictValue]()
+    @append(adds2, conflict.value(tree.KIND_FILE, a))
+    @append(adds2, conflict.value(tree.KIND_FILE, a))
+    @append(rems2, conflict.value(tree.KIND_FILE, b))
+    val s2: algebra.Sum = algebra.simplify(handles, adds2, rems2)
+    val got = algebra.resolved(s2)
+    if got is some g {
+        assert objid.Id.eql(g.target, a)
+    } else {
+        assert false
+    }
+    algebra.free_sum(s2)
+
+    // Repeated cancellation and idempotence on a fixed shape.
+    val adds3: mut list[ref conflict.ConflictValue] = lists.new[ref conflict.ConflictValue]()
+    val rems3: mut list[ref conflict.ConflictValue] = lists.new[ref conflict.ConflictValue]()
+    @append(adds3, conflict.value(tree.KIND_FILE, a))
+    @append(adds3, conflict.value(tree.KIND_FILE, b))
+    @append(adds3, conflict.value(tree.KIND_FILE, c))
+    @append(adds3, conflict.value(tree.KIND_FILE, a))
+    @append(rems3, conflict.value(tree.KIND_FILE, b))
+    @append(rems3, conflict.value(tree.KIND_FILE, c))
+    @append(rems3, conflict.value(tree.KIND_FILE, a))
+    val sm: algebra.Sum = algebra.simplify(handles, adds3, rems3)
+    assert @len(sm.adds) == 1
+    assert @len(sm.removes) == 0
+    algebra.free_sum(sm)
+    @listfree(handles)
+
+    val ap: mut ref void = a.ptr as ref void
+    @free(ap)
+    val bp: mut ref void = b.ptr as ref void
+    @free(bp)
+    val cp: mut ref void = c.ptr as ref void
+    @free(cp)
+}
+
+fn test_file_merge() void = trust {
+    val base = filemerge.split_lines(bytes.bytes(c"a\nb\nc\n", 6))
+    val ours = filemerge.split_lines(bytes.bytes(c"A\nb\nc\n", 6))
+    val theirs = filemerge.split_lines(bytes.bytes(c"a\nb\nC\n", 6))
+    val r = filemerge.merge_lines(base, ours, theirs, false)
+    assert !r.conflicted
+    assert bytes.Bytes.eql(r.data, bytes.bytes(c"A\nb\nC\n", 6))
+    filemerge.free_edit(r)
+    @listfree(base)
+    @listfree(ours)
+    @listfree(theirs)
+
+    val base2 = filemerge.split_lines(bytes.bytes(c"a\nb\n", 4))
+    val ours2 = filemerge.split_lines(bytes.bytes(c"A\nb\n", 4))
+    val theirs2 = filemerge.split_lines(bytes.bytes(c"X\nb\n", 4))
+    val r2 = filemerge.merge_lines(base2, ours2, theirs2, false)
+    assert r2.conflicted
+    assert bytes.Bytes.eql(r2.data, bytes.bytes(c"A\nb\n", 4))
+    filemerge.free_edit(r2)
+    @listfree(base2)
+    @listfree(ours2)
+    @listfree(theirs2)
 }
 
 fn test_fuzz() void = trust {
@@ -523,6 +613,8 @@ pub fn run() i32 = trust {
     test_pack_layout()
     test_chunker()
     test_fuzz()
+    test_algebra()
+    test_file_merge()
 
     val path: ref u8 = @fmtalloc("/tmp/veins-selftest-{d}", {time.unix_now_micros()})
     val repo_r = layout.init(str.from_cstr(path))

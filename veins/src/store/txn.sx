@@ -380,6 +380,14 @@ pub fn add_known(tx: mut ref Txn, kind: u8, id: objid.Id, body: bytes.Bytes) obj
     return writer.add_known(tx.writer, kind, id, body)
 }
 
+pub fn enable_chunk_cache(tx: mut ref Txn) void = trust {
+    writer.enable_chunk_cache(tx.writer)
+}
+
+pub fn find_cached(tx: ref Txn, kind: u8, id: objid.Id) option[bytes.Bytes] = trust {
+    return writer.find_cached(tx.writer, kind, id)
+}
+
 fn host_from_env() bytes.Bytes = trust {
     val h = os.env(c"HOSTNAME")
     match h {

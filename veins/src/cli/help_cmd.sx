@@ -21,9 +21,14 @@ pub fn usage() void = trust {
     stdio.puts("  log          show commit history")
     stdio.puts("  show         show a commit and its diff")
     stdio.puts("  diff         show a unified diff")
+    stdio.puts("  merge        create a merge commit; never fails")
+    stdio.puts("  rebase       rewrite changes onto a new parent")
+    stdio.puts("  conflicts    list conflicted paths")
+    stdio.puts("  resolve      resolve a conflicted path")
     stdio.puts("  new          start a new change")
     stdio.puts("  bmk          manage named branch pointers")
     stdio.puts("  rm           untrack paths, keeping files on disk by default")
+    stdio.puts("  mv           move a tracked file and record the rename")
     stdio.puts("  ex           add paths or globs to .vnexclude")
     stdio.puts("  desc         set the working-copy commit message; alias: describe")
     stdio.puts("  go           describe and start a new change; alias: commit")
@@ -115,6 +120,41 @@ fn show_version() void = trust {
     stdio.puts("print version information")
 }
 
+fn show_merge() void = trust {
+    stdio.puts("usage: vn merge <rev>...")
+    stdio.puts("")
+    stdio.puts("create a merge commit from the working-copy commit and the revisions")
+    stdio.puts("the merge never fails; conflicts are stored as conflict values")
+}
+
+fn show_rebase() void = trust {
+    stdio.puts("usage: vn rebase -s <rev> -d <rev>")
+    stdio.puts("")
+    stdio.puts("rewrite the source change and its descendants onto the destination")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -s, -source <rev>         first change to rewrite")
+    stdio.puts("  -d, -destination <rev>    new parent")
+}
+
+fn show_conflicts() void = trust {
+    stdio.puts("usage: vn conflicts [-porcelain]")
+    stdio.puts("")
+    stdio.puts("list conflicted paths and, for text conflicts, conflicting line ranges")
+    stdio.puts("")
+    stdio.puts("porcelain columns (tab-separated):")
+    stdio.puts("  path, kind, base-ranges, ours-ranges, theirs-ranges")
+}
+
+fn show_resolve() void = trust {
+    stdio.puts("usage: vn resolve [-take ours|theirs|base] [-tool <cmd>] <path>...")
+    stdio.puts("       vn resolve -list")
+    stdio.puts("")
+    stdio.puts("resolve conflicted paths. Without -take, the current file content is")
+    stdio.puts("recorded as the resolution. -tool substitutes $BASE, $OURS, $THEIRS,")
+    stdio.puts("and $OUTPUT in the command.")
+}
+
 fn show_status() void = trust {
     stdio.puts("usage: vn stat")
     stdio.puts("")
@@ -192,6 +232,12 @@ fn show_new() void = trust {
     stdio.puts("usage: vn new [<rev>...]")
     stdio.puts("")
     stdio.puts("start a new empty change on top of the working copy or a revision")
+}
+
+fn show_mv() void = trust {
+    stdio.puts("usage: vn mv <from> <to>")
+    stdio.puts("")
+    stdio.puts("move a tracked file; the following snapshot records the rename")
 }
 
 fn show_rm() void = trust {
@@ -307,6 +353,22 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         show_diff()
         return 0
     }
+    if cmd_is(cmd, c"merge", 5) {
+        show_merge()
+        return 0
+    }
+    if cmd_is(cmd, c"rebase", 6) {
+        show_rebase()
+        return 0
+    }
+    if cmd_is(cmd, c"conflicts", 9) {
+        show_conflicts()
+        return 0
+    }
+    if cmd_is(cmd, c"resolve", 7) {
+        show_resolve()
+        return 0
+    }
     if cmd_is(cmd, c"bmk", 3) {
         show_bookmark()
         return 0
@@ -317,6 +379,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"rm", 2) {
         show_rm()
+        return 0
+    }
+    if cmd_is(cmd, c"mv", 2) {
+        show_mv()
         return 0
     }
     if cmd_is(cmd, c"ex", 2) {

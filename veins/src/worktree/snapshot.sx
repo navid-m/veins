@@ -28,6 +28,9 @@ val txn      = use("../store/txn.sx")
 val viewops  = use("../store/viewops.sx")
 val identity = use("../core/identity.sx")
 val gitmap   = use("../git/map.sx")
+val renamemod = use("../merge/rename.sx")
+val object   = use("../git/object.sx")
+val repoconfig = use("../core/repoconfig.sx")
 val view     = use("../object/view.sx")
 val files    = use("../io/files.sx")
 val native   = use("../io/native.sx")
@@ -460,6 +463,52 @@ fn sort_names(xs: mut list[ref u8]) void = trust {
     }
 }
 
+fn ends_with(name: bytes.Bytes, suffix: bytes.Bytes) bool = trust {
+    if name.len < suffix.len {
+        return false
+    }
+    return bytes.Bytes.eql(
+        bytes.Bytes.slice(name, name.len - suffix.len, name.len),
+        suffix
+    )
+}
+
+fn trailing_digits(name: bytes.Bytes) usize = trust {
+    val i: mut usize = name.len
+    for i > 0 {
+        val c: u8 = bytes.Bytes.at(name, i - 1)
+        if c < 48 || c > 57 {
+            break
+        }
+        i--
+    }
+    return name.len - i
+}
+
+fn sidecar_base(name: bytes.Bytes) option[bytes.Bytes] = trust {
+    if ends_with(name, bytes.bytes(c".base", 5)) && name.len > 5 {
+        return some bytes.Bytes.slice(name, 0, name.len - 5)
+    }
+    if ends_with(name, bytes.bytes(c".ours", 5)) && name.len > 5 {
+        return some bytes.Bytes.slice(name, 0, name.len - 5)
+    }
+    if ends_with(name, bytes.bytes(c".theirs", 7)) && name.len > 7 {
+        return some bytes.Bytes.slice(name, 0, name.len - 7)
+    }
+    val digits: usize = trailing_digits(name)
+    if digits > 0 {
+        val stem_end: usize = name.len - digits
+        if stem_end > 5 && ends_with(bytes.Bytes.slice(name, 0, stem_end), bytes.bytes(c".base", 5)) {
+            return some bytes.Bytes.slice(name, 0, stem_end - 5)
+        }
+        if stem_end > 7
+        && ends_with(bytes.Bytes.slice(name, 0, stem_end), bytes.bytes(c".theirs", 7)) {
+            return some bytes.Bytes.slice(name, 0, stem_end - 7)
+        }
+    }
+    return none
+}
+
 fn is_meta_name(name: bytes.Bytes) bool = trust {
     if bytes.Bytes.eql(name, bytes.bytes(c".veins", 6)) {
         return true
@@ -549,6 +598,20 @@ fn build_dir(
         if is_meta_name(name) {
             continue
         }
+        if have_old {
+            val base_opt = sidecar_base(name)
+            if base_opt is some base_name {
+                val bidx: i32 = treewalk.find_name(old, base_name)
+                if bidx >= 0 {
+                    val be = @get(old.entries, bidx as usize)
+                    if be is some bee {
+                        if bee.kind == tree.KIND_CONFLICT {
+                            continue
+                        }
+                    }
+                }
+            }
+        }
         val path: bytes.Bytes = join_path(rel, name)
         val fs_path: str.StringView = files.join(dir, str.from_cstr(name_c))
         val stat_opt = stat.read(fs_path)
@@ -582,6 +645,23 @@ fn build_dir(
         val old_idx: mut i32 = -1
         if have_old {
             old_idx = treewalk.find_name(old, name)
+        }
+        if old_idx >= 0 {
+            val oe = @get(old.entries, old_idx as usize)
+            if oe is some olde {
+                if olde.kind == tree.KIND_CONFLICT {
+                    @append(
+                        entries,
+                        tree.entry(
+                            bytes.Bytes.dup(name),
+                            tree.KIND_CONFLICT,
+                            copy_id(olde.target)
+                        )
+                    )
+                    files.free_buffer(path)
+                    continue
+                }
+            }
         }
         if ignored && old_idx < 0 {
             files.free_buffer(path)
@@ -730,6 +810,19 @@ fn empty_tree_id(tx: mut ref txn.Txn) objid.Id = trust {
 
 fn remove_wc_head(v: mut ref view.View, id: objid.Id) void = trust {
     viewops.remove_head(v, id)
+}
+
+fn similar_pct(repo: layout.Repo) i32 = trust {
+    val v = repoconfig.get(repo, bytes.bytes(c"rename.autodetect", 17))
+    if v is some value {
+        val off: bool = bytes.Bytes.eql(value, bytes.bytes(c"off", 3))
+        files.free_buffer(value)
+        if off {
+            return 0
+        }
+        return 60
+    }
+    return 60
 }
 
 /// Snapshot the working tree into `@`. Returns 0 on success.
@@ -921,7 +1014,40 @@ pub fn run(repo: layout.Repo) i32 = trust {
         random.random_bytes(cid as ref void, 16)
         change_id = objid.change_id(cid)
     }
-    val renames: list[ref commit.Rename] = lists.new[ref commit.Rename]()
+    val renames: mut list[ref commit.Rename] = lists.new[ref commit.Rename]()
+    if c != none {
+        for r in c.renames {
+            @append(
+                renames,
+                commit.new_rename(
+                    r.parent_index,
+                    r.kind,
+                    bytes.Bytes.dup(r.from_path),
+                    bytes.Bytes.dup(r.to_path)
+                )
+            )
+        }
+    }
+    if old_tree is some old_for_rename {
+        if !objid.Id.eql(old_for_rename, new_root) {
+            val gitfake: mut object.GitRepo = @zeroed
+            val detected = renamemod.detect_tx(
+                st.handles,
+                @addr(gitfake),
+                false,
+                some old_for_rename,
+                some new_root,
+                similar_pct(repo),
+                0,
+                tx
+            )
+            for r in detected {
+                @append(renames, r)
+            }
+            @listfree(detected)
+        }
+    }
+    renamemod.sort_renames(renames)
     val extra: list[ref prim.KeyValue] = lists.new[ref prim.KeyValue]()
     val nc: mut ref commit.Commit = @alloc(@sizeof(commit.Commit)) as ref commit.Commit
     nc.version = 1
@@ -937,6 +1063,18 @@ pub fn run(repo: layout.Repo) i32 = trust {
     val encoded: bytes.Bytes = commit.encode(nc)
     val new_commit: objid.Id = txn.add_object(tx, types.COMMIT, encoded)
     @listfree(nc.parents)
+    for r in nc.renames {
+        if r.from_path.ptr != none {
+            val fp: mut ref void = r.from_path.ptr as ref void
+            @free(fp)
+        }
+        if r.to_path.ptr != none {
+            val tp: mut ref void = r.to_path.ptr as ref void
+            @free(tp)
+        }
+        val rp: mut ref void = r as ref void
+        @free(rp)
+    }
     @listfree(nc.renames)
     @listfree(nc.extra)
     @free(nc as ref void)

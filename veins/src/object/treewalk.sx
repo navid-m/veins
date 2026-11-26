@@ -8,6 +8,7 @@ val tree  = use("../object/tree.sx")
 val read  = use("../store/state.sx")
 val store = use("../store/store.sx")
 val files = use("../io/files.sx")
+val txnmod = use("../store/txn.sx")
 
 pub val KIND_MISSING: u8 = 0
 
@@ -23,8 +24,23 @@ fn copy_id(id: objid.Id) objid.Id = trust {
     return objid.id(out)
 }
 
-pub fn read_tree(handles: list[ref store.Handle], id: objid.Id) option[ref tree.Tree] = trust {
-    val body_opt = read.read_body(handles, id, types.TREE)
+fn read_tree_inner(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) option[ref tree.Tree] = trust {
+    val body_opt: mut option[bytes.Bytes] = read.read_body(handles, id, types.TREE)
+    if use_cache {
+        val cached = txnmod.find_cached(tx, types.TREE, id)
+        if cached is some cb {
+            val owned: bytes.Bytes = bytes.Bytes.dup(cb)
+            if body_opt is some old {
+                files.free_buffer(old)
+            }
+            body_opt = some owned
+        }
+    }
     val body: mut bytes.Bytes = bytes.empty()
     match body_opt {
         some b => {
@@ -45,6 +61,18 @@ pub fn read_tree(handles: list[ref store.Handle], id: objid.Id) option[ref tree.
             return none
         }
     }
+}
+
+pub fn read_tree(handles: list[ref store.Handle], id: objid.Id) option[ref tree.Tree] = trust {
+    return read_tree_inner(handles, id, false, none)
+}
+
+pub fn read_tree_tx(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    tx: ref txnmod.Txn
+) option[ref tree.Tree] = trust {
+    return read_tree_inner(handles, id, true, tx)
 }
 
 pub fn find_name(t: ref tree.Tree, name: bytes.Bytes) i32 = trust {
@@ -97,12 +125,14 @@ fn flatten_into(
     tree_id: objid.Id,
     prefix: bytes.Bytes,
     out: mut list[ref FlatEntry],
-    depth: usize
+    depth: usize,
+    use_cache: bool,
+    tx: ref txnmod.Txn
 ) bool = trust {
     if depth > 4096 {
         return false
     }
-    val t_opt = read_tree(handles, tree_id)
+    val t_opt = read_tree_inner(handles, tree_id, use_cache, tx)
     val t: mut ref tree.Tree = none
     match t_opt {
         some x => {
@@ -116,7 +146,7 @@ fn flatten_into(
     for e in t.entries {
         val path: bytes.Bytes = join_path(prefix, e.name)
         if e.kind == tree.KIND_SUBTREE {
-            if !flatten_into(handles, e.target, path, out, depth + 1) {
+            if !flatten_into(handles, e.target, path, out, depth + 1, use_cache, tx) {
                 files.free_buffer(path)
                 good = false
                 break
@@ -195,14 +225,31 @@ pub fn sort_flat(xs: mut list[ref FlatEntry]) void = trust {
 }
 
 /// Flatten a tree into path entries sorted by full path.
-pub fn flatten(handles: list[ref store.Handle], tree_id: objid.Id) list[ref FlatEntry] = trust {
+fn flatten_inner(
+    handles: list[ref store.Handle],
+    tree_id: objid.Id,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) list[ref FlatEntry] = trust {
     val out: mut list[ref FlatEntry] = lists.new[ref FlatEntry]()
-    if !flatten_into(handles, tree_id, bytes.empty(), out, 0) {
+    if !flatten_into(handles, tree_id, bytes.empty(), out, 0, use_cache, tx) {
         // Return what was collected; callers treat a short list as an error
         // through `tree_conflicted` / direct read failures.
     }
     sort_flat(out)
     return out
+}
+
+pub fn flatten(handles: list[ref store.Handle], tree_id: objid.Id) list[ref FlatEntry] = trust {
+    return flatten_inner(handles, tree_id, false, none)
+}
+
+pub fn flatten_tx(
+    handles: list[ref store.Handle],
+    tree_id: objid.Id,
+    tx: ref txnmod.Txn
+) list[ref FlatEntry] = trust {
+    return flatten_inner(handles, tree_id, true, tx)
 }
 
 pub fn flatten_or_empty(
@@ -211,6 +258,17 @@ pub fn flatten_or_empty(
 ) list[ref FlatEntry] = trust {
     if tree is some id {
         return flatten(handles, id)
+    }
+    return lists.new[ref FlatEntry]()
+}
+
+pub fn flatten_or_empty_tx(
+    handles: list[ref store.Handle],
+    tree: option[objid.Id],
+    tx: ref txnmod.Txn
+) list[ref FlatEntry] = trust {
+    if tree is some id {
+        return flatten_tx(handles, id, tx)
     }
     return lists.new[ref FlatEntry]()
 }

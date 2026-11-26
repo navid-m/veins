@@ -1,0 +1,136 @@
+/// `vn mv`: move a tracked file. The following snapshot records the rename.
+
+val str      = use("std/string")
+val stdio    = use("std/stdio")
+val msg      = use("../core/msg.sx")
+val bytes    = use("../core/bytes.sx")
+val layout   = use("../store/layout.sx")
+val files    = use("../io/files.sx")
+val stat     = use("../io/stat.sx")
+val pathspec = use("../worktree/pathspec.sx")
+val snapshot = use("../worktree/snapshot.sx")
+
+fn normalize(repo: layout.Repo, arg: bytes.Bytes) option[bytes.Bytes] = trust {
+    val cwd_opt = pathspec.cwd_relative(repo.root)
+    val cwd: mut bytes.Bytes = bytes.empty()
+    if cwd_opt is some c {
+        cwd = c
+    }
+    val norm = pathspec.normalize(repo.root, cwd, arg)
+    if cwd_opt is some c2 {
+        files.free_buffer(c2)
+    }
+    return norm
+}
+
+fn parent_of(path: bytes.Bytes) bytes.Bytes = trust {
+    val i: mut usize = path.len
+    for i > 0 {
+        if bytes.Bytes.at(path, i - 1) == 47 {
+            return bytes.Bytes.slice(path, 0, i - 1)
+        }
+        i--
+    }
+    return bytes.empty()
+}
+
+pub fn run(repo: layout.Repo, args: list[bytes.Bytes]) i32 = trust {
+    val snap: i32 = snapshot.run(repo)
+    if snap != 0 {
+        return snap
+    }
+    if @len(args) != 2 {
+        msg.error_prefix()
+        stdio.eprint("mv requires a source and a destination\n", {})
+        return 1
+    }
+    val src_o = @get(args, 0)
+    val dst_o = @get(args, 1)
+    val src_arg: mut bytes.Bytes = bytes.empty()
+    val dst_arg: mut bytes.Bytes = bytes.empty()
+    if src_o is some s {
+        src_arg = s
+    }
+    if dst_o is some d {
+        dst_arg = d
+    }
+    val src_n = normalize(repo, src_arg)
+    val dst_n = normalize(repo, dst_arg)
+    if src_n is none {
+        msg.error_prefix()
+        stdio.eprint("invalid path\n", {})
+        return 1
+    }
+    if dst_n is none {
+        msg.error_prefix()
+        stdio.eprint("invalid path\n", {})
+        return 1
+    }
+    val src: mut bytes.Bytes = bytes.empty()
+    val dst: mut bytes.Bytes = bytes.empty()
+    if src_n is some s2 {
+        src = s2
+    }
+    if dst_n is some d2 {
+        dst = d2
+    }
+    val src_abs: str.StringView = files.join3(
+        layout.root_view(repo),
+        str.from_cstr(c""),
+        files.to_view(src)
+    )
+    val dst_abs: str.StringView = files.join3(
+        layout.root_view(repo),
+        str.from_cstr(c""),
+        files.to_view(dst)
+    )
+    val src_info = stat.read(src_abs)
+    if src_info is none {
+        msg.error_prefix()
+        stdio.eprint(
+            "not a tracked path: {s}\n",
+            {str.view(src.ptr, src.len as i64)}
+        )
+        files.free_path(src_abs)
+        files.free_path(dst_abs)
+        files.free_buffer(src)
+        files.free_buffer(dst)
+        return 1
+    }
+    val dst_info = stat.read(dst_abs)
+    if dst_info is some di {
+        if di.kind != stat.KIND_MISSING {
+            msg.error_prefix()
+            stdio.eprint(
+                "destination already exists: {s}\n",
+                {str.view(dst.ptr, dst.len as i64)}
+            )
+            files.free_path(src_abs)
+            files.free_path(dst_abs)
+            files.free_buffer(src)
+            files.free_buffer(dst)
+            return 1
+        }
+    }
+    val parent: bytes.Bytes = parent_of(dst)
+    if parent.len > 0 {
+        val parent_abs: str.StringView = files.join3(
+            layout.root_view(repo),
+            str.from_cstr(c""),
+            files.to_view(parent)
+        )
+        val _ = files.mkdir_all(parent_abs)
+        files.free_path(parent_abs)
+    }
+    val moved: bool = files.rename_path(src_abs, dst_abs)
+    files.free_path(src_abs)
+    files.free_path(dst_abs)
+    files.free_buffer(src)
+    files.free_buffer(dst)
+    if !moved {
+        msg.error_prefix()
+        stdio.eprint("cannot move path\n", {})
+        return 1
+    }
+    return snapshot.run(repo)
+}

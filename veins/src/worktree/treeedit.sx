@@ -1,0 +1,151 @@
+/// Small helper for replacing or deleting one path in a tree.
+
+val bytes    = use("../core/bytes.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val tree     = use("../object/tree.sx")
+val treewalk = use("../object/treewalk.sx")
+val store    = use("../store/store.sx")
+val txnmod   = use("../store/txn.sx")
+
+fn split(path: bytes.Bytes) usize = trust {
+    val i: mut usize = 0
+    for i < path.len && bytes.Bytes.at(path, i) != 47 {
+        i++
+    }
+    return i
+}
+
+fn empty_tree(tx: mut ref txnmod.Txn) objid.Id = trust {
+    val entries: list[ref tree.TreeEntry] = lists.new[ref tree.TreeEntry]()
+    val encoded = tree.encode(entries)
+    val body: mut bytes.Bytes = bytes.empty()
+    match encoded {
+        ok b => {
+            body = b
+        }
+        err _ => {
+            return objid.id(none)
+        }
+    }
+    val id: objid.Id = txnmod.add_object(tx, types.TREE, body)
+    @listfree(entries)
+    return id
+}
+
+fn tree_is_empty(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    tx: ref txnmod.Txn
+) bool = trust {
+    val t_opt = treewalk.read_tree_tx(handles, id, tx)
+    if t_opt is some t {
+        val empty: bool = @len(t.entries) == 0
+        tree.free_tree(t)
+        return empty
+    }
+    return true
+}
+
+fn edit_into(
+    tx: mut ref txnmod.Txn,
+    handles: list[ref store.Handle],
+    tree_id: objid.Id,
+    path: bytes.Bytes,
+    present: bool,
+    kind: u8,
+    target: objid.Id
+) objid.Id = trust {
+    val t_opt = treewalk.read_tree(handles, tree_id)
+    if t_opt is none {
+        return objid.id(none)
+    }
+    val t: mut ref tree.Tree = none
+    if t_opt is some tt {
+        t = tt
+    }
+    val cut: usize = split(path)
+    val name: bytes.Bytes = bytes.Bytes.slice(path, 0, cut)
+    val out: mut list[ref tree.TreeEntry] = lists.new[ref tree.TreeEntry]()
+    val found: mut bool = false
+    for e in t.entries {
+        if bytes.Bytes.eql(e.name, name) {
+            found = true
+            if cut == path.len {
+                if present {
+                    @append(out, tree.entry(e.name, kind, target))
+                }
+            } elif e.kind == tree.KIND_SUBTREE {
+                val rest: bytes.Bytes = bytes.Bytes.slice(path, cut + 1, path.len)
+                val child: objid.Id = edit_into(
+                    tx,
+                    handles,
+                    e.target,
+                    rest,
+                    present,
+                    kind,
+                    target
+                )
+                if !objid.Id.is_none(child) && !tree_is_empty(handles, child, tx) {
+                    @append(out, tree.entry(e.name, tree.KIND_SUBTREE, child))
+                }
+            } else {
+                @append(out, tree.entry(e.name, e.kind, e.target))
+            }
+        } else {
+            @append(out, tree.entry(e.name, e.kind, e.target))
+        }
+    }
+    if !found && cut == path.len && present {
+        @append(out, tree.entry(bytes.Bytes.dup(name), kind, target))
+    }
+    val encoded = tree.encode(out)
+    val body: mut bytes.Bytes = bytes.empty()
+    match encoded {
+        ok b => {
+            body = b
+        }
+        err _ => {
+            for e in out {
+                val ep: mut ref void = e as ref void
+                @free(ep)
+            }
+            @listfree(out)
+            tree.free_tree(t)
+            return objid.id(none)
+        }
+    }
+    val id: objid.Id = txnmod.add_object(tx, types.TREE, body)
+    for e in out {
+        val ep: mut ref void = e as ref void
+        @free(ep)
+    }
+    @listfree(out)
+    tree.free_tree(t)
+    return id
+}
+
+
+/// Replace one entry. The returned ID is a new tree object.
+pub fn replace(
+    tx: mut ref txnmod.Txn,
+    handles: list[ref store.Handle],
+    root: objid.Id,
+    path: bytes.Bytes,
+    present: bool,
+    kind: u8,
+    target: objid.Id
+) option[objid.Id] = trust {
+    val id: objid.Id = edit_into(tx, handles, root, path, present, kind, target)
+    if objid.Id.is_none(id) {
+        return none
+    }
+    if tree_is_empty(handles, id, tx) {
+        val empty: objid.Id = empty_tree(tx)
+        val ip: mut ref void = id.ptr as ref void
+        @free(ip)
+        return some empty
+    }
+    return some id
+}

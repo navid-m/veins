@@ -1,0 +1,259 @@
+/// Conflict algebra: flattening, cancellation, and resolution of signed terms.
+///
+/// A sum is represented as an `adds` list of `n+1` terms and a `removes` list
+/// of `n` terms. `simplify` consumes its inputs and returns a simplified sum.
+
+val bytes    = use("../core/bytes.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val conflict = use("../object/conflict.sx")
+val tree     = use("../object/tree.sx")
+val state    = use("../store/state.sx")
+val store    = use("../store/store.sx")
+val files    = use("../io/files.sx")
+val txnmod   = use("../store/txn.sx")
+
+pub type Sum = {
+    adds: mut list[ref conflict.ConflictValue]
+    removes: mut list[ref conflict.ConflictValue]
+}
+
+pub fn empty() Sum = {
+    return Sum{
+        adds: lists.new[ref conflict.ConflictValue](),
+        removes: lists.new[ref conflict.ConflictValue]()
+    }
+}
+
+pub fn free_value(v: ref conflict.ConflictValue) void = trust {
+    @free(v as ref void)
+}
+
+pub fn free_values(xs: list[ref conflict.ConflictValue]) void = trust {
+    for v in xs {
+        free_value(v)
+    }
+    @listfree(xs)
+}
+
+pub fn free_sum(s: Sum) void = trust {
+    free_values(s.adds)
+    free_values(s.removes)
+}
+
+pub fn sum_is_unresolved(s: Sum) bool = {
+    if @len(s.removes) == 0 {
+        return false
+    }
+    if @len(s.adds) <= 1 {
+        return false
+    }
+    val first = @get(s.adds, 0)
+    if first is some f {
+        for x in s.adds {
+            if !conflict.ConflictValue.eql(f, x) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+/// The resolved value when the sum has one distinct add. Borrows the term.
+pub fn resolved(s: Sum) option[ref conflict.ConflictValue] = {
+    if @len(s.adds) == 0 {
+        return none
+    }
+    val first = @get(s.adds, 0)
+    if first is some f {
+        for x in s.adds {
+            if !conflict.ConflictValue.eql(f, x) {
+                return none
+            }
+        }
+        return some f
+    }
+    return none
+}
+
+fn load_conflict(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) option[ref conflict.Conflict] = trust {
+    val body: mut bytes.Bytes = bytes.empty()
+    if use_cache {
+        val cached = txnmod.find_cached(tx, types.CONFLICT, id)
+        if cached is some cb {
+            body = bytes.Bytes.dup(cb)
+        }
+    }
+    if body.ptr == none {
+        val body_opt = state.read_body(handles, id, types.CONFLICT)
+        match body_opt {
+            some b => {
+                body = b
+            }
+            none => {
+                return none
+            }
+        }
+    }
+    val decoded = conflict.decode(body)
+    val out: mut option[ref conflict.Conflict] = none
+    match decoded {
+        ok c => {
+            out = some c
+        }
+        err _ => {
+        }
+    }
+    if out is none {
+        files.free_buffer(body)
+    }
+    return out
+}
+
+fn flatten_into(
+    handles: list[ref store.Handle],
+    vals: list[ref conflict.ConflictValue],
+    positive: bool,
+    adds: mut list[ref conflict.ConflictValue],
+    removes: mut list[ref conflict.ConflictValue],
+    depth: usize,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) void = trust {
+    for v in vals {
+        if v.kind == tree.KIND_CONFLICT && depth < 64 {
+            val c_opt = load_conflict(handles, v.target, use_cache, tx)
+            if c_opt is some c {
+                flatten_into(handles, c.adds, positive, adds, removes, depth + 1, use_cache, tx)
+                flatten_into(handles, c.removes, !positive, adds, removes, depth + 1, use_cache, tx)
+                // The child lists were consumed by flatten_into; only the
+                // conflict struct itself remains owned here.
+                @free(c as ref void)
+                free_value(v)
+                continue
+            }
+        }
+        if positive {
+            @append(adds, v)
+        } else {
+            @append(removes, v)
+        }
+    }
+    @listfree(vals)
+}
+
+fn find_cancel(adds: list[ref conflict.ConflictValue], used: ref u8, v: ref conflict.ConflictValue) i32 = trust {
+    val i: mut usize = 0
+    for i < @len(adds) {
+        val used_flag: u8 = @load8(@ptradd(used, i as i64))
+        if used_flag == 0 {
+            val a = @get(adds, i)
+            if a is some av {
+                if conflict.ConflictValue.eql(av, v) {
+                    return i as i32
+                }
+            }
+        }
+        i++
+    }
+    return -1
+}
+
+fn used_at(used: ref u8, i: usize) bool = trust {
+    return @load8(@ptradd(used, i as i64)) != 0
+}
+
+fn set_used(used: ref u8, i: usize) void = trust {
+    @store8(@ptradd(used, i as i64), 1)
+}
+
+/// Flatten, cancel, and compact. The input lists and terms are consumed.
+fn simplify_inner(
+    handles: list[ref store.Handle],
+    adds_in: list[ref conflict.ConflictValue],
+    removes_in: list[ref conflict.ConflictValue],
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) Sum = trust {
+    val flat: mut Sum = empty()
+    flatten_into(handles, adds_in, true, flat.adds, flat.removes, 0, use_cache, tx)
+    flatten_into(handles, removes_in, false, flat.adds, flat.removes, 0, use_cache, tx)
+
+    val n_adds: usize = @len(flat.adds)
+    val used: ref u8 = @alloc(n_adds + 1) as ref u8
+    @memset(used as ref void, 0, n_adds + 1)
+    val rem_used: ref u8 = @alloc(@len(flat.removes) + 1) as ref u8
+    @memset(rem_used as ref void, 0, @len(flat.removes) + 1)
+
+    val r: mut usize = 0
+    for r < @len(flat.removes) {
+        val rv = @get(flat.removes, r)
+        if rv is some value {
+            val idx: i32 = find_cancel(flat.adds, used, value)
+            if idx >= 0 {
+                set_used(used, idx as usize)
+                @store8(@ptradd(rem_used, r as i64), 1)
+            }
+        }
+        r++
+    }
+
+    val out: mut Sum = empty()
+    val a: mut usize = 0
+    for a < @len(flat.adds) {
+        val av = @get(flat.adds, a)
+        if av is some value {
+            if used_at(used, a) {
+                free_value(value)
+            } else {
+                @append(out.adds, value)
+            }
+        }
+        a++
+    }
+    val rr: mut usize = 0
+    for rr < @len(flat.removes) {
+        val rv = @get(flat.removes, rr)
+        if rv is some value {
+            if used_at(rem_used, rr) {
+                free_value(value)
+            } else {
+                @append(out.removes, value)
+            }
+        }
+        rr++
+    }
+    @free(used as ref void)
+    @free(rem_used as ref void)
+    @listfree(flat.adds)
+    @listfree(flat.removes)
+    return out
+}
+
+pub fn simplify(
+    handles: list[ref store.Handle],
+    adds_in: list[ref conflict.ConflictValue],
+    removes_in: list[ref conflict.ConflictValue]
+) Sum = trust {
+    return simplify_inner(handles, adds_in, removes_in, false, none)
+}
+
+pub fn simplify_tx(
+    handles: list[ref store.Handle],
+    adds_in: list[ref conflict.ConflictValue],
+    removes_in: list[ref conflict.ConflictValue],
+    tx: ref txnmod.Txn
+) Sum = trust {
+    return simplify_inner(handles, adds_in, removes_in, true, tx)
+}
+
+/// Encode a simplified, unresolved sum as a conflict object body.
+pub fn conflict_body(s: Sum) bytes.Bytes = {
+    return conflict.encode(s.adds, s.removes)
+}

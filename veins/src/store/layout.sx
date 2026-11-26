@@ -107,6 +107,10 @@ pub fn working_copy_dir(r: Repo) str.StringView = {
     return files.join(root_view(r), ".veins/working-copy")
 }
 
+pub fn resolutions_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".veins/resolutions")
+}
+
 pub fn config_path(r: Repo) str.StringView = {
     return files.join(root_view(r), ".veins/config")
 }

@@ -1,0 +1,72 @@
+/// Resolution memory (`.veins/resolutions/`).
+///
+/// The key is BLAKE3 of the simplified conflict object body. The value is the
+/// resolved blob ID, stored as hex text. Only exact conflict matches are reused.
+
+val str    = use("std/string")
+val bytes  = use("../core/bytes.sx")
+val objid  = use("../object/id.sx")
+val b3     = use("../crypto/blake3.sx")
+val layout = use("../store/layout.sx")
+val files  = use("../io/files.sx")
+
+fn key_hex(body: bytes.Bytes) ref u8 = trust {
+    val digest: ref u8 = @alloc(32) as ref u8
+    b3.hash(body.ptr, body.len, digest)
+    val out: ref u8 = @alloc(65) as ref u8
+    objid.hex_encode(digest, 32, out)
+    @store8(@ptradd(out, 64), 0)
+    @free(digest as ref void)
+    return out
+}
+
+fn key_path(repo: layout.Repo, key: ref u8) str.StringView = trust {
+    val dir: str.StringView = layout.resolutions_dir(repo)
+    val path: str.StringView = files.join(dir, str.from_cstr(key))
+    files.free_path(dir)
+    return path
+}
+
+/// Look up the recorded resolution for a conflict body.
+pub fn lookup(repo: layout.Repo, body: bytes.Bytes) option[objid.Id] = trust {
+    val key: ref u8 = key_hex(body)
+    val path: str.StringView = key_path(repo, key)
+    val data_opt = files.read_all(path)
+    files.free_path(path)
+    @free(key as ref void)
+    val data: mut bytes.Bytes = bytes.empty()
+    match data_opt {
+        some d => {
+            data = d
+        }
+        none => {
+            return none
+        }
+    }
+    val result: mut option[objid.Id] = none
+    if data.len >= 64 {
+        val raw: ref u8 = @alloc(32) as ref u8
+        if objid.hex_decode(data.ptr, 32, raw) {
+            result = some objid.id(raw)
+        } else {
+            @free(raw as ref void)
+        }
+    }
+    files.free_buffer(data)
+    return result
+}
+
+/// Record that the conflict with `body` resolves to `blob`.
+pub fn record(repo: layout.Repo, body: bytes.Bytes, blob: objid.Id) bool = trust {
+    if blob.ptr == none {
+        return false
+    }
+    val key: ref u8 = key_hex(body)
+    val path: str.StringView = key_path(repo, key)
+    val hex: ref u8 = objid.Id.hex(blob)
+    val wrote: bool = files.write_all(path, bytes.bytes(hex, 64))
+    @free(hex as ref void)
+    files.free_path(path)
+    @free(key as ref void)
+    return wrote
+}

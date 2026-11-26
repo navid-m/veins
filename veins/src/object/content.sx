@@ -10,6 +10,23 @@ val store  = use("../store/store.sx")
 val files  = use("../io/files.sx")
 val lazy   = use("../git/lazy.sx")
 val object = use("../git/object.sx")
+val txnmod = use("../store/txn.sx")
+
+fn read_body_any(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    expected: u8,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) option[bytes.Bytes] = trust {
+    if use_cache {
+        val cached = txnmod.find_cached(tx, expected, id)
+        if cached is some b {
+            return some bytes.Bytes.dup(b)
+        }
+    }
+    return state.read_body(handles, id, expected)
+}
 
 fn append_blob(
     handles: list[ref store.Handle],
@@ -17,7 +34,9 @@ fn append_blob(
     id: objid.Id,
     depth: usize,
     git: object.GitRepo,
-    has_git: bool
+    has_git: bool,
+    use_cache: bool,
+    tx: ref txnmod.Txn
 ) bool = trust {
     if depth > 64 {
         return false
@@ -42,7 +61,7 @@ fn append_blob(
             }
         }
     }
-    val body_opt = state.read_body(handles, id, types.BLOB)
+    val body_opt = read_body_any(handles, id, types.BLOB, use_cache, tx)
     val body: mut bytes.Bytes = bytes.empty()
     match body_opt {
         some b => {
@@ -68,7 +87,7 @@ fn append_blob(
         buf.Buf.put_bytes(out, b.data)
     } elif b.form == blob.FORM_LEAF {
         for e in b.entries {
-            val chunk_opt = state.read_body(handles, e.id, types.CHUNK)
+            val chunk_opt = read_body_any(handles, e.id, types.CHUNK, use_cache, tx)
             match chunk_opt {
                 some chunk => {
                     buf.Buf.put_bytes(out, chunk)
@@ -84,7 +103,7 @@ fn append_blob(
         }
     } else {
         for e in b.entries {
-            if !append_blob(handles, out, e.id, depth + 1, git, has_git) {
+            if !append_blob(handles, out, e.id, depth + 1, git, has_git, use_cache, tx) {
                 good = false
                 break
             }
@@ -96,18 +115,39 @@ fn append_blob(
 }
 
 /// Read the full content of a blob. The returned bytes are owned by the caller.
-pub fn read_blob(
+fn read_blob_inner(
     handles: list[ref store.Handle],
     id: objid.Id,
     git: object.GitRepo,
-    has_git: bool
+    has_git: bool,
+    use_cache: bool,
+    tx: ref txnmod.Txn
 ) option[bytes.Bytes] = trust {
     val out: mut buf.Buf = buf.new(4096)
-    val good: bool = append_blob(handles, out, id, 0, git, has_git)
+    val good: bool = append_blob(handles, out, id, 0, git, has_git, use_cache, tx)
     val result: mut option[bytes.Bytes] = none
     if good {
         result = some(bytes.Bytes.dup(buf.Buf.view(out)))
     }
     buf.Buf.free(out)
     return result
+}
+
+pub fn read_blob(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    git: object.GitRepo,
+    has_git: bool
+) option[bytes.Bytes] = trust {
+    return read_blob_inner(handles, id, git, has_git, false, none)
+}
+
+pub fn read_blob_tx(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    git: object.GitRepo,
+    has_git: bool,
+    tx: ref txnmod.Txn
+) option[bytes.Bytes] = trust {
+    return read_blob_inner(handles, id, git, has_git, true, tx)
 }

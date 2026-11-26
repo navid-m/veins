@@ -1,0 +1,735 @@
+/// Rename detection and rename maps used by the merge engine.
+///
+/// Recorded renames (`renames_state = 1`) are authoritative. Imported commits
+/// use heuristics: exact content matches first, then a similarity score based
+/// on chunk IDs for large blobs and lines for small ones.
+
+val bytes    = use("../core/bytes.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val commit   = use("../object/commit.sx")
+val tree     = use("../object/tree.sx")
+val treewalk = use("../object/treewalk.sx")
+val blob     = use("../object/blob.sx")
+val content  = use("../object/content.sx")
+val graph    = use("../object/graph.sx")
+val store    = use("../store/store.sx")
+val state    = use("../store/state.sx")
+val object   = use("../git/object.sx")
+val files    = use("../io/files.sx")
+val txnmod   = use("../store/txn.sx")
+
+pub type Entry = {
+    from: mut bytes.Bytes
+    to: mut bytes.Bytes
+}
+
+pub type RenameMap = {
+    entries: mut list[ref Entry]
+}
+
+pub fn empty() RenameMap = {
+    return RenameMap{entries: lists.new[ref Entry]()}
+}
+
+fn new_entry(from: bytes.Bytes, to: bytes.Bytes) ref Entry = {
+    val e: mut ref Entry = @alloc(@sizeof(Entry)) as ref Entry
+    e.from = bytes.Bytes.dup(from)
+    e.to = bytes.Bytes.dup(to)
+    return e
+}
+
+pub fn free_map(m: RenameMap) void = trust {
+    for e in m.entries {
+        if e.from.ptr != none {
+            val fp: mut ref void = e.from.ptr as ref void
+            @free(fp)
+        }
+        if e.to.ptr != none {
+            val tp: mut ref void = e.to.ptr as ref void
+            @free(tp)
+        }
+        val ep: mut ref void = e as ref void
+        @free(ep)
+    }
+    @listfree(m.entries)
+}
+
+/// Look up the destination of a base path. The result is borrowed.
+pub fn lookup(m: RenameMap, path: bytes.Bytes) option[bytes.Bytes] = trust {
+    for e in m.entries {
+        if bytes.Bytes.eql(e.from, path) {
+            return some e.to
+        }
+    }
+    return none
+}
+
+fn apply(m: mut RenameMap, from: bytes.Bytes, to: bytes.Bytes) void = trust {
+    // Compose a -> b followed by b -> c into a -> c.
+    val composed: mut bool = false
+    for e in m.entries {
+        val em: mut ref Entry = e
+        if bytes.Bytes.eql(em.to, from) {
+            if em.to.ptr != none {
+                val tp: mut ref void = em.to.ptr as ref void
+                @free(tp)
+            }
+            em.to = bytes.Bytes.dup(to)
+            composed = true
+        }
+    }
+    if composed {
+        return
+    }
+    for e in m.entries {
+        val em: mut ref Entry = e
+        if bytes.Bytes.eql(em.from, from) {
+            if em.to.ptr != none {
+                val tp: mut ref void = em.to.ptr as ref void
+                @free(tp)
+            }
+            em.to = bytes.Bytes.dup(to)
+            return
+        }
+    }
+    @append(m.entries, new_entry(from, to))
+}
+
+fn first_parent(handles: list[ref store.Handle], id: objid.Id) option[objid.Id] = trust {
+    val lc_opt = graph.load_commit(handles, id)
+    val out: mut option[objid.Id] = none
+    if lc_opt is some lc {
+        if @len(lc.c.parents) > 0 {
+            val p = @get(lc.c.parents, 0)
+            if p is some pid {
+                out = some graph.copy_id(pid)
+            }
+        }
+        graph.free_loaded(lc)
+    }
+    return out
+}
+
+fn tree_of(handles: list[ref store.Handle], id: objid.Id) option[objid.Id] = trust {
+    val lc_opt = graph.load_commit(handles, id)
+    val out: mut option[objid.Id] = none
+    if lc_opt is some lc {
+        out = some graph.copy_id(lc.c.root_tree)
+        graph.free_loaded(lc)
+    }
+    return out
+}
+
+fn hash_line(line: bytes.Bytes) u64 = {
+    val h: mut u64 = 1469598103934665603
+    val i: mut usize = 0
+    for i < line.len {
+        h = (h ^ (bytes.Bytes.at(line, i) as u64)) * 1099511628211
+        i++
+    }
+    return h
+}
+
+fn sort_u64(xs: mut list[u64]) void = trust {
+    val n: usize = @len(xs)
+    val i: mut usize = 1
+    for i < n {
+        val cur = @get(xs, i)
+        val c: mut u64 = 0
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_o = @get(xs, j - 1)
+            val prev: mut u64 = 0
+            if prev_o is some vv {
+                prev = vv
+            }
+            if prev <= c {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+fn line_similarity(a: bytes.Bytes, b: bytes.Bytes) i32 = trust {
+    val la: mut list[u64] = lists.new[u64]()
+    val lb: mut list[u64] = lists.new[u64]()
+    val start_a: mut usize = 0
+    val i: mut usize = 0
+    for i <= a.len {
+        if i == a.len || bytes.Bytes.at(a, i) == 10 {
+            @append(la, hash_line(bytes.Bytes.slice(a, start_a, i)))
+            start_a = i + 1
+        }
+        i++
+    }
+    val start_b: mut usize = 0
+    val j: mut usize = 0
+    for j <= b.len {
+        if j == b.len || bytes.Bytes.at(b, j) == 10 {
+            @append(lb, hash_line(bytes.Bytes.slice(b, start_b, j)))
+            start_b = j + 1
+        }
+        j++
+    }
+    sort_u64(la)
+    sort_u64(lb)
+    val ia: mut usize = 0
+    val ib: mut usize = 0
+    val inter: mut usize = 0
+    for ia < @len(la) && ib < @len(lb) {
+        val va = @get(la, ia)
+        val vb = @get(lb, ib)
+        val a_val: mut u64 = 0
+        val b_val: mut u64 = 0
+        if va is some x {
+            a_val = x
+        }
+        if vb is some y {
+            b_val = y
+        }
+        if a_val == b_val {
+            inter++
+            ia++
+            ib++
+        } elif a_val < b_val {
+            ia++
+        } else {
+            ib++
+        }
+    }
+    val total_union: usize = @len(la) + @len(lb) - inter
+    @listfree(la)
+    @listfree(lb)
+    if total_union == 0 {
+        return 100
+    }
+    return ((inter * 100) / total_union) as i32
+}
+
+fn read_body_any(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    expected: u8,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) option[bytes.Bytes] = trust {
+    if use_cache {
+        val cached = txnmod.find_cached(tx, expected, id)
+        if cached is some b {
+            return some bytes.Bytes.dup(b)
+        }
+    }
+    return state.read_body(handles, id, expected)
+}
+
+fn chunk_ids(
+    handles: list[ref store.Handle],
+    id: objid.Id,
+    out: mut list[objid.Id],
+    depth: usize,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) bool = trust {
+    if depth > 64 {
+        return false
+    }
+    val body_opt = read_body_any(handles, id, types.BLOB, use_cache, tx)
+    val body: mut bytes.Bytes = bytes.empty()
+    match body_opt {
+        some b => {
+            body = b
+        }
+        none => {
+            return false
+        }
+    }
+    val decoded = blob.decode(body)
+    val b: mut ref blob.Blob = none
+    match decoded {
+        ok x => {
+            b = x
+        }
+        err _ => {
+            files.free_buffer(body)
+            return false
+        }
+    }
+    val good: mut bool = true
+    if b.form == blob.FORM_LEAF {
+        for e in b.entries {
+            val cp: ref u8 = @alloc(32) as ref u8
+            @memcpy(cp as ref void, e.id.ptr as ref void, 32)
+            @append(out, objid.id(cp))
+        }
+    } elif b.form == blob.FORM_INTERIOR {
+        for e in b.entries {
+            if !chunk_ids(handles, e.id, out, depth + 1, use_cache, tx) {
+                good = false
+                break
+            }
+        }
+    }
+    blob.free_blob(b)
+    files.free_buffer(body)
+    return good
+}
+
+fn chunk_similarity(
+    handles: list[ref store.Handle],
+    a: objid.Id,
+    b: objid.Id,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) i32 = trust {
+    val ca: mut list[objid.Id] = lists.new[objid.Id]()
+    val cb: mut list[objid.Id] = lists.new[objid.Id]()
+    val oka: bool = chunk_ids(handles, a, ca, 0, use_cache, tx)
+    val okb: bool = chunk_ids(handles, b, cb, 0, use_cache, tx)
+    val result: mut i32 = 0
+    if oka && okb {
+        val inter: mut usize = 0
+        for x in ca {
+            for y in cb {
+                if objid.Id.eql(x, y) {
+                    inter++
+                    break
+                }
+            }
+        }
+        val total_union: usize = @len(ca) + @len(cb) - inter
+        if total_union > 0 {
+            result = ((inter * 100) / total_union) as i32
+        }
+    }
+    graph.free_ids(ca)
+    graph.free_ids(cb)
+    return result
+}
+
+/// Similarity in percent. Uses chunk IDs for large blobs and line overlap for
+/// small ones. Returns 0 when either blob cannot be read.
+pub fn similarity(
+    handles: list[ref store.Handle],
+    git: ref object.GitRepo,
+    has_git: bool,
+    a: objid.Id,
+    b: objid.Id,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) i32 = trust {
+    if objid.Id.eql(a, b) {
+        return 100
+    }
+    val ca = content.read_blob_tx(handles, a, git, has_git, tx)
+    val cb = content.read_blob_tx(handles, b, git, has_git, tx)
+    if ca is some da {
+        if cb is some db {
+            val res: mut i32 = 0
+            if da.len >= 131072 && db.len >= 131072 {
+                res = chunk_similarity(handles, a, b, use_cache, tx)
+            }
+            if res == 0 {
+                res = line_similarity(da, db)
+            }
+            files.free_buffer(da)
+            files.free_buffer(db)
+            return res
+        }
+        files.free_buffer(da)
+        return 0
+    }
+    if cb is some db2 {
+        files.free_buffer(db2)
+    }
+    return 0
+}
+
+type Pair = {
+    old_path: mut bytes.Bytes
+    new_path: mut bytes.Bytes
+    old_id: mut objid.Id
+    new_id: mut objid.Id
+    score: mut i32
+    old_used: mut bool
+    new_used: mut bool
+}
+
+fn new_pair(
+    old_path: bytes.Bytes,
+    new_path: bytes.Bytes,
+    old_id: objid.Id,
+    new_id: objid.Id,
+    score: i32
+) ref Pair = trust {
+    val p: mut ref Pair = @alloc(@sizeof(Pair)) as ref Pair
+    p.old_path = old_path
+    p.new_path = new_path
+    p.old_id = graph.copy_id(old_id)
+    p.new_id = graph.copy_id(new_id)
+    p.score = score
+    p.old_used = false
+    p.new_used = false
+    return p
+}
+
+fn free_pairs(ps: list[ref Pair]) void = trust {
+    for p in ps {
+        val op: mut ref void = p.old_id.ptr as ref void
+        @free(op)
+        val np: mut ref void = p.new_id.ptr as ref void
+        @free(np)
+        val pp: mut ref void = p as ref void
+        @free(pp)
+    }
+    @listfree(ps)
+}
+
+pub fn sort_renames(rs: mut list[ref commit.Rename]) void = trust {
+    val i: mut usize = 1
+    for i < @len(rs) {
+        val cur = @get(rs, i)
+        val c: mut ref commit.Rename = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_o = @get(rs, j - 1)
+            val prev: mut ref commit.Rename = none
+            if prev_o is some vv {
+                prev = vv
+            }
+            val cmp: mut i64 = bytes.Bytes.cmp(prev.to_path, c.to_path)
+            if prev.parent_index < c.parent_index {
+                cmp = -1
+            } elif prev.parent_index > c.parent_index {
+                cmp = 1
+            }
+            if cmp <= 0 {
+                break
+            }
+            @set(rs, j, prev)
+            j--
+        }
+        @set(rs, j, c)
+        i++
+    }
+}
+
+/// Detect renames between two trees. `similar_pct` is 0 to disable similarity
+/// matching. Returned renames are sorted by `(parent_index, to_path)`.
+fn detect_inner(
+    handles: list[ref store.Handle],
+    git: ref object.GitRepo,
+    has_git: bool,
+    old_tree: option[objid.Id],
+    new_tree: option[objid.Id],
+    similar_pct: i32,
+    parent_index: u64,
+    use_cache: bool,
+    tx: ref txnmod.Txn
+) list[ref commit.Rename] = trust {
+    val old: mut list[ref treewalk.FlatEntry] = lists.new[ref treewalk.FlatEntry]()
+    val new: mut list[ref treewalk.FlatEntry] = lists.new[ref treewalk.FlatEntry]()
+    if use_cache {
+        old = treewalk.flatten_or_empty_tx(handles, old_tree, tx)
+        new = treewalk.flatten_or_empty_tx(handles, new_tree, tx)
+    } else {
+        old = treewalk.flatten_or_empty(handles, old_tree)
+        new = treewalk.flatten_or_empty(handles, new_tree)
+    }
+    val out: mut list[ref commit.Rename] = lists.new[ref commit.Rename]()
+    val deleted: mut list[ref treewalk.FlatEntry] = lists.new[ref treewalk.FlatEntry]()
+    val added: mut list[ref treewalk.FlatEntry] = lists.new[ref treewalk.FlatEntry]()
+    for e in old {
+        if treewalk.lookup(new, e.path) is none {
+            @append(deleted, e)
+        }
+    }
+    for n in new {
+        if treewalk.lookup(old, n.path) is none {
+            @append(added, n)
+        }
+    }
+    val used_old: ref u8 = @alloc(@len(deleted) + 1) as ref u8
+    @memset(used_old as ref void, 0, @len(deleted) + 1)
+    val used_new: ref u8 = @alloc(@len(added) + 1) as ref u8
+    @memset(used_new as ref void, 0, @len(added) + 1)
+
+    // Exact content matches first.
+    val di: mut usize = 0
+    for di < @len(deleted) {
+        val d = @get(deleted, di)
+        if d is some de {
+            if @load8(@ptradd(used_old, di as i64)) == 0 {
+                val ai: mut usize = 0
+                for ai < @len(added) {
+                    val a = @get(added, ai)
+                    if a is some ae {
+                        if @load8(@ptradd(used_new, ai as i64)) == 0
+                        && objid.Id.eql(de.target, ae.target) {
+                            @append(
+                                out,
+                                commit.new_rename(
+                                    parent_index,
+                                    0,
+                                    bytes.Bytes.dup(de.path),
+                                    bytes.Bytes.dup(ae.path)
+                                )
+                            )
+                            @store8(@ptradd(used_old, di as i64), 1)
+                            @store8(@ptradd(used_new, ai as i64), 1)
+                            break
+                        }
+                    }
+                    ai++
+                }
+            }
+        }
+        di++
+    }
+
+    if similar_pct > 0 {
+        val pairs: mut list[ref Pair] = lists.new[ref Pair]()
+        val candidate_limit: usize = 5000
+        val di2: mut usize = 0
+        for di2 < @len(deleted) {
+            val d = @get(deleted, di2)
+            if d is some de {
+                if @load8(@ptradd(used_old, di2 as i64)) == 0
+                && (de.kind == tree.KIND_FILE || de.kind == tree.KIND_EXECUTABLE) {
+                    val ai2: mut usize = 0
+                    for ai2 < @len(added) && @len(pairs) < candidate_limit {
+                        val a = @get(added, ai2)
+                        if a is some ae {
+                            if @load8(@ptradd(used_new, ai2 as i64)) == 0
+                            && (ae.kind == tree.KIND_FILE || ae.kind == tree.KIND_EXECUTABLE) {
+                                @append(
+                                    pairs,
+                                    new_pair(
+                                        de.path,
+                                        ae.path,
+                                        de.target,
+                                        ae.target,
+                                        similarity(handles, git, has_git, de.target, ae.target, use_cache, tx)
+                                    )
+                                )
+                            }
+                        }
+                        ai2++
+                    }
+                }
+            }
+            di2++
+        }
+        // Greedy best-score assignment.
+        for {
+            val best: mut i32 = -1
+            val best_i: mut i32 = -1
+            val pi: mut usize = 0
+            for pi < @len(pairs) {
+                val p = @get(pairs, pi)
+                if p is some pp {
+                    if !pp.old_used && !pp.new_used && pp.score > best {
+                        best = pp.score
+                        best_i = pi as i32
+                    }
+                }
+                pi++
+            }
+            if best_i < 0 || best < similar_pct {
+                break
+            }
+            val chosen = @get(pairs, best_i as usize)
+            if chosen is some cp {
+                cp.old_used = true
+                cp.new_used = true
+                @append(
+                    out,
+                    commit.new_rename(
+                        parent_index,
+                        0,
+                        bytes.Bytes.dup(cp.old_path),
+                        bytes.Bytes.dup(cp.new_path)
+                    )
+                )
+            }
+        }
+        free_pairs(pairs)
+    }
+
+    @free(used_old as ref void)
+    @free(used_new as ref void)
+    // `deleted` and `added` hold borrowed pointers into `old` and `new`.
+    @listfree(deleted)
+    @listfree(added)
+    treewalk.free_flat(old)
+    treewalk.free_flat(new)
+    sort_renames(out)
+    return out
+}
+
+pub fn detect(
+    handles: list[ref store.Handle],
+    git: ref object.GitRepo,
+    has_git: bool,
+    old_tree: option[objid.Id],
+    new_tree: option[objid.Id],
+    similar_pct: i32,
+    parent_index: u64
+) list[ref commit.Rename] = trust {
+    return detect_inner(
+        handles,
+        git,
+        has_git,
+        old_tree,
+        new_tree,
+        similar_pct,
+        parent_index,
+        false,
+        none
+    )
+}
+
+pub fn detect_tx(
+    handles: list[ref store.Handle],
+    git: ref object.GitRepo,
+    has_git: bool,
+    old_tree: option[objid.Id],
+    new_tree: option[objid.Id],
+    similar_pct: i32,
+    parent_index: u64,
+    tx: ref txnmod.Txn
+) list[ref commit.Rename] = trust {
+    return detect_inner(
+        handles,
+        git,
+        has_git,
+        old_tree,
+        new_tree,
+        similar_pct,
+        parent_index,
+        true,
+        tx
+    )
+}
+
+fn apply_commit(
+    handles: list[ref store.Handle],
+    git: ref object.GitRepo,
+    has_git: bool,
+    cid: objid.Id,
+    m: mut RenameMap
+) void = trust {
+    val lc_opt = graph.load_commit(handles, cid)
+    val lc: mut ref graph.LoadedCommit = none
+    match lc_opt {
+        some lc0 => {
+            lc = lc0
+        }
+        none => {
+            return
+        }
+    }
+    if lc.c.renames_state == commit.RENAMES_RECORDED {
+        for r in lc.c.renames {
+            if r.parent_index == 0 {
+                apply(m, r.from_path, r.to_path)
+            }
+        }
+    } else {
+        val parent_opt = first_parent(handles, cid)
+        if parent_opt is some pid {
+            val pt = tree_of(handles, pid)
+            val ct = tree_of(handles, cid)
+            val rs = detect(handles, git, has_git, pt, ct, 50, 0)
+            for r in rs {
+                apply(m, r.from_path, r.to_path)
+                if r.from_path.ptr != none {
+                    val fp: mut ref void = r.from_path.ptr as ref void
+                    @free(fp)
+                }
+                if r.to_path.ptr != none {
+                    val tp: mut ref void = r.to_path.ptr as ref void
+                    @free(tp)
+                }
+                val rp: mut ref void = r as ref void
+                @free(rp)
+            }
+            @listfree(rs)
+            free_tree_opt(pt)
+            free_tree_opt(ct)
+        }
+    }
+    graph.free_loaded(lc)
+}
+
+fn free_tree_opt(t: option[objid.Id]) void = trust {
+    if t is some id {
+        val p: mut ref void = id.ptr as ref void
+        @free(p)
+    }
+}
+
+/// Compute the rename map from `base` to `side`.
+pub fn map_from(
+    handles: list[ref store.Handle],
+    git: ref object.GitRepo,
+    has_git: bool,
+    base: objid.Id,
+    side: objid.Id
+) RenameMap = trust {
+    val m: mut RenameMap = empty()
+    if objid.Id.eql(base, side) {
+        return m
+    }
+    // Follow the first-parent chain from the side back to the base.
+    val chain: mut list[objid.Id] = lists.new[objid.Id]()
+    val cur: mut objid.Id = graph.copy_id(side)
+    val reached: mut bool = false
+    val depth: mut usize = 0
+    for depth < 100000 {
+        if objid.Id.eql(cur, base) {
+            reached = true
+            @free(cur.ptr as ref void)
+            cur = objid.Id{ptr: none}
+            break
+        }
+        @append(chain, cur)
+        val p = first_parent(handles, cur)
+        if p is some pid {
+            cur = pid
+        } else {
+            cur = objid.Id{ptr: none}
+            break
+        }
+        depth++
+    }
+    if cur.ptr != none {
+        @free(cur.ptr as ref void)
+    }
+    if !reached {
+        graph.free_ids(chain)
+        return m
+    }
+    // chain is side .. child-of-base; apply in reverse.
+    val i: mut usize = @len(chain)
+    for i > 0 {
+        i--
+        val o = @get(chain, i)
+        if o is some cid {
+            apply_commit(handles, git, has_git, cid, m)
+        }
+    }
+    graph.free_ids(chain)
+    return m
+}
