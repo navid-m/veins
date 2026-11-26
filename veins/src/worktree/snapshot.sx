@@ -943,6 +943,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
 
     if have_wc {
         remove_wc_head(tx.view, wc)
+        // A bookmark that named the amended commit follows it.
+        viewops.move_bookmarks(tx.view, wc, new_commit)
     }
     viewops.set_workspace(tx.view, new_commit)
     viewops.rebuild_heads(tx.view)

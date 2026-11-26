@@ -485,6 +485,7 @@ fn run_removal(repo: layout.Repo, operands: list[bytes.Bytes], delete_mode: bool
     val encoded: bytes.Bytes = commit.encode(nc)
     val new_id: objid.Id = txn.add_object(tx, types.COMMIT, encoded)
     viewops.remove_head(tx.view, wc)
+    viewops.move_bookmarks(tx.view, wc, new_id)
     viewops.set_workspace(tx.view, new_id)
     viewops.rebuild_heads(tx.view)
     val status: mut i32 = txn.finish(tx, bytes.bytes(c"rm", 2))

@@ -8,11 +8,15 @@ val lists     = use("../core/lists.sx")
 val objid     = use("../object/id.sx")
 val operation = use("../object/operation.sx")
 val view      = use("../object/view.sx")
+val graph     = use("../object/graph.sx")
 val datetime  = use("../core/datetime.sx")
 val store     = use("../store/store.sx")
 val state     = use("../store/state.sx")
 val layout    = use("../store/layout.sx")
 val txn       = use("../store/txn.sx")
+val viewops   = use("../store/viewops.sx")
+val checkout  = use("../worktree/checkout.sx")
+val snapshot  = use("../worktree/snapshot.sx")
 
 type OpRec = {
     id: mut objid.Id
@@ -198,8 +202,38 @@ pub fn log(repo: layout.Repo) i32 = trust {
     return 0
 }
 
+fn wc_tree(
+    handles: list[ref store.Handle],
+    v: ref view.View
+) option[objid.Id] = trust {
+    val wc_opt = viewops.working_copy(v)
+    val out: mut option[objid.Id] = none
+    if wc_opt is some wc {
+        val lc_opt = graph.load_commit(handles, wc)
+        if lc_opt is some lc {
+            out = some(graph.copy_id(lc.c.root_tree))
+            graph.free_loaded(lc)
+        }
+        if wc.ptr != none {
+            val wp: mut ref void = wc.ptr as ref void
+            @free(wp)
+        }
+    }
+    return out
+}
+
+fn free_tree_opt(t: option[objid.Id]) void = trust {
+    if t is some id {
+        if id.ptr != none {
+            val p: mut ref void = id.ptr as ref void
+            @free(p)
+        }
+    }
+}
+
 fn write_view(
     repo: layout.Repo,
+    handles: list[ref store.Handle],
     new_view: ref view.View,
     description: bytes.Bytes
 ) i32 = trust {
@@ -215,13 +249,27 @@ fn write_view(
             return 1
         }
     }
+    val old_tree: option[objid.Id] = wc_tree(handles, tx.view)
+    val new_tree: option[objid.Id] = wc_tree(handles, new_view)
     view.free_view(tx.view)
     tx.view = new_view
-    val status: i32 = txn.finish(tx, description)
+    val status: mut i32 = txn.finish(tx, description)
+    if status == 0 {
+        val synced: i32 = checkout.materialize_optional(repo, handles, old_tree, new_tree)
+        if synced != 0 {
+            status = synced
+        }
+    }
+    free_tree_opt(old_tree)
+    free_tree_opt(new_tree)
     return status
 }
 
 pub fn restore(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
+    val snap: i32 = snapshot.run(repo)
+    if snap != 0 {
+        return snap
+    }
     val st: store.Store = store.open_all(repo)
     val heads: list[objid.Id] = state.heads(repo)
     val recs: mut list[ref OpRec] = collect(st.handles, heads)
@@ -232,7 +280,7 @@ pub fn restore(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
         if rec_opt is some rec {
             val target_view = state.read_view(st.handles, rec.op.view)
             if target_view is some tv {
-                status = write_view(repo, tv, bytes.bytes(c"op restore", 10))
+                status = write_view(repo, st.handles, tv, bytes.bytes(c"op restore", 10))
             } else {
                 msg.error_prefix()
                 stdio.eprint("cannot read operation view\n", {})
@@ -251,6 +299,10 @@ pub fn restore(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
 pub fn revert(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
     // A revert of the latest operation restores its parent view. More complex
     // three-way inverses are handled by the merge engine in a later milestone.
+    val snap: i32 = snapshot.run(repo)
+    if snap != 0 {
+        return snap
+    }
     val st: store.Store = store.open_all(repo)
     val heads: list[objid.Id] = state.heads(repo)
     val recs: mut list[ref OpRec] = collect(st.handles, heads)
@@ -266,14 +318,14 @@ pub fn revert(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
                     if parent_opt is some parent {
                         val pv = state.read_view(st.handles, parent.view)
                         if pv is some tv {
-                            status = write_view(repo, tv, bytes.bytes(c"op revert", 9))
+                            status = write_view(repo, st.handles, tv, bytes.bytes(c"op revert", 9))
                         }
                         operation.free_operation(parent)
                     }
                 }
             } else {
                 val empty: ref view.View = state.empty_view()
-                status = write_view(repo, empty, bytes.bytes(c"op revert", 9))
+                status = write_view(repo, st.handles, empty, bytes.bytes(c"op revert", 9))
             }
         }
     } else {
@@ -287,6 +339,10 @@ pub fn revert(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
 }
 
 pub fn undo(repo: layout.Repo) i32 = trust {
+    val snap: i32 = snapshot.run(repo)
+    if snap != 0 {
+        return snap
+    }
     val st: store.Store = store.open_all(repo)
     val heads: list[objid.Id] = state.heads(repo)
     if @len(heads) == 0 {
@@ -315,7 +371,7 @@ pub fn undo(repo: layout.Repo) i32 = trust {
         }
         match target_view {
             some tv => {
-                status = write_view(repo, tv, bytes.bytes(c"undo", 4))
+                status = write_view(repo, st.handles, tv, bytes.bytes(c"undo", 4))
             }
             none => {
                 msg.error_prefix()

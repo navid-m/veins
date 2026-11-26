@@ -194,6 +194,9 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
     val encoded: bytes.Bytes = commit.encode(nc)
     val new_id: objid.Id = txn.add_object(tx, types.COMMIT, encoded)
     viewops.remove_head(tx.view, wc)
+    // Repointing a bookmark at the rewritten working-copy commit is what makes
+    // an edited named branch advance with its commit.
+    viewops.move_bookmarks(tx.view, wc, new_id)
     viewops.set_workspace(tx.view, new_id)
     viewops.rebuild_heads(tx.view)
     val status: i32 = txn.finish(tx, bytes.bytes(c"describe", 8))
@@ -261,6 +264,14 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
     if wc_opt is some id {
         wc = id
         have_wc = true
+    }
+    val old_root: mut option[objid.Id] = none
+    if have_wc {
+        val old_lc_opt = graph.load_commit(st.handles, wc)
+        if old_lc_opt is some old_lc {
+            old_root = some(copy_id(old_lc.c.root_tree))
+            graph.free_loaded(old_lc)
+        }
     }
     val parents: mut list[objid.Id] = lists.new[objid.Id]()
     val root_tree: mut objid.Id = objid.id_none()
@@ -351,9 +362,14 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
     }
     viewops.set_workspace(tx.view, new_id)
     viewops.rebuild_heads(tx.view)
-    val status: i32 = txn.finish(tx, bytes.bytes(c"new", 3))
+    val status: mut i32 = txn.finish(tx, bytes.bytes(c"new", 3))
     if status == 0 {
         val _ = gitmap.mark_native(repo, new_id)
+        if @len(revs) > 0 {
+            // The new commit was created from the requested revision, but the
+            // files on disk still belong to the previous working-copy commit.
+            status = checkout.materialize_commit(repo, st.handles, old_root, root_tree)
+        }
     }
     store.close(st)
     @listfree(parents)
@@ -368,12 +384,12 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
         val wp: mut ref void = wc.ptr as ref void
         @free(wp)
     }
+    if old_root is some oroot {
+        if oroot.ptr != none {
+            val orp: mut ref void = oroot.ptr as ref void
+            @free(orp)
+        }
+    }
     identity.free_sig(sig)
-    if status != 0 {
-        return status
-    }
-    if @len(revs) > 0 {
-        return checkout.run(repo, bytes.empty())
-    }
-    return 0
+    return status
 }

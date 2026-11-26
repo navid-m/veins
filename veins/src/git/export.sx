@@ -196,7 +196,7 @@ fn write_loose(
     val dst_len: mut u64 = bound
     val rc: i32 = compress2(
         dst,
-        dst_len,
+        @addr(dst_len),
         header.ptr,
         header.len as u64,
         6
@@ -378,7 +378,6 @@ fn export_tree(ctx: mut ExportCtx, id: objid.Id) option[bytes.Bytes] = trust {
         }
     }
     val entries: mut list[ref tree.TreeEntry] = lists.new[ref tree.TreeEntry]()
-    val child_oids: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
     val good: mut bool = true
     for e in t.entries {
         val child: mut option[bytes.Bytes] = none
@@ -398,11 +397,12 @@ fn export_tree(ctx: mut ExportCtx, id: objid.Id) option[bytes.Bytes] = trust {
             child = export_blob(ctx, e.target)
         }
         if child is some co {
+            // The entry takes ownership of the child OID allocation; it is
+            // released once, with the entry, in the cleanup below.
             @append(
                 entries,
                 tree.entry(bytes.Bytes.dup(e.name), e.kind, objid.id(co.ptr))
             )
-            @append(child_oids, co)
         } else {
             good = false
         }
@@ -425,10 +425,6 @@ fn export_tree(ctx: mut ExportCtx, id: objid.Id) option[bytes.Bytes] = trust {
             @free(ep)
         }
         @listfree(entries)
-        for o in child_oids {
-            object.free_digest(o)
-        }
-        @listfree(child_oids)
         return none
     }
     sort_git_entries(entries)
@@ -475,10 +471,6 @@ fn export_tree(ctx: mut ExportCtx, id: objid.Id) option[bytes.Bytes] = trust {
         @free(ep)
     }
     @listfree(entries)
-    for o in child_oids {
-        object.free_digest(o)
-    }
-    @listfree(child_oids)
     if !good {
         ctx.failed = true
         if oid_out.ptr != none {
@@ -825,14 +817,53 @@ fn write_ref(ctx: ref ExportCtx, ref_name: bytes.Bytes, oid: bytes.Bytes) bool =
     return good
 }
 
-pub fn run(repo: layout.Repo) i32 = trust {
+fn ensure_dir(path: str.StringView) bool = trust {
+    if files.exists_dir(path) {
+        return true
+    }
+    return files.mkdir_all(path)
+}
+
+/// A native repository has no `.veins/git` until an import. Export can create a
+/// minimal bare repository so history can leave veins without first running
+/// git or an import.
+fn ensure_mirror(repo: layout.Repo) bool = trust {
     val gitp: str.StringView = layout.git_dir(repo)
-    if !files.exists_dir(gitp) {
+    val objects: str.StringView = files.join(gitp, str.from_cstr(c"objects"))
+    val refs: str.StringView = files.join(gitp, str.from_cstr(c"refs"))
+    val refs_heads: str.StringView = files.join(refs, str.from_cstr(c"heads"))
+    val refs_tags: str.StringView = files.join(refs, str.from_cstr(c"tags"))
+    val good: bool = ensure_dir(gitp)
+    && ensure_dir(objects)
+    && ensure_dir(refs)
+    && ensure_dir(refs_heads)
+    && ensure_dir(refs_tags)
+    val head: str.StringView = files.join(gitp, str.from_cstr(c"HEAD"))
+    if good && !files.exists_file(head) {
+        val _ = files.write_all(head, bytes.from_cstr(c"ref: refs/heads/main\n"))
+    }
+    val config: str.StringView = files.join(gitp, str.from_cstr(c"config"))
+    if good && !files.exists_file(config) {
+        val body: bytes.Bytes = bytes.from_cstr(c"[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n")
+        val _ = files.write_all(config, body)
+    }
+    files.free_path(config)
+    files.free_path(head)
+    files.free_path(objects)
+    files.free_path(refs)
+    files.free_path(refs_heads)
+    files.free_path(refs_tags)
+    files.free_path(gitp)
+    return good
+}
+
+pub fn run(repo: layout.Repo) i32 = trust {
+    if !ensure_mirror(repo) {
         msg.error_prefix()
-        stdio.eprint("no git mirror; run `vn git import` first\n", {})
-        files.free_path(gitp)
+        stdio.eprint("cannot create git mirror\n", {})
         return 1
     }
+    val gitp: str.StringView = layout.git_dir(repo)
     val git_opt = object.open(gitp)
     val git_repo: mut object.GitRepo = @zeroed
     val git_open: mut bool = false
@@ -1014,9 +1045,11 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
     }
     if status == 0 {
-        val sc = gitmap.save_map(repo, str.from_cstr(c"commits"), commits)
-        val stree = gitmap.save_map(repo, str.from_cstr(c"trees"), trees)
-        val sblob = gitmap.save_map(repo, str.from_cstr(c"blobs"), blobs)
+        // The exporter inserts through `ctx`, which owns the maps that grew
+        // during export. The initial locals are only a starting snapshot.
+        val sc = gitmap.save_map(repo, str.from_cstr(c"commits"), ctx.commits)
+        val stree = gitmap.save_map(repo, str.from_cstr(c"trees"), ctx.trees)
+        val sblob = gitmap.save_map(repo, str.from_cstr(c"blobs"), ctx.blobs)
         if !sc || !stree || !sblob {
             msg.error_prefix()
             stdio.eprint("failed to write git mapping tables\n", {})
@@ -1066,9 +1099,9 @@ pub fn run(repo: layout.Repo) i32 = trust {
     @listfree(resolved_tags)
     free_ids(native_ids)
     store.close(st)
-    oidmap.free(commits)
-    oidmap.free(trees)
-    oidmap.free(blobs)
+    oidmap.free(ctx.commits)
+    oidmap.free(ctx.trees)
+    oidmap.free(ctx.blobs)
     if git_open {
         object.free(git_repo)
     }

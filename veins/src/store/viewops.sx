@@ -104,7 +104,14 @@ fn sort_heads(xs: mut list[objid.Id]) void = trust {
     }
 }
 
+/// Recompute `heads` from the visible roots. Keeping stale heads makes deleted
+/// bookmarks remain visible and would export commits that are no longer
+/// referenced, so the list is rebuilt from scratch.
 pub fn rebuild_heads(v: mut ref view.View) void = trust {
+    // Head IDs may point into a decoded view body; only the list itself is
+    // owned by this view, never the individual ID spans.
+    @listfree(v.heads)
+    v.heads = lists.new[objid.Id]()
     for bm in v.bookmarks {
         for id in bm.targets.adds {
             add_unique(v.heads, id)
@@ -117,6 +124,110 @@ pub fn rebuild_heads(v: mut ref view.View) void = trust {
         add_unique(v.heads, w.target)
     }
     sort_heads(v.heads)
+}
+
+/// Move bookmarks that point at `old_id` to `new_id`.
+///
+/// This is how a named branch follows a commit that is rewritten by the
+/// working-copy snapshotter, `describe`, or `rm`. It is an explicit consequence
+/// of the state-changing command that rewrote the commit; `checkout` and `new`
+/// do not call it.
+pub fn move_bookmarks(v: ref view.View, old_id: objid.Id, new_id: objid.Id) void = trust {
+    if same(old_id, new_id) {
+        return
+    }
+    val i: mut usize = 0
+    for i < @len(v.bookmarks) {
+        val existing = @get(v.bookmarks, i)
+        if existing is some bm {
+            if contains(bm.targets.adds, old_id) {
+                @listfree(bm.targets.adds)
+                @listfree(bm.targets.removes)
+                bm.targets.adds = lists.new[objid.Id]()
+                bm.targets.removes = lists.new[objid.Id]()
+                @append(bm.targets.adds, copy_id(new_id))
+            }
+        }
+        i++
+    }
+}
+
+pub fn find_bookmark(v: ref view.View, name: bytes.Bytes) option[usize] = trust {
+    val i: mut usize = 0
+    for i < @len(v.bookmarks) {
+        val o = @get(v.bookmarks, i)
+        if o is some bm {
+            if bytes.Bytes.eql(bm.name, name) {
+                return some i
+            }
+        }
+        i++
+    }
+    return none
+}
+
+pub fn sort_bookmarks(xs: mut list[ref view.Bookmark]) void = trust {
+    val i: mut usize = 1
+    for i < @len(xs) {
+        val cur = @get(xs, i)
+        val c: mut ref view.Bookmark = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut ref view.Bookmark = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            if bytes.Bytes.cmp(prev.name, c.name) <= 0 {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+pub fn sort_tags(xs: mut list[ref view.TagRef]) void = trust {
+    val i: mut usize = 1
+    for i < @len(xs) {
+        val cur = @get(xs, i)
+        val c: mut ref view.TagRef = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut ref view.TagRef = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            if bytes.Bytes.cmp(prev.name, c.name) <= 0 {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+/// True when the bookmark's target set is the resolved single target `id`.
+pub fn bookmark_points_at(bm: ref view.Bookmark, id: objid.Id) bool = trust {
+    if @len(bm.targets.adds) != 1 || @len(bm.targets.removes) != 0 {
+        return false
+    }
+    val o = @get(bm.targets.adds, 0)
+    if o is some only {
+        return same(only, id)
+    }
+    return false
 }
 
 pub fn bookmark_names(v: ref view.View, id: objid.Id) list[bytes.Bytes] = trust {

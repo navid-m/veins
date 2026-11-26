@@ -14,8 +14,10 @@ val help_cmd     = use("cli/help_cmd.sx")
 val bench_cmd    = use("cli/bench_cmd.sx")
 val status_cmd   = use("cli/status_cmd.sx")
 val log_cmd      = use("cli/log_cmd.sx")
+val show_cmd     = use("cli/show_cmd.sx")
 val diff_cmd     = use("cli/diff_cmd.sx")
 val new_cmd      = use("cli/new_cmd.sx")
+val bookmark_cmd = use("cli/bookmark_cmd.sx")
 val op_cmd       = use("cli/op_cmd.sx")
 val inf_cmd      = use("cli/inf_cmd.sx")
 val rm_cmd       = use("cli/rm_cmd.sx")
@@ -178,6 +180,53 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
     match repo_opt {
         some repo => {
             val status: i32 = log_cmd.run(repo, rev, col_titles)
+            layout.free_repo(repo)
+            return status
+        }
+        none => {
+            return 1
+        }
+    }
+}
+
+fn run_show(args: list[ref u8], start: usize) i32 = trust {
+    val rev: mut bytes.Bytes = bytes.empty()
+    val col_titles: mut bool = true
+    val end_flags: mut bool = false
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            if !end_flags && cmd_is(a, c"--", 2) {
+                end_flags = true
+            } elif !end_flags && (cmd_is(a, c"-r", 2) || cmd_is(a, c"-rev", 4)) {
+                if i + 1 < @len(args) {
+                    val v = @get(args, i + 1)
+                    if v is some rv {
+                        rev = bytes.from_cstr(rv)
+                        i++
+                    }
+                } else {
+                    msg.error_prefix()
+                    stdio.eprint("{s} requires a revision\n", {str.from_cstr(a)})
+                    return 1
+                }
+            } elif !end_flags && cmd_is(a, c"-no-col-titles", 14) {
+                col_titles = false
+            } elif !end_flags && is_flag(a) {
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
+            } else {
+                rev = bytes.from_cstr(a)
+            }
+        }
+        i++
+    }
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = show_cmd.run(repo, rev, col_titles)
             layout.free_repo(repo)
             return status
         }
@@ -458,6 +507,9 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"log", 3) {
         return run_log(args, 2)
     }
+    if cmd_is(cmd, c"show", 4) {
+        return run_show(args, 2)
+    }
     if cmd_is(cmd, c"diff", 4) {
         return run_diff(args, 2)
     }
@@ -466,6 +518,9 @@ pub fn main() i32 = trust {
     }
     if cmd_is(cmd, c"rm", 2) {
         return rm_cmd.run(args, 2)
+    }
+    if cmd_is(cmd, c"bookmark", 8) || cmd_is(cmd, c"bookmarks", 9) {
+        return bookmark_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"ex", 2) {
         return ex_cmd.run(args, 2)

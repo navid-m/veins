@@ -18,8 +18,10 @@ pub fn usage() void = trust {
     stdio.puts("  stat         show working-copy changes; alias: status")
     stdio.puts("  inf          show a repository breakdown")
     stdio.puts("  log          show commit history")
+    stdio.puts("  show         show a commit and its diff")
     stdio.puts("  diff         show a unified diff")
     stdio.puts("  new          start a new change")
+    stdio.puts("  bookmark     manage named branch pointers")
     stdio.puts("  rm           untrack paths, keeping files on disk by default")
     stdio.puts("  ex           add paths or globs to .vnexclude")
     stdio.puts("  desc         set the working-copy commit message; alias: describe")
@@ -137,6 +139,35 @@ fn show_log() void = trust {
     stdio.puts("  -no-col-titles            omit column titles")
 }
 
+fn show_show() void = trust {
+    stdio.puts("usage: vn show [rev] [-no-col-titles]")
+    stdio.puts("")
+    stdio.puts("show a commit's metadata and its diff against its first parent")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [rev]                     revision to show (default: @)")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -no-col-titles            omit the metadata labels")
+}
+
+fn show_bookmark() void = trust {
+    stdio.puts("usage: vn bookmark <set|list|delete> ...")
+    stdio.puts("")
+    stdio.puts("manage named, movable pointers to commits (branches)")
+    stdio.puts("")
+    stdio.puts("subcommands:")
+    stdio.puts("  set <name> [-rev <rev>]   create or move a bookmark (default: @)")
+    stdio.puts("  move <name> [-rev <rev>]  alias of set")
+    stdio.puts("  list [-no-col-titles]     list bookmarks")
+    stdio.puts("  delete <name>             delete a bookmark")
+    stdio.puts("")
+    stdio.puts("examples:")
+    stdio.puts("  vn bookmark set main")
+    stdio.puts("  vn new main")
+    stdio.puts("  vn co main")
+}
+
 fn show_diff() void = trust {
     stdio.puts("usage: vn diff [-rev <rev>] [<rev> <rev>]")
     stdio.puts("")
@@ -248,8 +279,16 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         show_log()
         return 0
     }
+    if cmd_is(cmd, c"show", 4) {
+        show_show()
+        return 0
+    }
     if cmd_is(cmd, c"diff", 4) {
         show_diff()
+        return 0
+    }
+    if cmd_is(cmd, c"bookmark", 8) || cmd_is(cmd, c"bookmarks", 9) {
+        show_bookmark()
         return 0
     }
     if cmd_is(cmd, c"new", 3) {
