@@ -180,7 +180,7 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes, col_titles: bool) i32 = trust {
     val old_tree: option[objid.Id] = parent_tree(st.handles, target)
     val new_tree: option[objid.Id] = some(copy_id(lc.c.root_tree))
     val git: mut diff.GitSource = diff.open_git(repo)
-    diff.render(st.handles, git, old_tree, new_tree)
+    val _ = diff.render(st.handles, git, old_tree, new_tree)
     diff.close_git(git)
 
     if old_tree is some ot {

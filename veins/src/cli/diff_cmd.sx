@@ -365,12 +365,14 @@ pub fn render(
     git: mut GitSource,
     old_tree: option[objid.Id],
     new_tree: option[objid.Id]
-) void = trust {
+) usize = trust {
     val changes = treediff.compare(handles, old_tree, new_tree)
+    val count: usize = @len(changes)
     for c in changes {
         render_one(handles, git, c)
     }
     treediff.free(changes)
+    return count
 }
 
 fn list_bytes(xs: list[bytes.Bytes], i: usize) bytes.Bytes = trust {
@@ -476,8 +478,12 @@ pub fn run(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
         stdio.eprint("unknown revision\n", {})
     } else {
         val git: mut GitSource = open_git(repo)
-        render(st.handles, git, old_tree, new_tree)
+        val count: usize = render(st.handles, git, old_tree, new_tree)
         close_git(git)
+        if count == 0 {
+            msg.info_prefix()
+            stdio.print("no diff to show\n", {})
+        }
     }
     free_tree_opt(old_tree)
     free_tree_opt(new_tree)
