@@ -21,7 +21,7 @@ pub fn usage() void = trust {
     stdio.puts("  show         show a commit and its diff")
     stdio.puts("  diff         show a unified diff")
     stdio.puts("  new          start a new change")
-    stdio.puts("  bookmark     manage named branch pointers")
+    stdio.puts("  bmk          manage named branch pointers")
     stdio.puts("  rm           untrack paths, keeping files on disk by default")
     stdio.puts("  ex           add paths or globs to .vnexclude")
     stdio.puts("  desc         set the working-copy commit message; alias: describe")
@@ -152,7 +152,7 @@ fn show_show() void = trust {
 }
 
 fn show_bookmark() void = trust {
-    stdio.puts("usage: vn bookmark <set|list|delete> ...")
+    stdio.puts("usage: vn bmk <set|list|delete> ...")
     stdio.puts("")
     stdio.puts("manage named, movable pointers to commits (branches)")
     stdio.puts("")
@@ -163,7 +163,7 @@ fn show_bookmark() void = trust {
     stdio.puts("  delete <name>             delete a bookmark")
     stdio.puts("")
     stdio.puts("examples:")
-    stdio.puts("  vn bookmark set main")
+    stdio.puts("  vn bmk set main")
     stdio.puts("  vn new main")
     stdio.puts("  vn co main")
 }
@@ -287,7 +287,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         show_diff()
         return 0
     }
-    if cmd_is(cmd, c"bookmark", 8) || cmd_is(cmd, c"bookmarks", 9) {
+    if cmd_is(cmd, c"bmk", 3) {
         show_bookmark()
         return 0
     }

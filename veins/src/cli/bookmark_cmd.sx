@@ -1,6 +1,6 @@
-/// `vn bookmark`: manage named, movable pointers (branches).
+/// `vn bmk`: manage named, movable pointers (branches).
 ///
-/// Bookmarks are the branching primitive. `vn bookmark set <name>` creates or
+/// Bookmarks are the branching primitive. `vn bmk set <name>` creates or
 /// moves one, `vn new <name>` starts a change on top of it, and `vn co <name>`
 /// switches the working copy to it. Rewriting a working-copy commit (through a
 /// snapshot, `describe`, or `rm`) moves any bookmark that named that commit.
@@ -213,7 +213,7 @@ fn run_set(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
                     rev = bytes.from_cstr(a)
                 } else {
                     msg.error_prefix()
-                    stdio.eprint("bookmark set accepts a name and one revision\n", {})
+                    stdio.eprint("bmk set accepts a name and one revision\n", {})
                     return 1
                 }
             }
@@ -222,7 +222,7 @@ fn run_set(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     }
     if name.len == 0 {
         msg.error_prefix()
-        stdio.eprint("bookmark set requires a name\n", {})
+        stdio.eprint("bmk set requires a name\n", {})
         return 1
     }
     if !valid_bookmark_name(name) {
@@ -341,7 +341,7 @@ fn run_delete(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
             } else {
                 if name.len > 0 {
                     msg.error_prefix()
-                    stdio.eprint("bookmark delete accepts exactly one name\n", {})
+                    stdio.eprint("bmk delete accepts exactly one name\n", {})
                     return 1
                 }
                 name = bytes.from_cstr(a)
@@ -351,7 +351,7 @@ fn run_delete(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     }
     if name.len == 0 {
         msg.error_prefix()
-        stdio.eprint("bookmark delete requires a name\n", {})
+        stdio.eprint("bmk delete requires a name\n", {})
         return 1
     }
 
@@ -415,7 +415,7 @@ fn run_list(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
                 return 1
             } else {
                 msg.error_prefix()
-                stdio.eprint("bookmark list takes no operands\n", {})
+                stdio.eprint("bmk list takes no operands\n", {})
                 return 1
             }
         }
@@ -528,7 +528,7 @@ fn run_list(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
 }
 
 fn usage() void = trust {
-    stdio.puts("usage: vn bookmark <set|list|delete> ...")
+    stdio.puts("usage: vn bmk <set|list|delete> ...")
     stdio.puts("")
     stdio.puts("manage named, movable pointers to commits (branches)")
     stdio.puts("")
@@ -601,7 +601,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         return 0
     }
     msg.error_prefix()
-    stdio.eprint("unknown bookmark subcommand: {s}\n", {str.from_cstr(sub)})
+    stdio.eprint("unknown bmk subcommand: {s}\n", {str.from_cstr(sub)})
     usage()
     return 1
 }

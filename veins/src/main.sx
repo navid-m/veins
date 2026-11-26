@@ -519,7 +519,7 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"rm", 2) {
         return rm_cmd.run(args, 2)
     }
-    if cmd_is(cmd, c"bookmark", 8) || cmd_is(cmd, c"bookmarks", 9) {
+    if cmd_is(cmd, c"bmk", 3) {
         return bookmark_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"ex", 2) {
