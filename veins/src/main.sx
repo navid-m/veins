@@ -687,6 +687,69 @@ fn run_commit(args: list[ref u8], start: usize) i32 = trust {
     }
 }
 
+fn run_amend(args: list[ref u8], start: usize) i32 = trust {
+    val rev: mut bytes.Bytes = bytes.empty()
+    val parts: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val end_flags: mut bool = false
+    val i: mut usize = start
+    for i < @len(args) {
+        val o = @get(args, i)
+        if o is some a {
+            if !end_flags && cmd_is(a, c"--", 2) {
+                end_flags = true
+            } elif !end_flags && (cmd_is(a, c"-m", 2) || cmd_is(a, c"-message", 8)) {
+                if i + 1 < @len(args) {
+                    val v = @get(args, i + 1)
+                    if v is some rv {
+                        @append(parts, bytes.from_cstr(rv))
+                        i++
+                    }
+                } else {
+                    msg.error_prefix()
+                    stdio.eprint("{s} requires a message\n", {str.from_cstr(a)})
+                    @listfree(parts)
+                    return 1
+                }
+            } elif !end_flags && is_flag(a) {
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
+                @listfree(parts)
+                return 1
+            } elif rev.len == 0 {
+                rev = bytes.from_cstr(a)
+            } else {
+                @append(parts, bytes.from_cstr(a))
+            }
+        }
+        i++
+    }
+    if rev.len == 0 {
+        msg.error_prefix()
+        stdio.eprint("amend requires a revision\n", {})
+        @listfree(parts)
+        return 1
+    }
+    if message_is_blank(parts) {
+        msg.error_prefix()
+        stdio.eprint("amend requires a non-empty message (-message)\n", {})
+        @listfree(parts)
+        return 1
+    }
+    val repo_opt = open_repo_or_error(str.from_cstr(c"."))
+    match repo_opt {
+        some repo => {
+            val status: i32 = new_cmd.amend(repo, rev, parts)
+            @listfree(parts)
+            layout.free_repo(repo)
+            return status
+        }
+        none => {
+            @listfree(parts)
+            return 1
+        }
+    }
+}
+
 fn run_undo() i32 = trust {
     val repo_opt = open_repo_or_error(str.from_cstr(c"."))
     match repo_opt {
@@ -904,6 +967,9 @@ fn run_main() i32 = trust {
     }
     if cmd_is(cmd, c"go", 2) || cmd_is(cmd, c"commit", 6) {
         return run_commit(args, 2)
+    }
+    if cmd_is(cmd, c"amend", 5) {
+        return run_amend(args, 2)
     }
     if cmd_is(cmd, c"undo", 4) {
         return run_undo()

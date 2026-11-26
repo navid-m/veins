@@ -246,7 +246,7 @@ fn load_cache(repo: layout.Repo) Cache = trust {
         files.free_buffer(data)
         return c
     }
-    val r: mut reader.Reader = reader.new(data.ptr, data.len)
+    val r: mut reader.Reader = reader.new(@ptradd(data.ptr, 4), data.len - 4)
     val version_opt = cache_u8(r)
     val version: mut u8 = 0
     match version_opt {

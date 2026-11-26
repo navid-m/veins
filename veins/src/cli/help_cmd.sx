@@ -40,6 +40,7 @@ pub fn usage() void = trust {
     stdio.puts("  ex           add paths or globs to .vnexclude")
     stdio.puts("  desc         set the working-copy commit message; alias: describe")
     stdio.puts("  go           describe and start a new change; alias: commit")
+    stdio.puts("  amend        rewrite a revision's message and its descendants")
     stdio.puts("  undo         restore the previous operation view")
     stdio.puts("  op           operation log commands")
     stdio.puts("  fsck         verify repository integrity")
@@ -307,6 +308,17 @@ fn show_commit() void = trust {
     stdio.puts("aliases: commit")
 }
 
+fn show_amend() void = trust {
+    stdio.puts("usage: vn amend <rev> -m <message>")
+    stdio.puts("")
+    stdio.puts("rewrite a revision's message and update its descendants")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -m, -message <message>    new commit message")
+    stdio.puts("")
+    stdio.puts("revisions reachable from a remote ref cannot be amended")
+}
+
 fn show_undo() void = trust {
     stdio.puts("usage: vn undo")
     stdio.puts("")
@@ -469,6 +481,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"go", 2) || cmd_is(cmd, c"commit", 6) {
         show_commit()
+        return 0
+    }
+    if cmd_is(cmd, c"amend", 5) {
+        show_amend()
         return 0
     }
     if cmd_is(cmd, c"undo", 4) {
