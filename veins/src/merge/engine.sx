@@ -1,14 +1,14 @@
 /// Merge-base selection and helpers that turn commit-level merges into the
 /// signed tree terms consumed by `treemerge`.
 
-val lists    = use("../core/lists.sx")
-val objid    = use("../object/id.sx")
-val graph    = use("../object/graph.sx")
-val store    = use("../store/store.sx")
-val txnmod   = use("../store/txn.sx")
-val layout   = use("../store/layout.sx")
-val object   = use("../git/object.sx")
-val rename   = use("rename.sx")
+val lists     = use("../core/lists.sx")
+val objid     = use("../object/id.sx")
+val graph     = use("../object/graph.sx")
+val store     = use("../store/store.sx")
+val txnmod    = use("../store/txn.sx")
+val layout    = use("../store/layout.sx")
+val object    = use("../git/object.sx")
+val rename    = use("rename.sx")
 val treemerge = use("treemerge.sx")
 
 pub fn tree_of(handles: list[ref store.Handle], id: objid.Id) option[objid.Id] = trust {
@@ -49,7 +49,11 @@ pub fn single(id: objid.Id) list[objid.Id] = trust {
 }
 
 /// Common ancestors that are not ancestors of another common ancestor.
-pub fn merge_bases(handles: list[ref store.Handle], a: objid.Id, b: objid.Id) list[objid.Id] = trust {
+pub fn merge_bases(
+    handles: list[ref store.Handle],
+    a: objid.Id,
+    b: objid.Id
+) list[objid.Id] = trust {
     val aa: list[objid.Id] = graph.collect(handles, single(a))
     val bb: list[objid.Id] = graph.collect(handles, single(b))
     val common: mut list[objid.Id] = lists.new[objid.Id]()

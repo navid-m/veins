@@ -148,7 +148,11 @@ fn flatten_into(
     @listfree(vals)
 }
 
-fn find_cancel(adds: list[ref conflict.ConflictValue], used: ref u8, v: ref conflict.ConflictValue) i32 = trust {
+fn find_cancel(
+    adds: list[ref conflict.ConflictValue],
+    used: ref u8,
+    v: ref conflict.ConflictValue
+) i32 = trust {
     val i: mut usize = 0
     for i < @len(adds) {
         val used_flag: u8 = @load8(@ptradd(used, i as i64))

@@ -520,7 +520,15 @@ fn detect_inner(
                                         ae.path,
                                         de.target,
                                         ae.target,
-                                        similarity(handles, git, has_git, de.target, ae.target, use_cache, tx)
+                                        similarity(
+                                            handles,
+                                            git,
+                                            has_git,
+                                            de.target,
+                                            ae.target,
+                                            use_cache,
+                                            tx
+                                        )
                                     )
                                 )
                             }

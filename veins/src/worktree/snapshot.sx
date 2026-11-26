@@ -5,38 +5,38 @@
 /// message and is amended in place. A snapshot that produces the same tree as
 /// the existing commit does not create an operation.
 
-val str      = use("std/string")
-val stdio    = use("std/stdio")
-val msg      = use("../core/msg.sx")
-val time     = use("std/time")
-val bytes    = use("../core/bytes.sx")
-val buf      = use("../core/buf.sx")
-val reader   = use("../core/reader.sx")
-val lists    = use("../core/lists.sx")
-val prim     = use("../core/primitives.sx")
-val random   = use("std/crypto/random")
-val objid    = use("../object/id.sx")
-val types    = use("../object/types.sx")
-val tree     = use("../object/tree.sx")
-val commit   = use("../object/commit.sx")
-val blob     = use("../object/blob.sx")
-val treewalk = use("../object/treewalk.sx")
-val store    = use("../store/store.sx")
-val layout   = use("../store/layout.sx")
-val state    = use("../store/state.sx")
-val txn      = use("../store/txn.sx")
-val viewops  = use("../store/viewops.sx")
-val identity = use("../core/identity.sx")
-val gitmap   = use("../git/map.sx")
-val renamemod = use("../merge/rename.sx")
-val object   = use("../git/object.sx")
+val str        = use("std/string")
+val stdio      = use("std/stdio")
+val msg        = use("../core/msg.sx")
+val time       = use("std/time")
+val bytes      = use("../core/bytes.sx")
+val buf        = use("../core/buf.sx")
+val reader     = use("../core/reader.sx")
+val lists      = use("../core/lists.sx")
+val prim       = use("../core/primitives.sx")
+val random     = use("std/crypto/random")
+val objid      = use("../object/id.sx")
+val types      = use("../object/types.sx")
+val tree       = use("../object/tree.sx")
+val commit     = use("../object/commit.sx")
+val blob       = use("../object/blob.sx")
+val treewalk   = use("../object/treewalk.sx")
+val store      = use("../store/store.sx")
+val layout     = use("../store/layout.sx")
+val state      = use("../store/state.sx")
+val txn        = use("../store/txn.sx")
+val viewops    = use("../store/viewops.sx")
+val identity   = use("../core/identity.sx")
+val gitmap     = use("../git/map.sx")
+val renamemod  = use("../merge/rename.sx")
+val object     = use("../git/object.sx")
 val repoconfig = use("../core/repoconfig.sx")
-val view     = use("../object/view.sx")
-val files    = use("../io/files.sx")
-val native   = use("../io/native.sx")
-val stat     = use("../io/stat.sx")
-val raw      = use("../object/raw.sx")
-val ignore   = use("ignore.sx")
+val view       = use("../object/view.sx")
+val files      = use("../io/files.sx")
+val native     = use("../io/native.sx")
+val stat       = use("../io/stat.sx")
+val raw        = use("../object/raw.sx")
+val ignore     = use("ignore.sx")
 
 type CacheEntry = {
     path: mut bytes.Bytes
@@ -498,7 +498,10 @@ fn sidecar_base(name: bytes.Bytes) option[bytes.Bytes] = trust {
     val digits: usize = trailing_digits(name)
     if digits > 0 {
         val stem_end: usize = name.len - digits
-        if stem_end > 5 && ends_with(bytes.Bytes.slice(name, 0, stem_end), bytes.bytes(c".base", 5)) {
+        if stem_end > 5 && ends_with(
+            bytes.Bytes.slice(name, 0, stem_end),
+            bytes.bytes(c".base", 5)
+        ) {
             return some bytes.Bytes.slice(name, 0, stem_end - 5)
         }
         if stem_end > 7

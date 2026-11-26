@@ -1,22 +1,22 @@
 /// Tree-level merge: flatten signed tree terms, apply renames, merge each path,
 /// and rebuild a canonical tree.
 
-val bytes      = use("../core/bytes.sx")
-val lists      = use("../core/lists.sx")
-val objid      = use("../object/id.sx")
-val types      = use("../object/types.sx")
-val tree       = use("../object/tree.sx")
-val treewalk   = use("../object/treewalk.sx")
-val conflict   = use("../object/conflict.sx")
-val store      = use("../store/store.sx")
-val txnmod     = use("../store/txn.sx")
-val layout     = use("../store/layout.sx")
-val object     = use("../git/object.sx")
-val algebra    = use("algebra.sx")
-val filemerge  = use("filemerge.sx")
-val rename     = use("rename.sx")
+val bytes       = use("../core/bytes.sx")
+val lists       = use("../core/lists.sx")
+val objid       = use("../object/id.sx")
+val types       = use("../object/types.sx")
+val tree        = use("../object/tree.sx")
+val treewalk    = use("../object/treewalk.sx")
+val conflict    = use("../object/conflict.sx")
+val store       = use("../store/store.sx")
+val txnmod      = use("../store/txn.sx")
+val layout      = use("../store/layout.sx")
+val object      = use("../git/object.sx")
+val algebra     = use("algebra.sx")
+val filemerge   = use("filemerge.sx")
+val rename      = use("rename.sx")
 val resolutions = use("resolutions.sx")
-val attributes = use("attributes.sx")
+val attributes  = use("attributes.sx")
 
 pub type TreeTerm = {
     positive: mut bool
@@ -121,7 +121,8 @@ fn find_orig(
     return none
 }
 
-fn has_prefix(path: bytes.Bytes, prefix: bytes.Bytes) bool = trust {    if path.len <= prefix.len {
+fn has_prefix(path: bytes.Bytes, prefix: bytes.Bytes) bool = trust {
+    if path.len <= prefix.len {
         return false
     }
     if !bytes.Bytes.starts_with(path, prefix) {
@@ -354,19 +355,19 @@ fn canonical_targets(
         if m is some mm {
             if mm != none {
                 val t = rename.lookup(mm, path)
-            if t is some dest {
-                val exists: mut bool = false
-                for c in out {
-                    if bytes.Bytes.eql(c.target, dest) {
-                        exists = true
+                if t is some dest {
+                    val exists: mut bool = false
+                    for c in out {
+                        if bytes.Bytes.eql(c.target, dest) {
+                            exists = true
+                        }
                     }
-                }
-                if !exists {
-                    val c: mut ref CanonTarget = @alloc(@sizeof(CanonTarget)) as ref CanonTarget
-                    c.map_index = i
-                    c.target = bytes.Bytes.dup(dest)
-                    @append(out, c)
-                }
+                    if !exists {
+                        val c: mut ref CanonTarget = @alloc(@sizeof(CanonTarget)) as ref CanonTarget
+                        c.map_index = i
+                        c.target = bytes.Bytes.dup(dest)
+                        @append(out, c)
+                    }
                 }
             }
         }
@@ -417,7 +418,10 @@ fn add_value(
     }
 }
 
-fn all_files(adds: list[ref conflict.ConflictValue], removes: list[ref conflict.ConflictValue]) bool = trust {
+fn all_files(
+    adds: list[ref conflict.ConflictValue],
+    removes: list[ref conflict.ConflictValue]
+) bool = trust {
     for v in adds {
         if v.kind != tree.KIND_FILE && v.kind != tree.KIND_EXECUTABLE {
             if v.kind != 0 {
@@ -643,7 +647,11 @@ fn has_children(canon: list[ref OrigEntry], term: usize, path: bytes.Bytes) bool
     return false
 }
 
-fn exact_entry(canon: list[ref OrigEntry], term: usize, path: bytes.Bytes) option[ref OrigEntry] = trust {
+fn exact_entry(
+    canon: list[ref OrigEntry],
+    term: usize,
+    path: bytes.Bytes
+) option[ref OrigEntry] = trust {
     for e in canon {
         if e.term == term && bytes.Bytes.eql(e.path, path) {
             return some e

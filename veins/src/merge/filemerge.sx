@@ -4,16 +4,16 @@
 /// Binary detection is performed by the caller; this module only deals with
 /// text. Line buffers are borrowed from the caller's blob data.
 
-val bytes  = use("../core/bytes.sx")
-val buf    = use("../core/buf.sx")
-val lists  = use("../core/lists.sx")
-val objid  = use("../object/id.sx")
-val blob   = use("../object/blob.sx")
+val bytes   = use("../core/bytes.sx")
+val buf     = use("../core/buf.sx")
+val lists   = use("../core/lists.sx")
+val objid   = use("../object/id.sx")
+val blob    = use("../object/blob.sx")
 val content = use("../object/content.sx")
-val store  = use("../store/store.sx")
-val raw    = use("../object/raw.sx")
-val txnmod = use("../store/txn.sx")
-val object = use("../git/object.sx")
+val store   = use("../store/store.sx")
+val raw     = use("../object/raw.sx")
+val txnmod  = use("../store/txn.sx")
+val object  = use("../git/object.sx")
 
 pub val OP_CONTEXT: u8 = 32
 pub val OP_ADD: u8 = 43
