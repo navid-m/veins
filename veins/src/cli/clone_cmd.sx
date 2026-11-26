@@ -117,6 +117,11 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                 policy = bytes.Bytes.dup(bytes.Bytes.slice(av, 7, av.len))
             } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-key:", 5)) {
                 key_name = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
+                if bytes.Bytes.starts_with(key_name, bytes.bytes(c"ed25519:", 8)) {
+                    cmsg.error_prefix()
+                    stdio.eprint("-key: expects a local key name, not a public key\n", {})
+                    return 1
+                }
                 key_explicit = true
             } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-pin:", 5)) {
                 tls_pin = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))

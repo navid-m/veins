@@ -66,7 +66,11 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         }
         val kn = remote_config.key_name_of(repo, remote)
         if kn is some k {
-            key = k
+            if credentials.local_key_exists(k) {
+                key = k
+            } else {
+                bytes.free_owned(k)
+            }
         }
         val pn = remote_config.tls_pin_of(repo, remote)
         if pn is some pv {

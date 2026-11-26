@@ -53,6 +53,11 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             val av: bytes.Bytes = bytes.from_cstr(a)
             if bytes.Bytes.starts_with(av, bytes.bytes(c"-key:", 5)) {
                 explicit_key = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
+                if bytes.Bytes.starts_with(explicit_key, bytes.bytes(c"ed25519:", 8)) {
+                    cmsg.error_prefix()
+                    stdio.eprint("-key: expects a local key name, not a public key\n", {})
+                    return 1
+                }
             } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
                 cmsg.error_prefix()
                 stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
@@ -108,13 +113,19 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     } else {
         match key_name {
             some k => {
-                key = k
+                if credentials.local_key_exists(k) {
+                    key = k
+                } else {
+                    bytes.free_owned(k)
+                }
             }
             none => {
-                val fallback = credentials.key_for_url(url)
-                if fallback is some ck {
-                    key = ck
-                }
+            }
+        }
+        if key.ptr == none {
+            val fallback = credentials.key_for_url(url)
+            if fallback is some ck {
+                key = ck
             }
         }
     }
