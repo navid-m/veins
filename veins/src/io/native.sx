@@ -7,7 +7,7 @@ val str        = use("std/string")
 val allocators = use("std/allocators")
 val bytes      = use("../core/bytes.sx")
 
-extern (C) fn open(path: ref u8, flags: i32, mode: i32) i32 = "open"
+extern (C) fn open(path: ref u8, flags: i32, ...) i32 = "open"
 extern (C) fn write(fd: i32, buf: ref void, n: usize) i64 = "write"
 extern (C) fn fsync(fd: i32) i32 = "fsync"
 extern (C) fn close(fd: i32) i32 = "close"

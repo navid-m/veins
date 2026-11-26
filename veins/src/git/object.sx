@@ -3,7 +3,7 @@
 /// Supports loose objects, pack v2/v3 files with OFS/REF deltas, and both v1
 /// and v2 pack indexes. The importer uses this instead of shelling out to git.
 
-lib "z"
+link "-lz"
 lib "crypto"
 
 val str   = use("std/string")

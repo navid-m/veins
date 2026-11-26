@@ -22,7 +22,7 @@ val native     = use("../io/native.sx")
 val object     = use("../git/object.sx")
 val lazy       = use("../git/lazy.sx")
 
-extern (C) fn openat(dirfd: i32, path: ref u8, flags: i32, mode: i32) i32 = "openat"
+extern (C) fn openat(dirfd: i32, path: ref u8, flags: i32, ...) i32 = "openat"
 extern (C) fn mkdirat(dirfd: i32, path: ref u8, mode: i32) i32 = "mkdirat"
 extern (C) fn symlinkat(target: ref u8, newdirfd: i32, linkpath: ref u8) i32 = "symlinkat"
 extern (C) fn unlinkat(dirfd: i32, path: ref u8, flags: i32) i32 = "unlinkat"

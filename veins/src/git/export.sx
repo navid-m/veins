@@ -4,7 +4,7 @@
 /// commits missing from the ID map are visited, and each object is hashed
 /// exactly once.
 
-lib "z"
+link "-lz"
 
 val str      = use("std/string")
 val stdio    = use("std/stdio")
