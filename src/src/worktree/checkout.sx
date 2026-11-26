@@ -465,7 +465,14 @@ fn write_task(job: ref CheckoutJob, task: ref CheckoutTask) bool = trust {
         some t => {
             val success: mut bool = false
             if task.kind == tree.KIND_SYMLINK {
-                success = write_symlink(job.handles, t, task.target, job.git, job.git_lock, job.has_git)
+                success = write_symlink(
+                    job.handles,
+                    t,
+                    task.target,
+                    job.git,
+                    job.git_lock,
+                    job.has_git
+                )
             } else {
                 val flags: i32 = o_wronly() | o_creat() | o_trunc() | o_nofollow() | o_cloexec()
                 val mode: u32 = FILE_MODE
@@ -476,7 +483,15 @@ fn write_task(job: ref CheckoutJob, task: ref CheckoutTask) bool = trust {
                 }
                 val fd: i32 = mut_fd
                 if fd >= 0 {
-                    success = write_blob_data(job.handles, fd, task.target, 0, job.git, job.git_lock, job.has_git)
+                    success = write_blob_data(
+                        job.handles,
+                        fd,
+                        task.target,
+                        0,
+                        job.git,
+                        job.git_lock,
+                        job.has_git
+                    )
                     if success {
                         val want: mut u32 = FILE_MODE
                         if task.kind == tree.KIND_EXECUTABLE {

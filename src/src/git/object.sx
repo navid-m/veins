@@ -550,7 +550,10 @@ fn cache_map_put(pack: ref GitPack, offset: u64, entry: usize) void = trust {
         idx = (idx + 1) & mask
         if idx == start {
             if tomb >= 0 {
-                val tslot: ref u32 = @ptradd(pack.cache_map as ref void, ((tomb as usize) * 4) as i64) as ref u32
+                val tslot: ref u32 = @ptradd(
+                    pack.cache_map as ref void,
+                    ((tomb as usize) * 4) as i64
+                ) as ref u32
                 @store32(tslot as ref void, (entry + 1) as i32)
             }
             return

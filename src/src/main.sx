@@ -10,6 +10,7 @@ val selftest_cmd = use("cli/selftest_cmd.sx")
 val git_cmd      = use("cli/git_cmd.sx")
 val checkout_cmd = use("cli/checkout_cmd.sx")
 val help_cmd     = use("cli/help_cmd.sx")
+val bench_cmd    = use("cli/bench_cmd.sx")
 
 fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = {
     if a == none {
@@ -102,6 +103,9 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"version", 7) || cmd_is(cmd, c"--version", 9) {
         stdio.puts("vn 0.0.1 (vein-store 1)")
         return 0
+    }
+    if cmd_is(cmd, c"bench-import", 12) {
+        return bench_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"help", 4) || cmd_is(cmd, c"--help", 6) || cmd_is(cmd, c"-h", 2) {
         return help_cmd.run(args, 2)

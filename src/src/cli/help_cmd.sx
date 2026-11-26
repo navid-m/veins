@@ -11,13 +11,14 @@ pub fn usage() void = trust {
     stdio.puts("vein is a tool for managing source code")
     stdio.puts("")
     stdio.puts("commands:")
-    stdio.puts("  init       create a repository")
-    stdio.puts("  git        import from git")
-    stdio.puts("  checkout   write a revision into the working directory")
-    stdio.puts("  fsck       verify repository integrity")
-    stdio.puts("  self-test  run the format self-tests")
-    stdio.puts("  version    print version information")
-    stdio.puts("  help       show help for a command")
+    stdio.puts("  init         create a repository")
+    stdio.puts("  git          import from git")
+    stdio.puts("  checkout     write a revision into the working directory")
+    stdio.puts("  fsck         verify repository integrity")
+    stdio.puts("  self-test    run the format self-tests")
+    stdio.puts("  version      print version information")
+    stdio.puts("  bench-import compare lazy import metadata using the git CLI")
+    stdio.puts("  help         show help for a command")
     stdio.puts("")
     stdio.puts("run 'vn help <command>' for details")
 }
@@ -81,6 +82,13 @@ fn show_selftest() void = trust {
     stdio.puts("usage: vn self-test")
     stdio.puts("")
     stdio.puts("run the format self-tests")
+}
+
+fn show_bench_import() void = trust {
+    stdio.puts("usage: vn bench-import <gitdir>")
+    stdio.puts("")
+    stdio.puts("run the lazy-import metadata pass using the git CLI backend")
+    stdio.puts("and print commit, tree, entry, and lazy-blob counts")
 }
 
 fn show_version() void = trust {
@@ -148,6 +156,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"version", 7) {
         show_version()
+        return 0
+    }
+    if cmd_is(cmd, c"bench-import", 12) {
+        show_bench_import()
         return 0
     }
     if cmd_is(cmd, c"help", 4) {
