@@ -830,7 +830,7 @@ pub fn main() i32 = trust {
         return selftest_cmd.run()
     }
     if cmd_is(cmd, c"version", 7) || cmd_is(cmd, c"-version", 8) {
-        stdio.puts("vn 0.0.1 (veins-store 1)")
+        stdio.puts("veins v0.0.1 (veins-store 1)")
         return 0
     }
     if cmd_is(cmd, c"bench-import", 12) {
