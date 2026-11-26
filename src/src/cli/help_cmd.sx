@@ -76,7 +76,7 @@ fn show_checkout() void = trust {
 }
 
 fn show_fsck() void = trust {
-    stdio.puts("usage: vn fsck [path] [-v]")
+    stdio.puts("usage: vn fsck [path] [-verbose]")
     stdio.puts("")
     stdio.puts("verify pack, index, object, and operation-log integrity")
     stdio.puts("")
@@ -84,7 +84,7 @@ fn show_fsck() void = trust {
     stdio.puts("  [path]                    repository to check (default: .)")
     stdio.puts("")
     stdio.puts("options:")
-    stdio.puts("  -v, --verbose             print verbose output")
+    stdio.puts("  -v, -verbose              print verbose output")
 }
 
 fn show_selftest() void = trust {
@@ -113,13 +113,13 @@ fn show_status() void = trust {
 }
 
 fn show_log() void = trust {
-    stdio.puts("usage: vn log [-r <revset>]")
+    stdio.puts("usage: vn log [-rev <revset>]")
     stdio.puts("")
     stdio.puts("show commit history")
 }
 
 fn show_diff() void = trust {
-    stdio.puts("usage: vn diff [-r <rev>] [<rev> <rev>]")
+    stdio.puts("usage: vn diff [-rev <rev>] [<rev> <rev>]")
     stdio.puts("")
     stdio.puts("show a unified diff")
 }
@@ -131,13 +131,13 @@ fn show_new() void = trust {
 }
 
 fn show_describe() void = trust {
-    stdio.puts("usage: vn describe [-m <message>] [<message>]")
+    stdio.puts("usage: vn describe [-message <message>] [<message>]")
     stdio.puts("")
     stdio.puts("set the working-copy commit message")
 }
 
 fn show_commit() void = trust {
-    stdio.puts("usage: vn commit -m <message>")
+    stdio.puts("usage: vn commit -message <message>")
     stdio.puts("")
     stdio.puts("set the message and start a new change")
 }
