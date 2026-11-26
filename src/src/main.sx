@@ -26,6 +26,16 @@ fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = {
     return bytes.Bytes.eql(bytes.from_cstr(a), bytes.bytes(text, len))
 }
 
+fn is_flag(a: ref u8) bool = trust {
+    if a == none {
+        return false
+    }
+    if @strlen(a) == 0 {
+        return false
+    }
+    return @load8(a) == 45
+}
+
 fn run_init(args: list[ref u8], start: usize) i32 = trust {
     val mut_path: mut str.StringView = str.from_cstr(c".")
     val source: mut option[str.StringView] = none
@@ -59,12 +69,18 @@ fn run_init(args: list[ref u8], start: usize) i32 = trust {
 fn run_fsck(args: list[ref u8], start: usize) i32 = trust {
     val mut_path: mut str.StringView = str.from_cstr(c".")
     val verbose: mut bool = false
+    val end_flags: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
-            if cmd_is(a, c"-v", 2) || cmd_is(a, c"--verbose", 9) {
+            if !end_flags && cmd_is(a, c"--", 2) {
+                end_flags = true
+            } elif !end_flags && (cmd_is(a, c"-v", 2) || cmd_is(a, c"--verbose", 9)) {
                 verbose = true
+            } elif !end_flags && is_flag(a) {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
             } else {
                 mut_path = str.from_cstr(a)
             }
@@ -104,19 +120,28 @@ fn run_status() i32 = trust {
 
 fn run_log(args: list[ref u8], start: usize) i32 = trust {
     val rev: mut bytes.Bytes = bytes.empty()
+    val end_flags: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
-            if cmd_is(a, c"-r", 2) || cmd_is(a, c"--rev", 5) {
+            if !end_flags && cmd_is(a, c"--", 2) {
+                end_flags = true
+            } elif !end_flags && (cmd_is(a, c"-r", 2) || cmd_is(a, c"--rev", 5)) {
                 if i + 1 < @len(args) {
                     val v = @get(args, i + 1)
                     if v is some rv {
                         rev = bytes.from_cstr(rv)
                         i++
                     }
+                } else {
+                    stdio.eprint("vn: {s} requires a revision\n", {str.from_cstr(a)})
+                    return 1
                 }
-            } elif !cmd_is(a, c"--", 2) {
+            } elif !end_flags && is_flag(a) {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
+            } else {
                 rev = bytes.from_cstr(a)
             }
         }
@@ -137,19 +162,30 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
 
 fn run_diff(args: list[ref u8], start: usize) i32 = trust {
     val revs: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val end_flags: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
-            if cmd_is(a, c"-r", 2) || cmd_is(a, c"--rev", 5) {
+            if !end_flags && cmd_is(a, c"--", 2) {
+                end_flags = true
+            } elif !end_flags && (cmd_is(a, c"-r", 2) || cmd_is(a, c"--rev", 5)) {
                 if i + 1 < @len(args) {
                     val v = @get(args, i + 1)
                     if v is some rv {
                         @append(revs, bytes.from_cstr(rv))
                         i++
                     }
+                } else {
+                    stdio.eprint("vn: {s} requires a revision\n", {str.from_cstr(a)})
+                    @listfree(revs)
+                    return 1
                 }
-            } elif !cmd_is(a, c"--", 2) {
+            } elif !end_flags && is_flag(a) {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                @listfree(revs)
+                return 1
+            } else {
                 @append(revs, bytes.from_cstr(a))
             }
         }
@@ -172,11 +208,18 @@ fn run_diff(args: list[ref u8], start: usize) i32 = trust {
 
 fn run_new(args: list[ref u8], start: usize) i32 = trust {
     val revs: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val end_flags: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
-            if !cmd_is(a, c"--", 2) {
+            if !end_flags && cmd_is(a, c"--", 2) {
+                end_flags = true
+            } elif !end_flags && is_flag(a) {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                @listfree(revs)
+                return 1
+            } else {
                 @append(revs, bytes.from_cstr(a))
             }
         }
@@ -197,31 +240,51 @@ fn run_new(args: list[ref u8], start: usize) i32 = trust {
     }
 }
 
-fn parse_message(args: list[ref u8], start: usize) list[bytes.Bytes] = trust {
+fn parse_message(args: list[ref u8], start: usize) result[list[bytes.Bytes], i32] = trust {
     val parts: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    val end_flags: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
-            if cmd_is(a, c"-m", 2) || cmd_is(a, c"--message", 9) {
+            if !end_flags && cmd_is(a, c"--", 2) {
+                end_flags = true
+            } elif !end_flags && (cmd_is(a, c"-m", 2) || cmd_is(a, c"--message", 9)) {
                 if i + 1 < @len(args) {
                     val v = @get(args, i + 1)
                     if v is some rv {
                         @append(parts, bytes.from_cstr(rv))
                         i++
                     }
+                } else {
+                    stdio.eprint("vn: {s} requires a message\n", {str.from_cstr(a)})
+                    @listfree(parts)
+                    return err 1
                 }
-            } elif !cmd_is(a, c"--", 2) {
+            } elif !end_flags && is_flag(a) {
+                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                @listfree(parts)
+                return err 1
+            } else {
                 @append(parts, bytes.from_cstr(a))
             }
         }
         i++
     }
-    return parts
+    return ok parts
 }
 
 fn run_describe(args: list[ref u8], start: usize) i32 = trust {
-    val parts = parse_message(args, start)
+    val parsed = parse_message(args, start)
+    val parts: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    match parsed {
+        ok x => {
+            parts = x
+        }
+        err code => {
+            return code
+        }
+    }
     val repo_opt = open_repo_or_error(str.from_cstr(c"."))
     match repo_opt {
         some repo => {
@@ -238,19 +301,21 @@ fn run_describe(args: list[ref u8], start: usize) i32 = trust {
 }
 
 fn run_commit(args: list[ref u8], start: usize) i32 = trust {
-    val parts = parse_message(args, start)
+    val parsed = parse_message(args, start)
+    val parts: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
+    match parsed {
+        ok x => {
+            parts = x
+        }
+        err code => {
+            return code
+        }
+    }
     val repo_opt = open_repo_or_error(str.from_cstr(c"."))
     match repo_opt {
         some repo => {
-            val d: i32 = new_cmd.describe(repo, parts)
+            val n: i32 = new_cmd.commit_changes(repo, parts)
             @listfree(parts)
-            if d != 0 {
-                layout.free_repo(repo)
-                return d
-            }
-            val empty: list[bytes.Bytes] = lists.new[bytes.Bytes]()
-            val n: i32 = new_cmd.new_change(repo, empty)
-            @listfree(empty)
             layout.free_repo(repo)
             return n
         }
