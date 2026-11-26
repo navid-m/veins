@@ -432,7 +432,7 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"checkout", 8) {
         return checkout_cmd.run(args, 2)
     }
-    if cmd_is(cmd, c"status", 6) {
+    if cmd_is(cmd, c"status", 6) || cmd_is(cmd, c"stat", 4) {
         return run_status()
     }
     if cmd_is(cmd, c"log", 3) {

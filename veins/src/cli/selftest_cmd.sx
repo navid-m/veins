@@ -548,6 +548,6 @@ pub fn run() i32 = trust {
         return 1
     }
     msg.info_prefix()
-    stdio.print("self-test: OK\n", {})
+    stdio.print("self-test: ok\n", {})
     return 0
 }
