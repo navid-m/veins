@@ -31,12 +31,12 @@ fn new_rule(
     base: bytes.Bytes
 ) ref Rule = trust {
     val r: mut ref Rule = @alloc(@sizeof(Rule)) as ref Rule
-    r.pattern = pattern
+    r.pattern = bytes.Bytes.dup(pattern)
     r.negated = negated
     r.dir_only = dir_only
     r.anchored = anchored
     r.has_slash = has_slash
-    r.base = base
+    r.base = bytes.Bytes.dup(base)
     return r
 }
 
@@ -127,7 +127,7 @@ pub fn load_file(rules: mut Rules, repo_root: str.StringView, base: bytes.Bytes,
             for pos <= data.len {
                 val at_end: bool = pos == data.len
                 if at_end || bytes.Bytes.at(data, pos) == 10 {
-                    add_line(rules, bytes.Bytes.dup(base), bytes.Bytes.slice(data, line_start, pos))
+                    add_line(rules, base, bytes.Bytes.slice(data, line_start, pos))
                     line_start = pos + 1
                 }
                 pos++
