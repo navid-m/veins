@@ -207,15 +207,17 @@ fn show_show() void = trust {
 }
 
 fn show_hash() void = trust {
-    stdio.puts("usage: vn hash [rev]")
+    stdio.puts("usage: vn hash [rev] [-short|-long]")
     stdio.puts("")
-    stdio.puts("print the full commit hash for a revision")
+    stdio.puts("print the commit hash for a revision")
     stdio.puts("")
     stdio.puts("arguments:")
     stdio.puts("  [rev]                     revision to hash (default: @)")
     stdio.puts("")
     stdio.puts("options:")
     stdio.puts("  -rev <rev>                revision to hash")
+    stdio.puts("  -short                    print the 12-character abbreviated hash")
+    stdio.puts("  -long                     print the full 64-character hash (default)")
 }
 
 fn show_bookmark() void = trust {

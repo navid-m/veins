@@ -41,6 +41,7 @@ fn free_id(id: objid.Id) void = trust {
 
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val rev: mut bytes.Bytes = bytes.empty()
+    val short: mut bool = false
     val end_flags: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
@@ -48,6 +49,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         if o is some a {
             if !end_flags && cmd_is(a, c"--", 2) {
                 end_flags = true
+            } elif !end_flags && cmd_is(a, c"-short", 6) {
+                short = true
+            } elif !end_flags && cmd_is(a, c"-long", 5) {
+                short = false
             } elif !end_flags && (cmd_is(a, c"-r", 2) || cmd_is(a, c"-rev", 4)) {
                 if i + 1 < @len(args) {
                     val v = @get(args, i + 1)
@@ -125,7 +130,11 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
 
     val hex: ref u8 = objid.Id.hex(target)
-    stdio.print("{s}\n", {str.view(hex, 64)})
+    val width: mut usize = 64
+    if short {
+        width = 12
+    }
+    stdio.print("{s}\n", {str.view(hex, width)})
     @free(hex as ref void)
     free_id(target)
     store.close(st)
