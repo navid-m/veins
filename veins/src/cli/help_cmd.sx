@@ -11,7 +11,7 @@ fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = trust {
 pub fn usage() void = trust {
     stdio.puts("veins is a tool for managing source code")
     stdio.puts("")
-    stdio.puts("commands:")
+    stdio.puts("subcommands:")
     stdio.puts("  init         create a repository")
     stdio.puts("  git          import from or export to git")
     stdio.puts("  co           write a revision into the working directory; alias: checkout")
