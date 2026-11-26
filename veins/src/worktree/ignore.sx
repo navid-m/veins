@@ -216,6 +216,11 @@ fn glob_here(pattern: bytes.Bytes, pi: usize, text: bytes.Bytes, ti: usize) bool
     return glob_here(pattern, pi + 1, text, ti + 1)
 }
 
+/// Match a single gitignore-style glob against a relative path.
+pub fn glob_match(pattern: bytes.Bytes, path: bytes.Bytes) bool = trust {
+    return glob_here(pattern, 0, path, 0)
+}
+
 fn component_end(text: bytes.Bytes, start: usize) usize = trust {
     val i: mut usize = start
     for i < text.len && bytes.Bytes.at(text, i) != 47 {
@@ -288,6 +293,43 @@ pub fn ignored(rules: Rules, path: bytes.Bytes, is_dir: bool) bool = trust {
         }
     }
     return ignored_flag
+}
+
+/// Evaluate the complete ignore state for one repository-relative path,
+/// including root and per-directory `.vnexclude` / `.gitignore` files.
+pub fn path_ignored(repo_root: str.StringView, path: bytes.Bytes) bool = trust {
+    val rules: mut Rules = empty()
+    load_root(rules, repo_root)
+
+    // Load the rules in every directory that contains the path.
+    val i: mut usize = 0
+    for i < path.len {
+        if bytes.Bytes.at(path, i) == 47 {
+            val base: bytes.Bytes = bytes.Bytes.slice(path, 0, i)
+            load_file(rules, repo_root, base, str.from_cstr(c".vnexclude"))
+            load_file(rules, repo_root, base, str.from_cstr(c".gitignore"))
+        }
+        i++
+    }
+
+    // An ignored ancestor directory keeps its contents out of snapshots.
+    val result: mut bool = false
+    val j: mut usize = 0
+    for j < path.len {
+        if bytes.Bytes.at(path, j) == 47 {
+            val dir: bytes.Bytes = bytes.Bytes.slice(path, 0, j)
+            if ignored(rules, dir, true) {
+                result = true
+                break
+            }
+        }
+        j++
+    }
+    if !result {
+        result = ignored(rules, path, false)
+    }
+    free(rules)
+    return result
 }
 
 pub fn free(rules: Rules) void = trust {

@@ -46,7 +46,7 @@ veins exists because git has three properties that are painful for the primary u
 
 === Naming
 
-The product and file format are named *veins*. The command-line program is named `vn` (`vn.exe` on Windows). All command examples in this document use `vn`. The name `veins` is used for the repository directory (`.veins/`), configuration and attribute files (`.veinsignore`, `.veinsattributes`), the object-ID domain separator, and reserved header keys (`veins-change-id`, `veins-sig`). Conforming implementations of the format are not required to ship a program called `vn`.
+The product and file format are named *veins*. The command-line program is named `vn` (`vn.exe` on Windows). All command examples in this document use `vn`. The name `veins` is used for the repository directory (`.veins/`), configuration and attribute files (`.vnexclude`, `.veinsattributes`), the object-ID domain separator, and reserved header keys (`veins-change-id`, `veins-sig`). Conforming implementations of the format are not required to ship a program called `vn`.
 
 === Conventions
 
@@ -502,9 +502,15 @@ The working copy is represented by a commit (conventionally `@`) recorded in the
 * Tracked state is determined by the tree of the working-copy commit, plus any new files that are not ignored.
 * veins MUST keep a stat cache (path, size, mtime in nanoseconds, inode, content ID) in `.veins/working_copy/`. A file whose stat data is unchanged MUST NOT be re-read. A file whose mtime is within a "racy" window (less than 2 seconds old relative to the cache write) MUST be re-verified by content.
 * New or changed files are chunked and hashed in parallel. Files are only read once.
-* Ignore rules come from `.vnexclude` (gitignore syntax). If `ignore.git = true` (default), `.gitignore` files are also honored.
+* Ignore rules come from `.vnexclude` (gitignore syntax), which `vn ex` appends to. If `ignore.git = true` (default), `.gitignore` files are also honored.
 * File modes: only the owner execute bit is tracked. Line endings are not translated; bytes on disk are bytes in the store.
 * Exact renames (a deleted path and an added path with the same content ID) are recorded automatically in the snapshot commit's `renames`. With `rename.autodetect = similar` (default), added/deleted pairs with similarity of at least 60% are also recorded. `rename.autodetect = off` records only renames made with `vn mv`.
+
+=== Untracking paths
+
+`vn rm [-delete] <path>...` removes paths from the working-copy tree. By default the files remain on disk; `-delete` also removes the matched tracked files from disk. Arguments are resolved relative to the current directory and may be literal paths or globs using `*`, `?`, and `**`. `*` and `?` do not cross directory separators. If any argument does not match a tracked path, the command MUST fail without changing the working-copy tree.
+
+Because every command snapshots the working copy first, a path that remains on disk and is not ignored will be added back to the working-copy tree by the next snapshot. `vn rm` MUST warn about such paths. `vn ex <pattern>...` appends gitignore-style patterns to the repository-root `.vnexclude` so that removed paths stay untracked. A successful `vn rm` records one operation.
 
 === Checkout safety
 
@@ -1065,7 +1071,8 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn log [-rev <revset>] [-no-col-titles]` | Show history, newest first, flagging conflicted and divergent changes.
 | `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
 | `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
-| `vn mv`, `vn rm` | Move or remove tracked files, recording renames.
+| `vn mv` | Move tracked files, recording renames.
+| `vn rm [-delete] <path>...`, `vn ex <pattern>...` | Untrack paths from the working copy (files stay on disk by default), or add ignore patterns to `.vnexclude`.
 | `vn merge <rev>...` | Create a merge commit. Never fails; may produce conflicts.
 | `vn rebase -s <rev> -d <rev>` | Rewrite commits onto a new parent, auto-rebasing descendants.
 | `vn squash`, `vn split`, `vn abandon` | Rewrite or remove changes.

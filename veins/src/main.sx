@@ -18,6 +18,8 @@ val diff_cmd     = use("cli/diff_cmd.sx")
 val new_cmd      = use("cli/new_cmd.sx")
 val op_cmd       = use("cli/op_cmd.sx")
 val inf_cmd      = use("cli/inf_cmd.sx")
+val rm_cmd       = use("cli/rm_cmd.sx")
+val ex_cmd       = use("cli/ex_cmd.sx")
 val lists        = use("core/lists.sx")
 val layout       = use("store/layout.sx")
 
@@ -461,6 +463,12 @@ pub fn main() i32 = trust {
     }
     if cmd_is(cmd, c"new", 3) {
         return run_new(args, 2)
+    }
+    if cmd_is(cmd, c"rm", 2) {
+        return rm_cmd.run(args, 2)
+    }
+    if cmd_is(cmd, c"ex", 2) {
+        return ex_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"desc", 4) || cmd_is(cmd, c"describe", 8) {
         return run_describe(args, 2)

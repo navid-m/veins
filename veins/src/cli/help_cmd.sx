@@ -20,7 +20,9 @@ pub fn usage() void = trust {
     stdio.puts("  log          show commit history")
     stdio.puts("  diff         show a unified diff")
     stdio.puts("  new          start a new change")
-    stdio.puts("  desc         set the working-copy commit messag; alias: describe")
+    stdio.puts("  rm           untrack paths, keeping files on disk by default")
+    stdio.puts("  ex           add paths or globs to .vnexclude")
+    stdio.puts("  desc         set the working-copy commit message; alias: describe")
     stdio.puts("  go           describe and start a new change; alias: commit")
     stdio.puts("  undo         restore the previous operation view")
     stdio.puts("  op           operation log commands")
@@ -147,6 +149,29 @@ fn show_new() void = trust {
     stdio.puts("start a new empty change on top of the working copy or a revision")
 }
 
+fn show_rm() void = trust {
+    stdio.puts("usage: vn rm [-delete] <path>...")
+    stdio.puts("")
+    stdio.puts("remove paths from the working-copy tree")
+    stdio.puts("")
+    stdio.puts("files stay on disk by default. Arguments may be paths or globs and are")
+    stdio.puts("resolved relative to the current directory. Supported wildcards are")
+    stdio.puts("'*', '?', and '**'; '*' and '?' do not cross directory separators.")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -delete                   delete matching files from disk after untracking")
+}
+
+fn show_ex() void = trust {
+    stdio.puts("usage: vn ex <pattern>...")
+    stdio.puts("")
+    stdio.puts("append ignore patterns to the repository root .vnexclude")
+    stdio.puts("")
+    stdio.puts("patterns use gitignore syntax and are resolved relative to the current")
+    stdio.puts("directory. Quote wildcard patterns so the shell does not expand them:")
+    stdio.puts("  vn ex '*.dSYM'")
+}
+
 fn show_describe() void = trust {
     stdio.puts("usage: vn desc [-message <message>] [<message>]")
     stdio.puts("")
@@ -229,6 +254,14 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"new", 3) {
         show_new()
+        return 0
+    }
+    if cmd_is(cmd, c"rm", 2) {
+        show_rm()
+        return 0
+    }
+    if cmd_is(cmd, c"ex", 2) {
+        show_ex()
         return 0
     }
     if cmd_is(cmd, c"desc", 4) || cmd_is(cmd, c"describe", 8) {
