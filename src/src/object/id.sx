@@ -144,8 +144,8 @@ pub fn (ChangeId) hex(v: self) ref u8 = {
 
 /// Object ID domain separator and type byte, then the body.
 pub fn object_id_into(type_byte: u8, body: bytes.Bytes, out: ref u8) void = {
-    val b: mut buf.Buf = buf.new(body.len + 8)
-    buf.Buf.put_raw(b, c"vein/1", 6)
+    val b: mut buf.Buf = buf.new(body.len + 9)
+    buf.Buf.put_raw(b, c"veins/1", 7)
     buf.Buf.put_u8(b, 0)
     buf.Buf.put_u8(b, type_byte)
     buf.Buf.put_bytes(b, body)

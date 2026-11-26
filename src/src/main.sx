@@ -82,7 +82,7 @@ fn open_repo_or_error(path: str.StringView) option[layout.Repo] = trust {
             return some repo
         }
         none => {
-            stdio.eprint("vn: not a vein repository\n", {})
+            stdio.eprint("vn: not a veins repository\n", {})
             return none
         }
     }
@@ -379,7 +379,7 @@ pub fn main() i32 = trust {
         return selftest_cmd.run()
     }
     if cmd_is(cmd, c"version", 7) || cmd_is(cmd, c"--version", 9) {
-        stdio.puts("vn 0.0.1 (vein-store 1)")
+        stdio.puts("vn 0.0.1 (veins-store 1)")
         return 0
     }
     if cmd_is(cmd, c"bench-import", 12) {

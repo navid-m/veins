@@ -1,4 +1,4 @@
-/// Prepare the `.vein/git` mirror from an existing git repository.
+/// Prepare the `.veins/git` mirror from an existing git repository.
 
 val str    = use("std/string")
 val bytes  = use("../core/bytes.sx")
@@ -126,7 +126,7 @@ fn copy_tree(src: str.StringView, dst: str.StringView) bool = trust {
     return !failed
 }
 
-/// Copy the source git directory into `.vein/git`. Existing mirrors are left
+/// Copy the source git directory into `.veins/git`. Existing mirrors are left
 /// untouched and treated as already prepared.
 pub fn prepare(repo: layout.Repo, source: str.StringView) i32 = trust {
     val target: str.StringView = layout.git_dir(repo)

@@ -103,12 +103,12 @@ pub fn save_map(repo: layout.Repo, name: str.StringView, map: oidmap.OidMap) boo
     return success
 }
 
-fn vein_hex(id: objid.Id) ref u8 = {
+fn veins_hex(id: objid.Id) ref u8 = {
     return objid.Id.hex(id)
 }
 
 pub fn save_raw(repo: layout.Repo, id: objid.Id, body: bytes.Bytes) bool = trust {
-    val hex: ref u8 = vein_hex(id)
+    val hex: ref u8 = veins_hex(id)
     val base: str.StringView = layout.raw_dir(repo)
     val name: str.StringView = str.from_cstr(hex)
     val final: str.StringView = files.join(base, name)
@@ -126,7 +126,7 @@ pub fn save_raw(repo: layout.Repo, id: objid.Id, body: bytes.Bytes) bool = trust
 }
 
 pub fn has_raw(repo: layout.Repo, id: objid.Id) bool = trust {
-    val hex: ref u8 = vein_hex(id)
+    val hex: ref u8 = veins_hex(id)
     val base: str.StringView = layout.raw_dir(repo)
     val name: str.StringView = str.from_cstr(hex)
     val path: str.StringView = files.join(base, name)
@@ -138,7 +138,7 @@ pub fn has_raw(repo: layout.Repo, id: objid.Id) bool = trust {
 }
 
 pub fn load_raw(repo: layout.Repo, id: objid.Id) option[bytes.Bytes] = trust {
-    val hex: ref u8 = vein_hex(id)
+    val hex: ref u8 = veins_hex(id)
     val base: str.StringView = layout.raw_dir(repo)
     val name: str.StringView = str.from_cstr(hex)
     val path: str.StringView = files.join(base, name)
@@ -157,7 +157,7 @@ fn native_path(repo: layout.Repo) str.StringView = {
 }
 
 /// Remember that a commit was created natively so the exporter knows whether
-/// to add the `vein-change-id` header.
+/// to add the `veins-change-id` header.
 pub fn mark_native(repo: layout.Repo, id: objid.Id) bool = trust {
     val hex: ref u8 = objid.Id.hex(id)
     val line: ref u8 = @fmtalloc("{s}\n", {str.from_cstr(hex)})

@@ -22,7 +22,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             return status
         }
         none => {
-            stdio.eprint("vn: not a vein repository\n", {})
+            stdio.eprint("vn: not a veins repository\n", {})
             return 1
         }
     }

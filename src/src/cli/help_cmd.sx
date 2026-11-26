@@ -8,7 +8,7 @@ fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = trust {
 }
 
 pub fn usage() void = trust {
-    stdio.puts("vein is a tool for managing source code")
+    stdio.puts("veins is a tool for managing source code")
     stdio.puts("")
     stdio.puts("commands:")
     stdio.puts("  init         create a repository")
@@ -34,7 +34,7 @@ pub fn usage() void = trust {
 fn show_init() void = trust {
     stdio.puts("usage: vn init [path] [-git-import:<gitdir>]")
     stdio.puts("")
-    stdio.puts("create a vein repository, optionally importing an existing git repository")
+    stdio.puts("create a veins repository, optionally importing an existing git repository")
     stdio.puts("")
     stdio.puts("arguments:")
     stdio.puts("  [path]                    directory to create (default: .)")
@@ -60,7 +60,7 @@ fn show_git_import() void = trust {
     stdio.puts("import commits and refs reachable from a git repository")
     stdio.puts("")
     stdio.puts("arguments:")
-    stdio.puts("  [path]                    vein repository (default: .)")
+    stdio.puts("  [path]                    veins repository (default: .)")
     stdio.puts("")
     stdio.puts("options:")
     stdio.puts("  -source:<gitdir>          prepare the mirror from <gitdir> before importing")
@@ -157,7 +157,7 @@ fn show_op() void = trust {
 fn show_git_export() void = trust {
     stdio.puts("usage: vn git export [path]")
     stdio.puts("")
-    stdio.puts("export commits reachable from bookmarks and tags into .vein/git")
+    stdio.puts("export commits reachable from bookmarks and tags into .veins/git")
 }
 
 fn show_help() void = trust {

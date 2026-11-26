@@ -14,7 +14,7 @@ fn is_dot_name(b: bytes.Bytes) bool = {
 }
 
 /// A tree entry name: non-empty, not `.` or `..`, no `/` or NUL, and not
-/// `.vein` in any case.
+/// `.veins` in any case.
 pub fn valid_name(b: bytes.Bytes) bool = {
     if b.len == 0 || b.len > prim.MAX_NAME_LEN {
         return false
@@ -30,8 +30,8 @@ pub fn valid_name(b: bytes.Bytes) bool = {
     if is_dot_name(b) {
         return false
     }
-    val vein: bytes.Bytes = bytes.bytes(c".vein", 5)
-    if bytes.Bytes.eql_ascii_ci(b, vein) {
+    val veins: bytes.Bytes = bytes.bytes(c".veins", 6)
+    if bytes.Bytes.eql_ascii_ci(b, veins) {
         return false
     }
     return true

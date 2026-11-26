@@ -50,7 +50,7 @@ fn warn(ctx: mut Ctx, path: str.StringView, msg: str.StringView) void = {
 }
 
 fn format_ok(d: bytes.Bytes) bool = {
-    val expected: bytes.Bytes = bytes.bytes(c"vein-store 1", 12)
+    val expected: bytes.Bytes = bytes.bytes(c"veins-store 1", 13)
     if bytes.Bytes.eql(d, expected) {
         return true
     }
@@ -70,14 +70,14 @@ fn check_format(ctx: mut Ctx) bool = trust {
             d = x
         }
         none => {
-            report(ctx, layout.root_view(ctx.repo), "missing .vein/format")
+            report(ctx, layout.root_view(ctx.repo), "missing .veins/format")
             return false
         }
     }
     val valid_format: bool = format_ok(d)
     files.free_buffer(d)
     if !valid_format {
-        report(ctx, layout.root_view(ctx.repo), "unsupported .vein/format")
+        report(ctx, layout.root_view(ctx.repo), "unsupported .veins/format")
         return false
     }
     return true

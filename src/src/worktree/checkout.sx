@@ -1,4 +1,4 @@
-/// Parallel, path-safe checkout from a vein tree into the working directory.
+/// Parallel, path-safe checkout from a veins tree into the working directory.
 
 val str        = use("std/string")
 val stdio      = use("std/stdio")
@@ -606,7 +606,7 @@ fn walk_tree(
     files.free_buffer(body)
 }
 
-fn parse_vein_hex(hex: bytes.Bytes) option[objid.Id] = trust {
+fn parse_veins_hex(hex: bytes.Bytes) option[objid.Id] = trust {
     if hex.len != 64 {
         return none
     }
@@ -686,7 +686,7 @@ fn resolve_revision(v: ref view.View, rev: bytes.Bytes) option[objid.Id] = trust
     if tg is some id2 {
         return some id2
     }
-    return parse_vein_hex(rev)
+    return parse_veins_hex(rev)
 }
 
 /// Check out `rev` (empty means the working-copy commit) into the repository.

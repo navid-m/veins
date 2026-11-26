@@ -1,4 +1,4 @@
-/// Membership set keyed by 32-byte vein object IDs.
+/// Membership set keyed by 32-byte veins object IDs.
 
 val bytes = use("../core/bytes.sx")
 

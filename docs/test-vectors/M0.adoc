@@ -1,4 +1,4 @@
-= vein Format Test Vectors: Milestone 0
+= veins Format Test Vectors: Milestone 0
 :revnumber: 1
 :revdate: 2026-11-25
 
@@ -12,7 +12,7 @@ Object IDs use the domain separator from the specification:
 
 [source,text]
 ----
-object_id = BLAKE3("vein/1" 0x00 || type_byte || body)
+object_id = BLAKE3("veins/1" 0x00 || type_byte || body)
 type_byte: chunk=1 blob=2 tree=3 commit=4 conflict=5 operation=6 view=7
 ----
 
@@ -45,8 +45,8 @@ Chunking that input produces exactly two chunks:
 |===
 | Chunk | Length | Object ID
 
-| 0 | `262144` | `a6a4efd6c6330d328e0a3e2a97fb6202771433ffeeea099a93f8df08399b44fd`
-| 1 | `37856` | `4c899670c3ec130e9ce03b5061d2593c2fa4f66661c6285f470e57dc65284444`
+| 0 | `262144` | `c83c67617ae4445631508cc4edba83ba58d9e996cea40c980ec69a8b6da86458`
+| 1 | `37856` | `0c91665d423fd704baae9454d24697460c4898fbf16cc6ad498d3f750d073a4b`
 |===
 
 The manifest for this file is a single leaf node (form 1) with those two
@@ -54,7 +54,7 @@ entries. Its blob ID is:
 
 [source,text]
 ----
-34bb8e7c00665b61c882fe1cae0a51a44d6ad1719fd44a1b22c991ae6a3c24bc
+937fe1a8d674aa28cb9fa074a76ea84cdc1d6c61e209f47bbdebbe4361b698cf
 ----
 
 == FastCDC gear table
@@ -64,7 +64,7 @@ Each entry is derived reproducibly:
 
 [source,text]
 ----
-gear[i] = u64le( BLAKE3("vein/fastcdc/gear/v1" || u8(i))[0..8] )
+gear[i] = u64le( BLAKE3("veins/fastcdc/gear/v1" || u8(i))[0..8] )
 i = 0..255
 ----
 
@@ -73,7 +73,7 @@ table is:
 
 [source,text]
 ----
-52097d05a1f8eefb70604af851826bea02cf3f47f46aa129a661d630a40972da
+e9688c81fa99f8a16eeda8ee984c2ba9c1cd2951d11559048b8959b2c85e9495
 ----
 
 Parameters: minimum 16 KiB, average 64 KiB, maximum 256 KiB, normalization
@@ -104,17 +104,17 @@ longer than ten bytes, and any tenth byte other than `00` or `01`.
 |===
 | Object | Body hex | ID | Notes
 
-| empty tree | `00` | `01fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc41` | empty list
-| inline blob `hello` | `000568656c6c6f` | `aecaf09bed6d5bd166cf9f24e88f73081460ec292f4a5eeb7daf4a1078e33d7c` | form 0 + bytes
+| empty tree | `00` | `8be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb` | empty list
+| inline blob `hello` | `000568656c6c6f` | `f04a7f7324bbb7279471b5c656c893ee51b62ed9f9bad4c8cb8a289101f68240` | form 0 + bytes
 |===
 
 The following vectors use these three inline blobs:
 
 [source,text]
 ----
-base   = "base"   -> 000462617365 -> c11596e0f11881620de9b26e54c4c1233e4d9545c09b7a677f0011121a9b56b6
-ours   = "ours"   -> 00046f757273 -> a77d538ccdf102fc33a4f20dfd0a67e9aa16a996bee763f2a14a3fd512d20e75
-theirs = "theirs" -> 0006746865697273 -> 4a1f7bff6488363e0902d1c71bb7eb514bcee359ca4fcd2fb3099e152389275f
+base   = "base"   -> 000462617365 -> 7d134a69fee08c8ce7d1d9345bcce91013203f944b444b70e3a5bb8450105a88
+ours   = "ours"   -> 00046f757273 -> 065f24446352ad751d7cd19c4716a416650eeebf045693f5fd8fb719a55b636c
+theirs = "theirs" -> 0006746865697273 -> 070fdf8c316002e69cc696514c4c60f7df366f79cf36aafc8e905e6ae2dbd4f8
 ----
 
 === Conflict
@@ -128,14 +128,14 @@ body = 02
        01 || theirs_id
        01
        01 || base_id
-id   = d6d530d1e90142531d26d6db8489b0c42654b312d27b56f74b45d97f2b00e7a9
+id   = 02b5ddd6d982a32aa19d1c1b11d09165b44667b0c33acd993c44457dedcabd06
 ----
 
 Full body hex:
 
 [source,text]
 ----
-0201a77d538ccdf102fc33a4f20dfd0a67e9aa16a996bee763f2a14a3fd512d20e75014a1f7bff6488363e0902d1c71bb7eb514bcee359ca4fcd2fb3099e152389275f0101c11596e0f11881620de9b26e54c4c1233e4d9545c09b7a677f0011121a9b56b6
+0201065f24446352ad751d7cd19c4716a416650eeebf045693f5fd8fb719a55b636c01070fdf8c316002e69cc696514c4c60f7df366f79cf36aafc8e905e6ae2dbd4f801017d134a69fee08c8ce7d1d9345bcce91013203f944b444b70e3a5bb8450105a88
 ----
 
 === Commit
@@ -148,20 +148,20 @@ message `initial commit`, `renames_state = 1`, no renames, no extra headers.
 [source,text]
 ----
 body = 0100
-       01fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc41
+       8be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb
        0b0c0d0e0f101112131415161718191a
        05416c696365 11616c696365406578616d706c652e636f6d 00f153650000000000 0000
        05416c696365 11616c696365406578616d706c652e636f6d 00f153650000000000 0000
        0e696e697469616c20636f6d6d6974
        01 00 00
-id   = c6a60eba55e527a7b746aee77e66fc5e8e60ef31c5c407d57eaceaeececebb3c
+id   = 7f648b3621402df01985d121888c89c37107274fb8bb54661f12deca6cc72299
 ----
 
 Full body hex:
 
 [source,text]
 ----
-010001fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc410b0c0d0e0f101112131415161718191a05416c69636511616c696365406578616d706c652e636f6d00f1536500000000000005416c69636511616c696365406578616d706c652e636f6d00f153650000000000000e696e697469616c20636f6d6d6974010000
+01008be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb0b0c0d0e0f101112131415161718191a05416c69636511616c696365406578616d706c652e636f6d00f1536500000000000005416c69636511616c696365406578616d706c652e636f6d00f153650000000000000e696e697469616c20636f6d6d6974010000
 ----
 
 === View
@@ -176,14 +176,14 @@ body = 01 || commit_id
        00
        00
        01 || 0764656661756c74 || commit_id
-id   = 9ba517b0693bd2016b9662f18fb54ca0ceaadc2ab08c4d87d9c4c9e42e689eed
+id   = a2e19569bb3b5c28775bc8503c45c4edce6d51f55303e39bc02eec529324cd11
 ----
 
 Full body hex:
 
 [source,text]
 ----
-01c6a60eba55e527a7b746aee77e66fc5e8e60ef31c5c407d57eaceaeececebb3c01046d61696e0101c6a60eba55e527a7b746aee77e66fc5e8e60ef31c5c407d57eaceaeececebb3c000000010764656661756c74c6a60eba55e527a7b746aee77e66fc5e8e60ef31c5c407d57eaceaeececebb3c
+017f648b3621402df01985d121888c89c37107274fb8bb54661f12deca6cc7229901046d61696e01017f648b3621402df01985d121888c89c37107274fb8bb54661f12deca6cc72299000000010764656661756c747f648b3621402df01985d121888c89c37107274fb8bb54661f12deca6cc72299
 ----
 
 === Operation
@@ -198,14 +198,14 @@ body = 00 || view_id
        0068e5cf8b01000000 0000
        04686f7374 05616c696365 1273656c6674657374206f7065726174696f6e
        00
-id   = 99a9dea611815d7320e8481495227bf62e8a224ec873f3cd1daca5b4e2ece4f1
+id   = 0a5494529353fb5886870a128139e07d95f40afcd831afc423617808f31dc426
 ----
 
 Full body hex:
 
 [source,text]
 ----
-009ba517b0693bd2016b9662f18fb54ca0ceaadc2ab08c4d87d9c4c9e42e689eed0068e5cf8b01000000000068e5cf8b010000000004686f737405616c6963651273656c6674657374206f7065726174696f6e00
+00a2e19569bb3b5c28775bc8503c45c4edce6d51f55303e39bc02eec529324cd110068e5cf8b01000000000068e5cf8b010000000004686f737405616c6963651273656c6674657374206f7065726174696f6e00
 ----
 
 == Pack and index
@@ -224,14 +224,14 @@ record    tree_id (32 bytes)
           raw_length 01
           stored_length 01
           body 00
-trailer   294c1017488cc29fd32a67b299e998e7d995f5636ef245e1a5bc47be5c1e1042
+trailer   72c385a83448a5e16853735a79a212f0377d0e40be777d121271758525dbc911
 ----
 
 Full pack hex:
 
 [source,text]
 ----
-56504b3101000000010000000000000001fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc410300010100294c1017488cc29fd32a67b299e998e7d995f5636ef245e1a5bc47be5c1e1042
+56504b310100000001000000000000008be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb030001010072c385a83448a5e16853735a79a212f0377d0e40be777d121271758525dbc911
 ----
 
 Its index is 1136 bytes. The index contains the fanout, sorted IDs, the
@@ -243,8 +243,8 @@ reproducing 1136 bytes here, the published checks are:
 | Property | Value
 
 | Length | `1136`
-| BLAKE3 of the complete index | `64bae9db19aa5bf84e4fe72e9cfe38e9563c5baa04abb4a4ca887dbdc94e4b1a`
-| Index trailer (last 32 bytes) | `786a72638bd8cfe021cc57f54977ff76ed0e760f48e787e7735cbf9f571f4f9e`
+| BLAKE3 of the complete index | `d5dfb7b2ce4235f87856c12ff2e0b65d817dc29dfedad62ba34e71d74dca0cfc`
+| Index trailer (last 32 bytes) | `4b137fd82e5d340b9abb3613679fa7d1217b2e94872e7967f810c4ec453990e3`
 | Record offset | `16`
 |===
 

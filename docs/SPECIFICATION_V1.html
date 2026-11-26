@@ -5,7 +5,7 @@
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="generator" content="Asciidoctor 2.0.20">
-<title>vein: Version Control System Specification</title>
+<title>veins: Version Control System Specification</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Open+Sans:300,300italic,400,400italic,600,600italic%7CNoto+Serif:400,400italic,700,700italic%7CDroid+Sans+Mono:400,700">
 <style>
 /*! Asciidoctor default stylesheet | MIT License | https://asciidoctor.org */
@@ -436,7 +436,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 </head>
 <body class="book toc2 toc-left">
 <div id="header">
-<h1>vein: Version Control System Specification</h1>
+<h1>veins: Version Control System Specification</h1>
 <div class="details">
 <span id="revnumber">version 0.1-draft,</span>
 <span id="revdate">2026-11-24</span>
@@ -514,11 +514,11 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <ul class="sectlevel2">
 <li><a href="#_the_mirror_repository">8.1. The mirror repository</a></li>
 <li><a href="#_id_mapping">8.2. ID mapping</a></li>
-<li><a href="#_import_git_to_vein">8.3. Import (git to vein)</a></li>
-<li><a href="#_export_vein_to_git">8.4. Export (vein to git)</a></li>
+<li><a href="#_import_git_to_veins">8.3. Import (git to veins)</a></li>
+<li><a href="#_export_veins_to_git">8.4. Export (veins to git)</a></li>
 <li><a href="#_refs">8.5. Refs</a></li>
 <li><a href="#_pull_request_workflow">8.6. Pull request workflow</a></li>
-<li><a href="#_leaving_vein">8.7. Leaving vein</a></li>
+<li><a href="#_leaving_veins">8.7. Leaving veins</a></li>
 <li><a href="#_invariants">8.8. Invariants</a></li>
 </ul>
 </li>
@@ -574,7 +574,7 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <div class="sectionbody">
 <div class="quoteblock abstract">
 <blockquote>
-vein (command-line program: <code>vn</code>) is a single-user-first version control system built around a chunked, content-addressed object store, an operation log with stable change IDs, and first-class conflicts that never insert markers into files. It keeps a two-way bridge to git so history can be imported from git, mirrored to git, and abandoned back to git at any time.
+veins (command-line program: <code>vn</code>) is a single-user-first version control system built around a chunked, content-addressed object store, an operation log with stable change IDs, and first-class conflicts that never insert markers into files. It keeps a two-way bridge to git so history can be imported from git, mirrored to git, and abandoned back to git at any time.
 </blockquote>
 </div>
 <div class="admonitionblock note">
@@ -597,7 +597,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <div class="sect2">
 <h3 id="_purpose">1.1. Purpose</h3>
 <div class="paragraph">
-<p>vein exists because git has three properties that are painful for the primary use case (a solo developer working on large projects, some of which commit large generated files that are regenerated many times):</p>
+<p>veins exists because git has three properties that are painful for the primary use case (a solo developer working on large projects, some of which commit large generated files that are regenerated many times):</p>
 </div>
 <div class="olist arabic">
 <ol class="arabic">
@@ -627,7 +627,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <p><strong>Seamless merges.</strong> A merge never fails and never blocks. Conflicts are values stored in history, not text inserted into files.</p>
 </li>
 <li>
-<p><strong>Lossless git interoperability.</strong> History can be imported from git, exported to git, and round-tripped with identical git object IDs. A user can leave vein for git at any time without losing commit history.</p>
+<p><strong>Lossless git interoperability.</strong> History can be imported from git, exported to git, and round-tripped with identical git object IDs. A user can leave veins for git at any time without losing commit history.</p>
 </li>
 <li>
 <p><strong>Remote sharing</strong> through a native fetch/push protocol with lazy chunk fetching.</p>
@@ -646,10 +646,10 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <div class="ulist">
 <ul>
 <li>
-<p>Replacing git as an ecosystem. Pull requests, issues, and CI remain git-hosted, and vein interoperates with them through the bridge.</p>
+<p>Replacing git as an ecosystem. Pull requests, issues, and CI remain git-hosted, and veins interoperates with them through the bridge.</p>
 </li>
 <li>
-<p>Delta compression. vein trades some store size for random access and fast reads (see <a href="#sec-perf">Performance requirements</a>).</p>
+<p>Delta compression. veins trades some store size for random access and fast reads (see <a href="#sec-perf">Performance requirements</a>).</p>
 </li>
 <li>
 <p>Semantic (AST-level) merging in v1. The merge engine is designed so a structural layer can be added later.</p>
@@ -666,7 +666,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <div class="sect2">
 <h3 id="_naming">1.4. Naming</h3>
 <div class="paragraph">
-<p>The product and file format are named <strong>vein</strong>. The command-line program is named <code>vn</code> (<code>vn.exe</code> on Windows). All command examples in this document use <code>vn</code>. The name <code>vein</code> is retained for the repository directory (<code>.vein/</code>), configuration and attribute files (<code>.veinignore</code>, <code>.veinattributes</code>), the object-ID domain separator, and reserved header keys (<code>vein-change-id</code>, <code>vein-sig</code>). Conforming implementations of the format are not required to ship a program called <code>vn</code>.</p>
+<p>The product and file format are named <strong>veins</strong>. The command-line program is named <code>vn</code> (<code>vn.exe</code> on Windows). All command examples in this document use <code>vn</code>. The name <code>veins</code> is used for the repository directory (<code>.veins/</code>), configuration and attribute files (<code>.veinsignore</code>, <code>.veinsattributes</code>), the object-ID domain separator, and reserved header keys (<code>veins-change-id</code>, <code>veins-sig</code>). Conforming implementations of the format are not required to ship a program called <code>vn</code>.</p>
 </div>
 </div>
 <div class="sect2">
@@ -691,7 +691,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <tbody>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">vn</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">The command-line program (<code>vn.exe</code> on Windows) used to operate on vein repositories.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The command-line program (<code>vn.exe</code> on Windows) used to operate on veins repositories.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Object</p></td>
@@ -739,7 +739,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Mirror</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">The bare git repository <code>.vein/git</code> that vein keeps in sync with its own history.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The bare git repository <code>.veins/git</code> that veins keeps in sync with its own history.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Promised object</p></td>
@@ -779,7 +779,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <tbody>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Git relationship</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Two-way. vein can export to git and import commits back from git (for example contributor pull requests).</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Two-way. veins can export to git and import commits back from git (for example contributor pull requests).</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Remotes</p></td>
@@ -795,7 +795,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Renames</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Recorded explicitly in vein commits. Heuristic detection is used for imported git history.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Recorded explicitly in veins commits. Heuristic detection is used for imported git history.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Conflict presentation</p></td>
@@ -864,15 +864,15 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Reference transports</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">SSH (stdio), TLS 1.3 (<code>vein://</code>), and local stdio (<code>file://</code>).</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">SSH (stdio), TLS 1.3 (<code>veins://</code>), and local stdio (<code>file://</code>).</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Access management</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">A text file <code>.vein/access</code> in the served repository, edited only locally on the server with <code>vn access</code>. There is no remote administration in v1.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">A text file <code>.veins/access</code> in the served repository, edited only locally on the server with <code>vn access</code>. There is no remote administration in v1.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Revocation</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Removing a key from <code>.vein/access</code>. Takes effect on new connections, and open sessions are re-checked when the file changes.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Removing a key from <code>.veins/access</code>. Takes effect on new connections, and open sessions are re-checked when the file changes.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Write role scope</p></td>
@@ -964,14 +964,14 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 </tbody>
 </table>
 <div class="paragraph">
-<p>Names, paths, emails, and messages are arbitrary bytes. vein MUST NOT assume UTF-8 for stored data.</p>
+<p>Names, paths, emails, and messages are arbitrary bytes. veins MUST NOT assume UTF-8 for stored data.</p>
 </div>
 </div>
 <div class="sect2">
 <h3 id="sec-ids">3.2. Object IDs</h3>
 <div class="listingblock">
 <div class="content">
-<pre class="rouge highlight"><code data-lang="text">object_id = BLAKE3( "vein/1" 0x00 || type_byte || body )</code></pre>
+<pre class="rouge highlight"><code data-lang="text">object_id = BLAKE3( "veins/1" 0x00 || type_byte || body )</code></pre>
 </div>
 </div>
 <table class="tableblock frame-all grid-all stretch">
@@ -1157,7 +1157,7 @@ form 2: list&lt; { id child_blob_id, varint total_length } &gt;</code></pre>
 </tbody>
 </table>
 <div class="paragraph">
-<p>Entry name rules. A name MUST be non-empty, MUST NOT be <code>.</code> or <code>..</code>, MUST NOT contain <code>/</code> or NUL, and MUST NOT equal <code>.vein</code> (any case). Implementations MUST refuse to check out a tree containing a name equal, case-insensitively, to <code>.git</code> or <code>.vein</code>.</p>
+<p>Entry name rules. A name MUST be non-empty, MUST NOT be <code>.</code> or <code>..</code>, MUST NOT contain <code>/</code> or NUL, and MUST NOT equal <code>.veins</code> (any case). Implementations MUST refuse to check out a tree containing a name equal, case-insensitively, to <code>.git</code> or <code>.veins</code>.</p>
 </div>
 <div class="admonitionblock note">
 <table>
@@ -1166,7 +1166,7 @@ form 2: list&lt; { id child_blob_id, varint total_length } &gt;</code></pre>
 <i class="fa icon-note" title="Note"></i>
 </td>
 <td class="content">
-vein sorts directory entries as plain names. Git sorts directory entries as if they ended with <code>/</code>. The git exporter MUST re-sort entries using git&#8217;s rule.
+veins sorts directory entries as plain names. Git sorts directory entries as if they ended with <code>/</code>. The git exporter MUST re-sort entries using git&#8217;s rule.
 </td>
 </tr>
 </table>
@@ -1233,10 +1233,10 @@ list&lt;{bytes key, bytes value}&gt; extra     ; ordered</code></pre>
 <div class="ulist">
 <ul>
 <li>
-<p><code>renames_state = 1</code> means the renames list is authoritative: any path not listed was not renamed relative to that parent. <code>renames_state = 0</code> means rename information is unknown and the merge engine MUST fall back to heuristics. Commits created by vein use state 1. Commits imported from git use state 0.</p>
+<p><code>renames_state = 1</code> means the renames list is authoritative: any path not listed was not renamed relative to that parent. <code>renames_state = 0</code> means rename information is unknown and the merge engine MUST fall back to heuristics. Commits created by veins use state 1. Commits imported from git use state 0.</p>
 </li>
 <li>
-<p><code>extra</code> carries headers from imported git commits (<code>encoding</code>, <code>gpgsig</code>, <code>mergetag</code>, and others) so they can be exported verbatim. Keys beginning with <code>vein-</code> are reserved.</p>
+<p><code>extra</code> carries headers from imported git commits (<code>encoding</code>, <code>gpgsig</code>, <code>mergetag</code>, and others) so they can be exported verbatim. Keys beginning with <code>veins-</code> are reserved.</p>
 </li>
 <li>
 <p>The change ID is generated randomly when a change is first created and copied unchanged when the change is rewritten (amended, rebased, squashed).</p>
@@ -1358,8 +1358,8 @@ target_set = { list&lt;opt&lt;id&gt;&gt; adds, list&lt;opt&lt;id&gt;&gt; removes
 <h3 id="_repository_layout">4.1. Repository layout</h3>
 <div class="listingblock">
 <div class="content">
-<pre class="rouge highlight"><code data-lang="text">.vein/
-  format               "vein-store 1"
+<pre class="rouge highlight"><code data-lang="text">.veins/
+  format               "veins-store 1"
   config               local configuration (never tracked)
   access               server only: authorized keys and the anonymous-read setting
   lock                 advisory lock for compaction and gc
@@ -1368,7 +1368,7 @@ target_set = { list&lt;opt&lt;id&gt;&gt; adds, list&lt;opt&lt;id&gt;&gt; removes
     tmp/               in-progress writes
   op_heads/            one empty file per current operation head (named by op ID)
   git/                 bare git repository (the mirror)
-  git-map/             mapping tables between vein IDs and git IDs
+  git-map/             mapping tables between veins IDs and git IDs
   working_copy/        stat cache, draft-edit references, conflict bookkeeping
   resolutions/         recorded conflict resolutions</code></pre>
 </div>
@@ -1377,7 +1377,7 @@ target_set = { list&lt;opt&lt;id&gt;&gt; adds, list&lt;opt&lt;id&gt;&gt; removes
 <div class="sect2">
 <h3 id="_pack_files">4.2. Pack files</h3>
 <div class="paragraph">
-<p>vein has no loose objects and no deltas. Objects are stored in pack files that are written once and never modified.</p>
+<p>veins has no loose objects and no deltas. Objects are stored in pack files that are written once and never modified.</p>
 </div>
 <div class="listingblock">
 <div class="content">
@@ -1539,10 +1539,10 @@ record:
 <div class="ulist">
 <ul>
 <li>
-<p>A change ID is created when a commit is first created by vein (random, 16 bytes), and is copied to the rewritten commit when that commit is amended, rebased, or squashed.</p>
+<p>A change ID is created when a commit is first created by veins (random, 16 bytes), and is copied to the rewritten commit when that commit is amended, rebased, or squashed.</p>
 </li>
 <li>
-<p>A commit imported from git receives a change ID derived deterministically from its git SHA-1 (the first 16 bytes of BLAKE3 over <code>"vein/change" || git_sha</code>), unless the git commit carries a <code>vein-change-id</code> header, in which case that value is used.</p>
+<p>A commit imported from git receives a change ID derived deterministically from its git SHA-1 (the first 16 bytes of BLAKE3 over <code>"veins/change" || git_sha</code>), unless the git commit carries a <code>veins-change-id</code> header, in which case that value is used.</p>
 </li>
 <li>
 <p>Change IDs are displayed in lowercase base32 (RFC 4648 alphabet), as the shortest unique prefix with a minimum of 4 characters.</p>
@@ -1564,7 +1564,7 @@ record:
 <div class="sect2">
 <h3 id="_model_review">6.1. Model <strong>(review)</strong></h3>
 <div class="paragraph">
-<p>The working copy is represented by a commit (conventionally <code>@</code>) recorded in the view per workspace. Before each command that reads or writes the working copy, vein MUST snapshot the files on disk into <code>@</code> (creating a new commit with the same change ID, and an operation if anything changed). Consequences:</p>
+<p>The working copy is represented by a commit (conventionally <code>@</code>) recorded in the view per workspace. Before each command that reads or writes the working copy, veins MUST snapshot the files on disk into <code>@</code> (creating a new commit with the same change ID, and an operation if anything changed). Consequences:</p>
 </div>
 <div class="ulist">
 <ul>
@@ -1588,7 +1588,7 @@ record:
 <p>Tracked state is determined by the tree of the working-copy commit, plus any new files that are not ignored.</p>
 </li>
 <li>
-<p>vein MUST keep a stat cache (path, size, mtime in nanoseconds, inode, content ID) in <code>.vein/working_copy/</code>. A file whose stat data is unchanged MUST NOT be re-read. A file whose mtime is within a "racy" window (less than 2 seconds old relative to the cache write) MUST be re-verified by content.</p>
+<p>veins MUST keep a stat cache (path, size, mtime in nanoseconds, inode, content ID) in <code>.veins/working_copy/</code>. A file whose stat data is unchanged MUST NOT be re-read. A file whose mtime is within a "racy" window (less than 2 seconds old relative to the cache write) MUST be re-verified by content.</p>
 </li>
 <li>
 <p>New or changed files are chunked and hashed in parallel. Files are only read once.</p>
@@ -1860,7 +1860,7 @@ record:
 <p><code>vn status</code> shows conflicted paths and the number of conflicted commits in the ancestry of <code>@</code>.</p>
 </li>
 <li>
-<p>Edits to <code>&lt;path&gt;</code> while the conflict is unresolved are <strong>drafts</strong>. The snapshot stores the draft as a blob, referenced from <code>.vein/working_copy/</code> and from the view of the working-copy operation, so that the edit is recorded and survives undo and checkout. A draft never alters the stored conflict.</p>
+<p>Edits to <code>&lt;path&gt;</code> while the conflict is unresolved are <strong>drafts</strong>. The snapshot stores the draft as a blob, referenced from <code>.veins/working_copy/</code> and from the view of the working-copy operation, so that the edit is recorded and survives undo and checkout. A draft never alters the stored conflict.</p>
 </li>
 </ol>
 </div>
@@ -1907,13 +1907,13 @@ record:
 <div class="sect2">
 <h3 id="_resolution_memory">7.10. Resolution memory</h3>
 <div class="paragraph">
-<p>When <code>merge.rerere = true</code> (default), vein records resolutions: the key is the BLAKE3 of the simplified conflict object, and the value is the resolved blob ID. The recorded resolutions are stored in <code>.vein/resolutions/</code>. Whenever a merge or rebase produces a conflict object whose key has a recorded resolution, vein resolves it automatically and notes it in the operation description. Keys are exact, so only identical conflicts are reused.</p>
+<p>When <code>merge.rerere = true</code> (default), veins records resolutions: the key is the BLAKE3 of the simplified conflict object, and the value is the resolved blob ID. The recorded resolutions are stored in <code>.veins/resolutions/</code>. Whenever a merge or rebase produces a conflict object whose key has a recorded resolution, veins resolves it automatically and notes it in the operation description. Keys are exact, so only identical conflicts are reused.</p>
 </div>
 </div>
 <div class="sect2">
 <h3 id="_path_policies">7.11. Path policies</h3>
 <div class="paragraph">
-<p>A tracked <code>.veinattributes</code> file assigns attributes to paths, with one <code>glob attr=value</code> rule per line (later rules override earlier ones).</p>
+<p>A tracked <code>.veinsattributes</code> file assigns attributes to paths, with one <code>glob attr=value</code> rule per line (later rules override earlier ones).</p>
 </div>
 <table class="tableblock frame-all grid-all stretch">
 <colgroup>
@@ -1946,7 +1946,7 @@ record:
 </tbody>
 </table>
 <div class="paragraph">
-<p>For <code>merge=regenerate</code>, <code>vn status</code> lists paths that need regeneration. If the local config defines <code>regenerate.&lt;glob&gt; = &lt;command&gt;</code>, <code>vn regenerate</code> runs that command and snapshots the result. A commit that contains a path still marked as needing regeneration triggers a warning. Commands are only read from local config (<code>.vein/config</code>), never from tracked files.</p>
+<p>For <code>merge=regenerate</code>, <code>vn status</code> lists paths that need regeneration. If the local config defines <code>regenerate.&lt;glob&gt; = &lt;command&gt;</code>, <code>vn regenerate</code> runs that command and snapshots the result. A commit that contains a path still marked as needing regeneration triggers a warning. Commands are only read from local config (<code>.veins/config</code>), never from tracked files.</p>
 </div>
 <div class="admonitionblock note">
 <table>
@@ -1969,13 +1969,13 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="sect2">
 <h3 id="_the_mirror_repository">8.1. The mirror repository</h3>
 <div class="paragraph">
-<p>vein maintains a bare git repository at <code>.vein/git</code>. It serves as the staging area for all git traffic. Network operations with git hosts (such as GitHub) are performed by invoking the <code>git</code> executable against this repository, and objects are then imported to or exported from the vein store. This keeps vein independent of the git transport protocols.</p>
+<p>veins maintains a bare git repository at <code>.veins/git</code>. It serves as the staging area for all git traffic. Network operations with git hosts (such as GitHub) are performed by invoking the <code>git</code> executable against this repository, and objects are then imported to or exported from the veins store. This keeps veins independent of the git transport protocols.</p>
 </div>
 </div>
 <div class="sect2">
 <h3 id="_id_mapping">8.2. ID mapping</h3>
 <div class="paragraph">
-<p>The directory <code>.vein/git-map/</code> holds persistent, append-only mapping tables:</p>
+<p>The directory <code>.veins/git-map/</code> holds persistent, append-only mapping tables:</p>
 </div>
 <table class="tableblock frame-all grid-all stretch">
 <colgroup>
@@ -1991,19 +1991,19 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <tbody>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">commits</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">vein commit ID &lt;&#8594; git commit SHA-1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">veins commit ID &lt;&#8594; git commit SHA-1</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">trees</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">vein tree ID &lt;&#8594; git tree SHA-1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">veins tree ID &lt;&#8594; git tree SHA-1</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">blobs</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">vein blob ID &lt;&#8594; git blob SHA-1 (cached, because computing it requires hashing the full content)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">veins blob ID &lt;&#8594; git blob SHA-1 (cached, because computing it requires hashing the full content)</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">raw</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">vein ID &#8594; original git object bytes, for commits and trees that cannot be reconstructed canonically (see below)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">veins ID &#8594; original git object bytes, for commits and trees that cannot be reconstructed canonically (see below)</p></td>
 </tr>
 </tbody>
 </table>
@@ -2012,7 +2012,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </div>
 </div>
 <div class="sect2">
-<h3 id="_import_git_to_vein">8.3. Import (git to vein)</h3>
+<h3 id="_import_git_to_veins">8.3. Import (git to veins)</h3>
 <div class="paragraph">
 <p><code>vn git import</code> converts every git commit reachable from the chosen refs that is not already in the map.</p>
 </div>
@@ -2022,7 +2022,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <p><strong>Order.</strong> Parents before children. Independent subtrees and blobs are converted in parallel.</p>
 </li>
 <li>
-<p><strong>Blobs</strong> are chunked and stored as vein blobs. The SHA-1 to blob ID mapping is recorded.</p>
+<p><strong>Blobs</strong> are chunked and stored as veins blobs. The SHA-1 to blob ID mapping is recorded.</p>
 </li>
 <li>
 <p><strong>Trees</strong> are converted entry by entry. Git modes map as follows: <code>100644</code> &#8594; file; <code>100755</code> &#8594; executable; <code>120000</code> &#8594; symlink; <code>040000</code> &#8594; subtree; <code>160000</code> &#8594; submodule. Any other mode MUST cause the tree to be stored in <code>raw</code>.</p>
@@ -2043,7 +2043,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </div>
 </div>
 <div class="sect2">
-<h3 id="_export_vein_to_git">8.4. Export (vein to git)</h3>
+<h3 id="_export_veins_to_git">8.4. Export (veins to git)</h3>
 <div class="paragraph">
 <p><code>vn git export</code> writes the commits reachable from bookmarks and tags into the mirror.</p>
 </div>
@@ -2053,7 +2053,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <p>Commits are exported parents first. For a commit with a <code>raw</code> entry, those bytes are emitted unchanged (when its tree and parents map to the same git SHAs). Otherwise, the commit is serialized in git&#8217;s canonical form from its fields, with <code>extra</code> headers in order.</p>
 </li>
 <li>
-<p>Native commits (created by vein) include an extra header <code>vein-change-id &lt;hex&gt;</code> <strong>(review)</strong>, so that a later import of the same git commit recovers the change ID. This header is never added to imported commits.</p>
+<p>Native commits (created by veins) include an extra header <code>veins-change-id &lt;hex&gt;</code> <strong>(review)</strong>, so that a later import of the same git commit recovers the change ID. This header is never added to imported commits.</p>
 </li>
 <li>
 <p>Blobs are SHA-1-hashed once per distinct blob ID. The result is cached in the <code>blobs</code> table. SHA-1 MUST be computed with collision detection (sha1dc, as git does).</p>
@@ -2111,9 +2111,9 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </div>
 </div>
 <div class="sect2">
-<h3 id="_leaving_vein">8.7. Leaving vein</h3>
+<h3 id="_leaving_veins">8.7. Leaving veins</h3>
 <div class="paragraph">
-<p><code>vn git export --all</code> followed by copying <code>.vein/git</code> to a normal <code>.git</code> directory MUST yield a git repository whose working tree is identical to the vein working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using vein afterwards.</p>
+<p><code>vn git export --all</code> followed by copying <code>.veins/git</code> to a normal <code>.git</code> directory MUST yield a git repository whose working tree is identical to the veins working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using veins afterwards.</p>
 </div>
 </div>
 <div class="sect2">
@@ -2127,7 +2127,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <p><strong>Import then export</strong> of any git repository reproduces every commit, tree, and blob SHA-1 exactly.</p>
 </li>
 <li>
-<p><strong>Export then import</strong> of any exportable vein history in a fresh repository yields commits whose root trees and ancestry are isomorphic to the original (IDs may differ because change IDs and rename records are not carried unless the header is present).</p>
+<p><strong>Export then import</strong> of any exportable veins history in a fresh repository yields commits whose root trees and ancestry are isomorphic to the original (IDs may differ because change IDs and rename records are not carried unless the header is present).</p>
 </li>
 <li>
 <p><strong>Idempotence.</strong> Repeating import or export with no changes performs no writes to the store other than its logs.</p>
@@ -2168,7 +2168,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <td class="tableblock halign-left valign-top"><p class="tableblock">Secure. No channel binding is available.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vein://host[:port]/repo</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>veins://host[:port]/repo</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">TCP with TLS 1.3 (<code>vn serve --listen</code>).</p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Secure. Channel binding is the TLS exporter value. The client validates the server certificate against the system trust store, or against a pinned fingerprint set in <code>remote.&lt;name&gt;.tls-pin</code>.</p></td>
 </tr>
@@ -2372,7 +2372,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="sect2">
 <h3 id="_server">9.7. Server</h3>
 <div class="paragraph">
-<p><code>vn serve</code> operates on a normal vein store plus a ref table (<code>refs/</code> with one file per bookmark and tag, updated by atomic rename under a lock). A server repository has no working copy. It MUST compact and gc like any other store, and MUST NOT delete objects reachable from any ref.</p>
+<p><code>vn serve</code> operates on a normal veins store plus a ref table (<code>refs/</code> with one file per bookmark and tag, updated by atomic rename under a lock). A server repository has no working copy. It MUST compact and gc like any other store, and MUST NOT delete objects reachable from any ref.</p>
 </div>
 <div class="paragraph">
 <p>Two modes exist:</p>
@@ -2388,7 +2388,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 </ol>
 </div>
 <div class="paragraph">
-<p>Each repository&#8217;s access policy is read from its own <code>.vein/access</code> file.</p>
+<p>Each repository&#8217;s access policy is read from its own <code>.veins/access</code> file.</p>
 </div>
 </div>
 <div class="sect2">
@@ -2464,7 +2464,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="sect2">
 <h3 id="_model">10.1. Model</h3>
 <div class="paragraph">
-<p>A vein server authenticates clients itself, using <strong>Ed25519 keys</strong>. This is independent of the transport: the same keys work over SSH, TLS, and local connections, and the server never uses SSH user names, operating-system accounts, or TLS client certificates to decide what a client may do.</p>
+<p>A veins server authenticates clients itself, using <strong>Ed25519 keys</strong>. This is independent of the transport: the same keys work over SSH, TLS, and local connections, and the server never uses SSH user names, operating-system accounts, or TLS client certificates to decide what a client may do.</p>
 </div>
 <div class="paragraph">
 <p>Authorization is <strong>per repository</strong>. A key has exactly one of two roles on a repository, and a repository MAY additionally allow anonymous reads.</p>
@@ -2504,13 +2504,13 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="ulist">
 <ul>
 <li>
-<p>A key&#8217;s public half is 32 bytes. Its <strong>fingerprint</strong> is the lowercase base32 (RFC 4648 alphabet, no padding) encoding of the first 16 bytes of <code>BLAKE3("vein/key/1" || public_key)</code>, which is 26 characters.</p>
+<p>A key&#8217;s public half is 32 bytes. Its <strong>fingerprint</strong> is the lowercase base32 (RFC 4648 alphabet, no padding) encoding of the first 16 bytes of <code>BLAKE3("veins/key/1" || public_key)</code>, which is 26 characters.</p>
 </li>
 <li>
 <p>Public keys are written as <code>ed25519:</code> followed by unpadded base64url of the 32 bytes.</p>
 </li>
 <li>
-<p>Private keys are stored on the client in the user key directory: <code>$XDG_CONFIG_HOME/vein/keys/</code> (default <code>~/.config/vein/keys/</code>) on Linux and macOS, and <code>%APPDATA%\vein\keys\</code> on Windows. One file per key, named <code>&lt;key name&gt;.key</code>. Each file holds a format version byte and the 32-byte seed. It SHOULD be encrypted with a passphrase (Argon2id key derivation and an authenticated cipher, with parameters recorded in the file).</p>
+<p>Private keys are stored on the client in the user key directory: <code>$XDG_CONFIG_HOME/veins/keys/</code> (default <code>~/.config/veins/keys/</code>) on Linux and macOS, and <code>%APPDATA%\veins\keys\</code> on Windows. One file per key, named <code>&lt;key name&gt;.key</code>. Each file holds a format version byte and the 32-byte seed. It SHOULD be encrypted with a passphrase (Argon2id key derivation and an authenticated cipher, with parameters recorded in the file).</p>
 </li>
 <li>
 <p>On POSIX systems <code>vn</code> MUST refuse to use a private key file that is readable or writable by group or others.</p>
@@ -2530,7 +2530,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="sect2">
 <h3 id="_server_access_file">10.3. Server access file</h3>
 <div class="paragraph">
-<p>The file <code>.vein/access</code> in a served repository defines who may do what. It is UTF-8 text, one directive per line. Blank lines and lines beginning with <code>#</code> are ignored.</p>
+<p>The file <code>.veins/access</code> in a served repository defines who may do what. It is UTF-8 text, one directive per line. Blank lines and lines beginning with <code>#</code> are ignored.</p>
 </div>
 <div class="listingblock">
 <div class="content">
@@ -2675,7 +2675,7 @@ AUTH_OK (server -&gt; client):
 </div>
 <div class="listingblock">
 <div class="content">
-<pre class="rouge highlight"><code data-lang="text">"vein-auth/1" 0x00
+<pre class="rouge highlight"><code data-lang="text">"veins-auth/1" 0x00
 || u16 version              ; the version from HELLO_OK
 || bytes repo                ; exactly as sent in HELLO
 || server_nonce
@@ -2692,10 +2692,10 @@ AUTH_OK (server -&gt; client):
 <p>The server MUST generate <code>server_nonce</code> from a cryptographically secure random source and MUST NOT reuse it. It MUST verify the signature over the message using the nonces of the current connection. A signature is never valid on any other connection.</p>
 </li>
 <li>
-<p><strong>Channel binding.</strong> On TLS, <code>channel_binding</code> is the 32-byte TLS 1.3 exporter value for the label <code>EXPORTER-vein-auth/1</code> with an empty context. This ties the signature to the TLS session, so a malicious intermediary that accepts the client&#8217;s connection cannot forward the signature to the real server. Other transports MUST define their binding. On transports without a binding (SSH stdio, local), it is empty and protection against relay depends on the transport authenticating the server (the SSH host key).</p>
+<p><strong>Channel binding.</strong> On TLS, <code>channel_binding</code> is the 32-byte TLS 1.3 exporter value for the label <code>EXPORTER-veins-auth/1</code> with an empty context. This ties the signature to the TLS session, so a malicious intermediary that accepts the client&#8217;s connection cannot forward the signature to the real server. Other transports MUST define their binding. On transports without a binding (SSH stdio, local), it is empty and protection against relay depends on the transport authenticating the server (the SSH host key).</p>
 </li>
 <li>
-<p>The server finds the public key in <code>.vein/access</code>. If the key is unknown, or its signature is invalid, or the repository does not exist, the server MUST send <code>AUTH_FAILED</code> with identical content and timing characteristics for all three cases, so that probing cannot discover which keys or repositories exist.</p>
+<p>The server finds the public key in <code>.veins/access</code>. If the key is unknown, or its signature is invalid, or the repository does not exist, the server MUST send <code>AUTH_FAILED</code> with identical content and timing characteristics for all three cases, so that probing cannot discover which keys or repositories exist.</p>
 </li>
 <li>
 <p>After a failed attempt the server SHOULD delay its reply by a fixed amount and MUST close the connection after three failed attempts. A server SHOULD rate-limit failed attempts per source address where the transport exposes one.</p>
@@ -2806,10 +2806,10 @@ AUTH_OK (server -&gt; client):
 <div class="sect2">
 <h3 id="_audit_log">10.9. Audit log</h3>
 <div class="paragraph">
-<p>A server SHOULD append to <code>.vein/server.log</code> one line for each connection outcome (time, source address if known, repository, role, key fingerprint or <code>anonymous</code>, and success or error code) and one line for each successful <code>UPDATE_REFS</code> (time, fingerprint, ref name, old and new targets). Logs MUST NOT contain private keys, nonces, or signatures.</p>
+<p>A server SHOULD append to <code>.veins/server.log</code> one line for each connection outcome (time, source address if known, repository, role, key fingerprint or <code>anonymous</code>, and success or error code) and one line for each successful <code>UPDATE_REFS</code> (time, fingerprint, ref name, old and new targets). Logs MUST NOT contain private keys, nonces, or signatures.</p>
 </div>
 <div class="paragraph">
-<p>Authentication identifies the <strong>key that pushed</strong>, not the <strong>author of the commits</strong>. Author and committer fields in commits remain self-asserted. Commit signing is a separate, future feature (see <code>vein-sig</code> in <a href="#sec-commit-obj">Commit objects</a>).</p>
+<p>Authentication identifies the <strong>key that pushed</strong>, not the <strong>author of the commits</strong>. Author and committer fields in commits remain self-asserted. Commit signing is a separate, future feature (see <code>veins-sig</code> in <a href="#sec-commit-obj">Commit objects</a>).</p>
 </div>
 </div>
 <div class="sect2">
@@ -2817,7 +2817,7 @@ AUTH_OK (server -&gt; client):
 <div class="ulist">
 <ul>
 <li>
-<p><strong>Over SSH.</strong> An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass vein&#8217;s authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an <code>authorized_keys</code> entry of the form <code>command="vn serve --stdio /srv/vein/project",restrict ssh-ed25519 &#8230;&#8203;</code>. Then the vein keys, not the SSH accounts, decide each client&#8217;s role.</p>
+<p><strong>Over SSH.</strong> An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass veins&#8217; authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an <code>authorized_keys</code> entry of the form <code>command="vn serve --stdio /srv/veins/project",restrict ssh-ed25519 &#8230;&#8203;</code>. Then the veins keys, not the SSH accounts, decide each client&#8217;s role.</p>
 </li>
 <li>
 <p><strong>Public repositories.</strong> Add <code>anonymous read</code> and serve over the TLS transport. Authenticated keys then matter only for pushing.</p>
@@ -2974,7 +2974,7 @@ AUTH_OK (server -&gt; client):
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">W3 (real)</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">The owner&#8217;s largest private project(s) that motivated vein.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">The owner&#8217;s largest private project(s) that motivated veins.</p></td>
 </tr>
 </tbody>
 </table>
@@ -3028,7 +3028,7 @@ AUTH_OK (server -&gt; client):
 </tbody>
 </table>
 <div class="paragraph">
-<p><strong>Go/no-go gate.</strong> At milestone M1 (see <a href="#sec-milestones">Milestones</a>), measure P2 on W1 and W2. If vein is less than 2x faster than git on the clone of W1, stop and reconsider the design (or use jj with a tuned git repack) before building further.</p>
+<p><strong>Go/no-go gate.</strong> At milestone M1 (see <a href="#sec-milestones">Milestones</a>), measure P2 on W1 and W2. If veins is less than 2x faster than git on the clone of W1, stop and reconsider the design (or use jj with a tuned git repack) before building further.</p>
 </div>
 </div>
 <div class="sect2">
@@ -3051,16 +3051,16 @@ AUTH_OK (server -&gt; client):
 <p><strong>Decompression bombs.</strong> A record&#8217;s declared <code>raw_length</code> MUST be checked against type limits before decompressing, and decompression MUST stop at the declared length.</p>
 </li>
 <li>
-<p><strong>Path attacks.</strong> Checkout MUST NOT write outside the repository root (no <code>..</code>, no absolute paths, no writes through symlinks that point outside, no case-folded <code>.git</code> or <code>.vein</code> components).</p>
+<p><strong>Path attacks.</strong> Checkout MUST NOT write outside the repository root (no <code>..</code>, no absolute paths, no writes through symlinks that point outside, no case-folded <code>.git</code> or <code>.veins</code> components).</p>
 </li>
 <li>
-<p><strong>Code execution.</strong> vein MUST NOT execute commands whose definition comes from tracked or fetched data. Merge tools, regenerate commands, and hooks are read from local config only.</p>
+<p><strong>Code execution.</strong> veins MUST NOT execute commands whose definition comes from tracked or fetched data. Merge tools, regenerate commands, and hooks are read from local config only.</p>
 </li>
 <li>
 <p><strong>Hash function.</strong> BLAKE3 is not known to be vulnerable to collision attacks. Git SHA-1 is only used for export, with collision detection, and a detected collision MUST abort the export.</p>
 </li>
 <li>
-<p><strong>Signatures.</strong> Signature support (<code>vein-sig</code> in <code>extra</code>) is reserved for a future version. Imported <code>gpgsig</code> headers are preserved but not verified by vein.</p>
+<p><strong>Signatures.</strong> Signature support (<code>veins-sig</code> in <code>extra</code>) is reserved for a future version. Imported <code>gpgsig</code> headers are preserved but not verified by veins.</p>
 </li>
 <li>
 <p><strong>Server.</strong> The server MUST validate every pushed object as described in <a href="#sec-protocol">Native protocol</a>, and rate-limit or bound resource use per connection.</p>
@@ -3266,7 +3266,7 @@ AUTH_OK (server -&gt; client):
 <div class="olist arabic">
 <ol class="arabic">
 <li>
-<p><strong>Working copy model.</strong> Should vein offer a git-like staging mode, or is the auto-snapshot model acceptable for all use? (Section "Working copy".)</p>
+<p><strong>Working copy model.</strong> Should veins offer a git-like staging mode, or is the auto-snapshot model acceptable for all use? (Section "Working copy".)</p>
 </li>
 <li>
 <p><strong>Line-aware chunking.</strong> Should chunk cut points prefer line boundaries for text files? This may improve diff and merge alignment, but makes the chunker content-type dependent and changes chunk IDs.</p>
@@ -3275,10 +3275,10 @@ AUTH_OK (server -&gt; client):
 <p><strong>Chunk parameters.</strong> Is 64 KiB average the best size for generated C? Smaller chunks dedupe better but increase manifest and index overhead. This should be tuned on W1 and W3 before the parameters are frozen.</p>
 </li>
 <li>
-<p><strong>Change-ID header.</strong> Is adding <code>vein-change-id</code> to exported native commits acceptable? It changes the git SHA of every native commit versus an export without it, and some users might consider it noise.</p>
+<p><strong>Change-ID header.</strong> Is adding <code>veins-change-id</code> to exported native commits acceptable? It changes the git SHA of every native commit versus an export without it, and some users might consider it noise.</p>
 </li>
 <li>
-<p><strong>Cross-repository identity.</strong> A native commit that is exported and imported into a second repository yields a different vein commit ID than the original. Is that acceptable, or should an optional hashed <code>git_origin</code> field be allowed?</p>
+<p><strong>Cross-repository identity.</strong> A native commit that is exported and imported into a second repository yields a different veins commit ID than the original. Is that acceptable, or should an optional hashed <code>git_origin</code> field be allowed?</p>
 </li>
 <li>
 <p><strong>Submodules and LFS.</strong> Submodules are preserved opaquely. LFS pointer files are ordinary files, and no LFS support is specified.</p>

@@ -29,4 +29,4 @@ b3="$crypto/blake3"
     "$out/blake3_avx2.o" \
     "$out/blake3_avx512.o" \
     "$out/fastcdc_c.o" \
-    -o "$out/vein_native.o"
+    -o "$out/veins_native.o"

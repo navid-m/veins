@@ -6,10 +6,10 @@ val fs    = use("std/fs")
 val bytes = use("../core/bytes.sx")
 val files = use("../io/files.sx")
 
-pub val FORMAT_TEXT_LEN: usize = 12
+pub val FORMAT_TEXT_LEN: usize = 13
 
 fn format_text() bytes.Bytes = {
-    return bytes.bytes(c"vein-store 1", 12)
+    return bytes.bytes(c"veins-store 1", 13)
 }
 
 pub type Repo = {
@@ -28,7 +28,7 @@ fn canonical(p: str.StringView) ref u8 = {
     return trust path.canonicalize_path(p)
 }
 
-/// Find the nearest ancestor (or `start` itself) containing `.vein/format`.
+/// Find the nearest ancestor (or `start` itself) containing `.veins/format`.
 pub fn discover(start: str.StringView) option[Repo] = {
     val abs: mut str.StringView = start
     val joined: mut str.StringView = str.view(none, 0)
@@ -51,7 +51,7 @@ pub fn discover(start: str.StringView) option[Repo] = {
     }
     for {
         val root_b: bytes.Bytes = bytes.from_cstr(cpath)
-        val marker: str.StringView = files.join(str.view(cpath, @strlen(cpath)), ".vein/format")
+        val marker: str.StringView = files.join(str.view(cpath, @strlen(cpath)), ".veins/format")
         val found: bool = files.exists_file(marker)
         files.free_path(marker)
         if found {
@@ -75,44 +75,44 @@ pub fn discover(start: str.StringView) option[Repo] = {
     return none
 }
 
-pub fn vein_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein")
+pub fn veins_dir(r: Repo) str.StringView = {
+    return files.join(root_view(r), ".veins")
 }
 
 pub fn packs_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/store/packs")
+    return files.join(root_view(r), ".veins/store/packs")
 }
 
 pub fn tmp_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/store/tmp")
+    return files.join(root_view(r), ".veins/store/tmp")
 }
 
 pub fn op_heads_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/op-heads")
+    return files.join(root_view(r), ".veins/op-heads")
 }
 
 pub fn git_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/git")
+    return files.join(root_view(r), ".veins/git")
 }
 
 pub fn git_map_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/git-map")
+    return files.join(root_view(r), ".veins/git-map")
 }
 
 pub fn raw_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/git-map/raw")
+    return files.join(root_view(r), ".veins/git-map/raw")
 }
 
 pub fn working_copy_dir(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/working-copy")
+    return files.join(root_view(r), ".veins/working-copy")
 }
 
 pub fn config_path(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/config")
+    return files.join(root_view(r), ".veins/config")
 }
 
 pub fn format_path(r: Repo) str.StringView = {
-    return files.join(root_view(r), ".vein/format")
+    return files.join(root_view(r), ".veins/format")
 }
 
 fn mkdirs_under(r: Repo, sub: str.StringView) bool = {
@@ -141,37 +141,37 @@ fn migrate_dir(r: Repo, old_sub: str.StringView, new_sub: str.StringView) bool =
 }
 
 fn ensure_layout(r: Repo) bool = {
-    if !migrate_dir(r, ".vein/op_heads", ".vein/op-heads") {
+    if !migrate_dir(r, ".veins/op_heads", ".veins/op-heads") {
         return false
     }
-    if !migrate_dir(r, ".vein/working_copy", ".vein/working-copy") {
+    if !migrate_dir(r, ".veins/working_copy", ".veins/working-copy") {
         return false
     }
-    if !mkdirs_under(r, ".vein") {
+    if !mkdirs_under(r, ".veins") {
         return false
     }
-    if !mkdirs_under(r, ".vein/store") {
+    if !mkdirs_under(r, ".veins/store") {
         return false
     }
-    if !mkdirs_under(r, ".vein/store/packs") {
+    if !mkdirs_under(r, ".veins/store/packs") {
         return false
     }
-    if !mkdirs_under(r, ".vein/store/tmp") {
+    if !mkdirs_under(r, ".veins/store/tmp") {
         return false
     }
-    if !mkdirs_under(r, ".vein/op-heads") {
+    if !mkdirs_under(r, ".veins/op-heads") {
         return false
     }
-    if !mkdirs_under(r, ".vein/git-map") {
+    if !mkdirs_under(r, ".veins/git-map") {
         return false
     }
-    if !mkdirs_under(r, ".vein/git-map/raw") {
+    if !mkdirs_under(r, ".veins/git-map/raw") {
         return false
     }
-    if !mkdirs_under(r, ".vein/working-copy") {
+    if !mkdirs_under(r, ".veins/working-copy") {
         return false
     }
-    if !mkdirs_under(r, ".vein/resolutions") {
+    if !mkdirs_under(r, ".veins/resolutions") {
         return false
     }
     return true

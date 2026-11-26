@@ -10,7 +10,7 @@ pub fn run(path: str.StringView, source: option[str.StringView]) i32 = trust {
     val result = layout.init(path)
     match result {
         ok repo => {
-            stdio.print("initialized vein repository at {s}\n", {layout.root_view(repo)})
+            stdio.print("initialized veins repository at {s}\n", {layout.root_view(repo)})
             val mut_source = source
             if mut_source is some src {
                 val prepared: i32 = mirror.prepare(repo, src)

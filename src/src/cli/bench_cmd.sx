@@ -112,7 +112,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     buf.Buf.free(listing)
 
-    val meta_path: ref u8 = @fmtalloc("/tmp/vein-bench-meta-{d}.oids", {time.now_ns()})
+    val meta_path: ref u8 = @fmtalloc("/tmp/veins-bench-meta-{d}.oids", {time.now_ns()})
     val meta_view: str.StringView = str.from_cstr(meta_path)
     val meta_written: bool = files.write_all(meta_view, buf.Buf.view(meta_buf))
     buf.Buf.free(meta_buf)
@@ -138,7 +138,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
 
     val key: ref u8 = @alloc(32) as ref u8
-    @memcpy(key as ref void, c"vein-git-oid", 12)
+    @memcpy(key as ref void, c"veins-gitoid", 12)
     val lazy: mut idmap.IdSet = idmap.new(16384)
     val commits: mut usize = 0
     val trees: mut usize = 0

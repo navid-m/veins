@@ -183,11 +183,11 @@ fn test_pack_layout() void = trust {
     val out: pack.PackOutput = pack.encode(objects)
     assert_bytes_hex(
         out.pack,
-        c"56504b3101000000010000000000000001fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc410300010100294c1017488cc29fd32a67b299e998e7d995f5636ef245e1a5bc47be5c1e1042"
+        c"56504b310100000001000000000000008be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb030001010072c385a83448a5e16853735a79a212f0377d0e40be777d121271758525dbc911"
     )
     assert_bytes_hash(
         out.index,
-        c"64bae9db19aa5bf84e4fe72e9cfe38e9563c5baa04abb4a4ca887dbdc94e4b1a"
+        c"d5dfb7b2ce4235f87856c12ff2e0b65d817dc29dfedad62ba34e71d74dca0cfc"
     )
     val bp: mut ref void = body.ptr as ref void
     @free(bp)
@@ -255,15 +255,15 @@ fn test_chunker() void = trust {
     }
     assert total == n
     val c0 = objid.object_id(types.CHUNK, bytes.Bytes.slice(bytes.bytes(data, n), 0, 262144))
-    assert_id(c0, c"a6a4efd6c6330d328e0a3e2a97fb6202771433ffeeea099a93f8df08399b44fd")
+    assert_id(c0, c"c83c67617ae4445631508cc4edba83ba58d9e996cea40c980ec69a8b6da86458")
     val c1 = objid.object_id(types.CHUNK, bytes.Bytes.slice(bytes.bytes(data, n), 262144, n))
-    assert_id(c1, c"4c899670c3ec130e9ce03b5061d2593c2fa4f66661c6285f470e57dc65284444")
+    assert_id(c1, c"0c91665d423fd704baae9454d24697460c4898fbf16cc6ad498d3f750d073a4b")
     val built: ref blob.BlobBuild = blob.build(data, n)
     val root = objid.object_id(types.BLOB, built.root_body)
-    assert_id(root, c"34bb8e7c00665b61c882fe1cae0a51a44d6ad1719fd44a1b22c991ae6a3c24bc")
+    assert_id(root, c"937fe1a8d674aa28cb9fa074a76ea84cdc1d6c61e209f47bbdebbe4361b698cf")
     assert_id(
         blob.root_id(built),
-        c"34bb8e7c00665b61c882fe1cae0a51a44d6ad1719fd44a1b22c991ae6a3c24bc"
+        c"937fe1a8d674aa28cb9fa074a76ea84cdc1d6c61e209f47bbdebbe4361b698cf"
     )
     blob.free_build(built)
     val p0: mut ref void = c0.ptr as ref void
@@ -503,15 +503,15 @@ fn mark_op_head(repo: layout.Repo, id: objid.Id) void = {
 
 fn test_repository(repo: layout.Repo) void = trust {
     val tree_id: objid.Id = make_tree(repo)
-    assert_id(tree_id, c"01fd6e74c2454903e76762c71e9f22f7418e5d36f6149c48eeee734ec2e3dc41")
+    assert_id(tree_id, c"8be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb")
     val commit_id: objid.Id = make_commit(repo, tree_id)
-    assert_id(commit_id, c"c6a60eba55e527a7b746aee77e66fc5e8e60ef31c5c407d57eaceaeececebb3c")
+    assert_id(commit_id, c"7f648b3621402df01985d121888c89c37107274fb8bb54661f12deca6cc72299")
     val conflict_id: objid.Id = make_conflict(repo)
-    assert_id(conflict_id, c"d6d530d1e90142531d26d6db8489b0c42654b312d27b56f74b45d97f2b00e7a9")
+    assert_id(conflict_id, c"02b5ddd6d982a32aa19d1c1b11d09165b44667b0c33acd993c44457dedcabd06")
     val view_id: objid.Id = make_view(repo, commit_id)
-    assert_id(view_id, c"9ba517b0693bd2016b9662f18fb54ca0ceaadc2ab08c4d87d9c4c9e42e689eed")
+    assert_id(view_id, c"a2e19569bb3b5c28775bc8503c45c4edce6d51f55303e39bc02eec529324cd11")
     val op_id: objid.Id = make_operation(repo, view_id)
-    assert_id(op_id, c"99a9dea611815d7320e8481495227bf62e8a224ec873f3cd1daca5b4e2ece4f1")
+    assert_id(op_id, c"0a5494529353fb5886870a128139e07d95f40afcd831afc423617808f31dc426")
     mark_op_head(repo, op_id)
     assert !objid.Id.is_none(conflict_id)
 }
@@ -523,7 +523,7 @@ pub fn run() i32 = trust {
     test_chunker()
     test_fuzz()
 
-    val path: ref u8 = @fmtalloc("/tmp/vein-selftest-{d}", {time.unix_now_micros()})
+    val path: ref u8 = @fmtalloc("/tmp/veins-selftest-{d}", {time.unix_now_micros()})
     val repo_r = layout.init(str.from_cstr(path))
     val repo: mut layout.Repo = layout.Repo{root: bytes.empty()}
     match repo_r {

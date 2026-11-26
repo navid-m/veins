@@ -2,7 +2,7 @@
 ///
 /// The C `struct stat` layout differs by platform, so only the fields the
 /// snapshot code needs are read, from the offsets used by the hosted runtimes
-/// vein targets.
+/// veins targets.
 
 val str        = use("std/string")
 val allocators = use("std/allocators")

@@ -1,4 +1,4 @@
-= vein: Version Control System Specification
+= veins: Version Control System Specification
 :revnumber: 0.1-draft
 :revdate: 2026-11-24
 :doctype: book
@@ -11,7 +11,7 @@
 :experimental:
 
 [abstract]
-vein (command-line program: `vn`) is a single-user-first version control system built around a chunked, content-addressed object store, an operation log with stable change IDs, and first-class conflicts that never insert markers into files. It keeps a two-way bridge to git so history can be imported from git, mirrored to git, and abandoned back to git at any time.
+veins (command-line program: `vn`) is a single-user-first version control system built around a chunked, content-addressed object store, an operation log with stable change IDs, and first-class conflicts that never insert markers into files. It keeps a two-way bridge to git so history can be imported from git, mirrored to git, and abandoned back to git at any time.
 
 NOTE: This is a draft. Items marked *(review)* should be confirmed. <<sec-open-questions,Open questions>> lists unresolved items.
 
@@ -20,7 +20,7 @@ NOTE: This is a draft. Items marked *(review)* should be confirmed. <<sec-open-q
 
 === Purpose
 
-vein exists because git has three properties that are painful for the primary use case (a solo developer working on large projects, some of which commit large generated files that are regenerated many times):
+veins exists because git has three properties that are painful for the primary use case (a solo developer working on large projects, some of which commit large generated files that are regenerated many times):
 
 . Cloning repositories with many large, similar revisions is slow because pack files do not store object IDs for deltified objects. A client must reconstruct each object by walking its delta chain and then hash it ("Resolving deltas").
 . Merges can leave the repository or working tree in a half-finished state, and conflicts are expressed by inserting `<<<<<<<` markers into the files themselves.
@@ -31,22 +31,22 @@ vein exists because git has three properties that are painful for the primary us
 . *Fast clone and checkout* for histories with many large, similar revisions. No step of clone or checkout may scale with delta-chain length.
 . *Seamless rollback.* Every state-changing command is recorded as an operation, and any operation can be undone or restored.
 . *Seamless merges.* A merge never fails and never blocks. Conflicts are values stored in history, not text inserted into files.
-. *Lossless git interoperability.* History can be imported from git, exported to git, and round-tripped with identical git object IDs. A user can leave vein for git at any time without losing commit history.
+. *Lossless git interoperability.* History can be imported from git, exported to git, and round-tripped with identical git object IDs. A user can leave veins for git at any time without losing commit history.
 . *Remote sharing* through a native fetch/push protocol with lazy chunk fetching.
 . *Controlled sharing.* A server grants identified keys read-only or read-write access to a repository, and can optionally serve a repository to anonymous readers. Read-only access is a core v1 feature.
 . *Corruption resistance.* Silent data loss is treated as a worse failure than a crash.
 
 === Non-goals
 
-* Replacing git as an ecosystem. Pull requests, issues, and CI remain git-hosted, and vein interoperates with them through the bridge.
-* Delta compression. vein trades some store size for random access and fast reads (see <<sec-perf,Performance requirements>>).
+* Replacing git as an ecosystem. Pull requests, issues, and CI remain git-hosted, and veins interoperates with them through the bridge.
+* Delta compression. veins trades some store size for random access and fast reads (see <<sec-perf,Performance requirements>>).
 * Semantic (AST-level) merging in v1. The merge engine is designed so a structural layer can be added later.
 * User accounts, passwords, groups, per-bookmark or per-path permissions, or other hosting features in the server. Access control in v1 is per repository and per key (see <<sec-auth,Authentication and authorization>>).
 * Multi-writer concurrency beyond what the operation log provides (see <<sec-oplog,Operation log>>).
 
 === Naming
 
-The product and file format are named *vein*. The command-line program is named `vn` (`vn.exe` on Windows). All command examples in this document use `vn`. The name `vein` is retained for the repository directory (`.vein/`), configuration and attribute files (`.veinignore`, `.veinattributes`), the object-ID domain separator, and reserved header keys (`vein-change-id`, `vein-sig`). Conforming implementations of the format are not required to ship a program called `vn`.
+The product and file format are named *veins*. The command-line program is named `vn` (`vn.exe` on Windows). All command examples in this document use `vn`. The name `veins` is used for the repository directory (`.veins/`), configuration and attribute files (`.veinsignore`, `.veinsattributes`), the object-ID domain separator, and reserved header keys (`veins-change-id`, `veins-sig`). Conforming implementations of the format are not required to ship a program called `vn`.
 
 === Conventions
 
@@ -58,7 +58,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as described 
 |===
 | Term | Meaning
 
-| vn | The command-line program (`vn.exe` on Windows) used to operate on vein repositories.
+| vn | The command-line program (`vn.exe` on Windows) used to operate on veins repositories.
 | Object | An immutable, content-addressed record in the store (chunk, blob, tree, commit, conflict, operation, or view).
 | Chunk | A content-defined slice of file data, stored as an independent object.
 | Blob | The object that represents a file's content: either inline data or a manifest of chunks.
@@ -70,7 +70,7 @@ The key words MUST, MUST NOT, SHOULD, SHOULD NOT, and MAY are used as described 
 | View | The set of heads, bookmarks, tags, and working-copy commits at a point in time.
 | Bookmark | A named, movable pointer to a commit. Maps to a git branch.
 | Working copy | The files on disk, tracked as a commit (see <<sec-wc,Working copy>>).
-| Mirror | The bare git repository `.vein/git` that vein keeps in sync with its own history.
+| Mirror | The bare git repository `.veins/git` that veins keeps in sync with its own history.
 | Promised object | An object known to exist on a remote and fetched on demand.
 | Key | An Ed25519 key pair. The public key is a client's identity on a server.
 | Role | The permission a key holds on a repository: `read` or `write`.
@@ -85,11 +85,11 @@ The following decisions were made by the project owner.
 |===
 | Topic | Decision
 
-| Git relationship | Two-way. vein can export to git and import commits back from git (for example contributor pull requests).
+| Git relationship | Two-way. veins can export to git and import commits back from git (for example contributor pull requests).
 | Remotes | Full native fetch/push protocol with lazy chunk fetching.
 | Object hash | BLAKE3 (256-bit). Git SHA-1 IDs are computed only on export, and cached.
 | History identity | Operation log plus stable change IDs.
-| Renames | Recorded explicitly in vein commits. Heuristic detection is used for imported git history.
+| Renames | Recorded explicitly in veins commits. Heuristic detection is used for imported git history.
 | Conflict presentation | The working-copy file is clean (no markers), accompanied by `.base`, `.ours`, and `.theirs` sidecar files.
 | Authentication | Native Ed25519 keys, verified by `vn serve` itself and independent of the transport.
 | Authorization | Per-repository roles only: `read` and `write`.
@@ -110,9 +110,9 @@ The following decisions were made by the spec author and are subject to review.
 | Platform | Linux and macOS first. Windows is deferred.
 | Authentication handshake | Challenge-response with an Ed25519 signature over both nonces, the repository name, the protocol version, and a transport channel binding (see <<sec-auth,Authentication and authorization>>).
 | Transport security rule | Authentication is accepted only on secure transports (SSH, TLS, local). Insecure transports may carry only anonymous reads of public repositories.
-| Reference transports | SSH (stdio), TLS 1.3 (`vein://`), and local stdio (`file://`).
-| Access management | A text file `.vein/access` in the served repository, edited only locally on the server with `vn access`. There is no remote administration in v1.
-| Revocation | Removing a key from `.vein/access`. Takes effect on new connections, and open sessions are re-checked when the file changes.
+| Reference transports | SSH (stdio), TLS 1.3 (`veins://`), and local stdio (`file://`).
+| Access management | A text file `.veins/access` in the served repository, edited only locally on the server with `vn access`. There is no remote administration in v1.
+| Revocation | Removing a key from `.veins/access`. Takes effect on new connections, and open sessions are re-checked when the file changes.
 | Write role scope | `write` can update or delete any ref. Repo-wide protections are listed in open questions.
 | Client key storage | Per-user key directory with owner-only permissions and optional passphrase protection. Import of OpenSSH Ed25519 keys is allowed.
 |===
@@ -158,14 +158,14 @@ All objects use a canonical binary encoding. A decoder MUST reject any encoding 
 | `time_ms` | `i64` milliseconds since the Unix epoch, `i16` timezone offset in minutes.
 |===
 
-Names, paths, emails, and messages are arbitrary bytes. vein MUST NOT assume UTF-8 for stored data.
+Names, paths, emails, and messages are arbitrary bytes. veins MUST NOT assume UTF-8 for stored data.
 
 [[sec-ids]]
 === Object IDs
 
 [source,text]
 ----
-object_id = BLAKE3( "vein/1" 0x00 || type_byte || body )
+object_id = BLAKE3( "veins/1" 0x00 || type_byte || body )
 ----
 
 [cols="1,2",options="header"]
@@ -244,9 +244,9 @@ entry = { bytes name, u8 kind, id target }
 | `0x06` | Conflict (conflict object ID)
 |===
 
-Entry name rules. A name MUST be non-empty, MUST NOT be `.` or `..`, MUST NOT contain `/` or NUL, and MUST NOT equal `.vein` (any case). Implementations MUST refuse to check out a tree containing a name equal, case-insensitively, to `.git` or `.vein`.
+Entry name rules. A name MUST be non-empty, MUST NOT be `.` or `..`, MUST NOT contain `/` or NUL, and MUST NOT equal `.veins` (any case). Implementations MUST refuse to check out a tree containing a name equal, case-insensitively, to `.git` or `.veins`.
 
-NOTE: vein sorts directory entries as plain names. Git sorts directory entries as if they ended with `/`. The git exporter MUST re-sort entries using git's rule.
+NOTE: veins sorts directory entries as plain names. Git sorts directory entries as if they ended with `/`. The git exporter MUST re-sort entries using git's rule.
 
 Empty directories are not representable and are not tracked.
 
@@ -294,8 +294,8 @@ rename = { varint parent_index, u8 kind, bytes from_path, bytes to_path }
          ; sorted by (parent_index, to_path)
 ----
 
-* `renames_state = 1` means the renames list is authoritative: any path not listed was not renamed relative to that parent. `renames_state = 0` means rename information is unknown and the merge engine MUST fall back to heuristics. Commits created by vein use state 1. Commits imported from git use state 0.
-* `extra` carries headers from imported git commits (`encoding`, `gpgsig`, `mergetag`, and others) so they can be exported verbatim. Keys beginning with `vein-` are reserved.
+* `renames_state = 1` means the renames list is authoritative: any path not listed was not renamed relative to that parent. `renames_state = 0` means rename information is unknown and the merge engine MUST fall back to heuristics. Commits created by veins use state 1. Commits imported from git use state 0.
+* `extra` carries headers from imported git commits (`encoding`, `gpgsig`, `mergetag`, and others) so they can be exported verbatim. Keys beginning with `veins-` are reserved.
 * The change ID is generated randomly when a change is first created and copied unchanged when the change is rewritten (amended, rebased, squashed).
 * A commit is *conflicted* if its tree, recursively, contains an entry of kind `0x06`. This is derived and MUST NOT be stored in the object. Implementations MAY cache it in an index.
 
@@ -361,8 +361,8 @@ Implementations MUST enforce at least the following limits (a stricter limit MAY
 
 [source,text]
 ----
-.vein/
-  format               "vein-store 1"
+.veins/
+  format               "veins-store 1"
   config               local configuration (never tracked)
   access               server only: authorized keys and the anonymous-read setting
   lock                 advisory lock for compaction and gc
@@ -371,14 +371,14 @@ Implementations MUST enforce at least the following limits (a stricter limit MAY
     tmp/               in-progress writes
   op_heads/            one empty file per current operation head (named by op ID)
   git/                 bare git repository (the mirror)
-  git-map/             mapping tables between vein IDs and git IDs
+  git-map/             mapping tables between veins IDs and git IDs
   working_copy/        stat cache, draft-edit references, conflict bookkeeping
   resolutions/         recorded conflict resolutions
 ----
 
 === Pack files
 
-vein has no loose objects and no deltas. Objects are stored in pack files that are written once and never modified.
+veins has no loose objects and no deltas. Objects are stored in pack files that are written once and never modified.
 
 [source,text]
 ----
@@ -468,8 +468,8 @@ Two processes that run concurrently may therefore produce two heads. The next co
 
 === Change IDs
 
-* A change ID is created when a commit is first created by vein (random, 16 bytes), and is copied to the rewritten commit when that commit is amended, rebased, or squashed.
-* A commit imported from git receives a change ID derived deterministically from its git SHA-1 (the first 16 bytes of BLAKE3 over `"vein/change" || git_sha`), unless the git commit carries a `vein-change-id` header, in which case that value is used.
+* A change ID is created when a commit is first created by veins (random, 16 bytes), and is copied to the rewritten commit when that commit is amended, rebased, or squashed.
+* A commit imported from git receives a change ID derived deterministically from its git SHA-1 (the first 16 bytes of BLAKE3 over `"veins/change" || git_sha`), unless the git commit carries a `veins-change-id` header, in which case that value is used.
 * Change IDs are displayed in lowercase base32 (RFC 4648 alphabet), as the shortest unique prefix with a minimum of 4 characters.
 * If two or more visible commits share a change ID, the change is *divergent*. `vn log` MUST flag divergence, and the commits are addressed by commit ID until one is abandoned.
 * Commands accept change IDs, commit ID prefixes, bookmark names, and `@` (the working-copy commit) wherever a revision is expected. A change ID that resolves to one visible commit refers to that commit.
@@ -479,7 +479,7 @@ Two processes that run concurrently may therefore produce two heads. The next co
 
 === Model *(review)*
 
-The working copy is represented by a commit (conventionally `@`) recorded in the view per workspace. Before each command that reads or writes the working copy, vein MUST snapshot the files on disk into `@` (creating a new commit with the same change ID, and an operation if anything changed). Consequences:
+The working copy is represented by a commit (conventionally `@`) recorded in the view per workspace. Before each command that reads or writes the working copy, veins MUST snapshot the files on disk into `@` (creating a new commit with the same change ID, and an operation if anything changed). Consequences:
 
 * There is no staging area and no stash. Every on-disk edit is captured in history and can be restored through the operation log.
 * `vn new` starts a new empty change on top of `@`. `vn describe` sets a message. `vn commit -m <msg>` is `describe` followed by `new`.
@@ -488,7 +488,7 @@ The working copy is represented by a commit (conventionally `@`) recorded in the
 === Snapshotting
 
 * Tracked state is determined by the tree of the working-copy commit, plus any new files that are not ignored.
-* vein MUST keep a stat cache (path, size, mtime in nanoseconds, inode, content ID) in `.vein/working_copy/`. A file whose stat data is unchanged MUST NOT be re-read. A file whose mtime is within a "racy" window (less than 2 seconds old relative to the cache write) MUST be re-verified by content.
+* veins MUST keep a stat cache (path, size, mtime in nanoseconds, inode, content ID) in `.veins/working_copy/`. A file whose stat data is unchanged MUST NOT be re-read. A file whose mtime is within a "racy" window (less than 2 seconds old relative to the cache write) MUST be re-verified by content.
 * New or changed files are chunked and hashed in parallel. Files are only read once.
 * Ignore rules come from `.vnexclude` (gitignore syntax). If `ignore.git = true` (default), `.gitignore` files are also honored.
 * File modes: only the owner execute bit is tracked. Line endings are not translated; bytes on disk are bytes in the store.
@@ -605,7 +605,7 @@ Rules:
 . A file-versus-directory conflict is materialized with `<path>` set to the `ours` side and the other side written as `<path>.theirs` (a file or directory tree).
 . `vn conflicts` lists each conflicted path, its kind, and for text conflicts the line ranges of the conflicting hunks within `<path>` and within each sidecar. The `--porcelain` format MUST be stable, tab-separated, and documented. An editor integration can use it.
 . `vn status` shows conflicted paths and the number of conflicted commits in the ancestry of `@`.
-. Edits to `<path>` while the conflict is unresolved are *drafts*. The snapshot stores the draft as a blob, referenced from `.vein/working_copy/` and from the view of the working-copy operation, so that the edit is recorded and survives undo and checkout. A draft never alters the stored conflict.
+. Edits to `<path>` while the conflict is unresolved are *drafts*. The snapshot stores the draft as a blob, referenced from `.veins/working_copy/` and from the view of the working-copy operation, so that the edit is recorded and survives undo and checkout. A draft never alters the stored conflict.
 
 === Resolving
 
@@ -630,11 +630,11 @@ evaluated as a tree merge (flatten, cancel, resolve, recurse). For a merge commi
 
 === Resolution memory
 
-When `merge.rerere = true` (default), vein records resolutions: the key is the BLAKE3 of the simplified conflict object, and the value is the resolved blob ID. The recorded resolutions are stored in `.vein/resolutions/`. Whenever a merge or rebase produces a conflict object whose key has a recorded resolution, vein resolves it automatically and notes it in the operation description. Keys are exact, so only identical conflicts are reused.
+When `merge.rerere = true` (default), veins records resolutions: the key is the BLAKE3 of the simplified conflict object, and the value is the resolved blob ID. The recorded resolutions are stored in `.veins/resolutions/`. Whenever a merge or rebase produces a conflict object whose key has a recorded resolution, veins resolves it automatically and notes it in the operation description. Keys are exact, so only identical conflicts are reused.
 
 === Path policies
 
-A tracked `.veinattributes` file assigns attributes to paths, with one `glob attr=value` rule per line (later rules override earlier ones).
+A tracked `.veinsattributes` file assigns attributes to paths, with one `glob attr=value` rule per line (later rules override earlier ones).
 
 [cols="2,3",options="header"]
 |===
@@ -646,7 +646,7 @@ A tracked `.veinattributes` file assigns attributes to paths, with one `glob att
 | `generated=true` | Informational (hides from review diffs by default).
 |===
 
-For `merge=regenerate`, `vn status` lists paths that need regeneration. If the local config defines `regenerate.<glob> = <command>`, `vn regenerate` runs that command and snapshots the result. A commit that contains a path still marked as needing regeneration triggers a warning. Commands are only read from local config (`.vein/config`), never from tracked files.
+For `merge=regenerate`, `vn status` lists paths that need regeneration. If the local config defines `regenerate.<glob> = <command>`, `vn regenerate` runs that command and snapshots the result. A commit that contains a path still marked as needing regeneration triggers a warning. Commands are only read from local config (`.veins/config`), never from tracked files.
 
 NOTE: This is the intended answer to the case of a 100,000-line generated C file: no human ever merges it.
 
@@ -655,30 +655,30 @@ NOTE: This is the intended answer to the case of a 100,000-line generated C file
 
 === The mirror repository
 
-vein maintains a bare git repository at `.vein/git`. It serves as the staging area for all git traffic. Network operations with git hosts (such as GitHub) are performed by invoking the `git` executable against this repository, and objects are then imported to or exported from the vein store. This keeps vein independent of the git transport protocols.
+veins maintains a bare git repository at `.veins/git`. It serves as the staging area for all git traffic. Network operations with git hosts (such as GitHub) are performed by invoking the `git` executable against this repository, and objects are then imported to or exported from the veins store. This keeps veins independent of the git transport protocols.
 
 === ID mapping
 
-The directory `.vein/git-map/` holds persistent, append-only mapping tables:
+The directory `.veins/git-map/` holds persistent, append-only mapping tables:
 
 [cols="1,2",options="header"]
 |===
 | Table | Contents
 
-| commits | vein commit ID <-> git commit SHA-1
-| trees | vein tree ID <-> git tree SHA-1
-| blobs | vein blob ID <-> git blob SHA-1. Lazy IDs embed the SHA-1, but the mapping is still recorded for materialization and export.
-| raw | vein ID -> original git object bytes, for commits and trees that cannot be reconstructed canonically (see below)
+| commits | veins commit ID <-> git commit SHA-1
+| trees | veins tree ID <-> git tree SHA-1
+| blobs | veins blob ID <-> git blob SHA-1. Lazy IDs embed the SHA-1, but the mapping is still recorded for materialization and export.
+| raw | veins ID -> original git object bytes, for commits and trees that cannot be reconstructed canonically (see below)
 |===
 
 Lookups MUST work in both directions in O(log n) or better. Mappings are written in the same atomic step as the objects they refer to.
 
-=== Import (git to vein)
+=== Import (git to veins)
 
 `vn git import` converts every git commit reachable from the chosen refs that is not already in the map.
 
 . *Order.* Parents before children. Independent subtrees and blobs are converted in parallel.
-. *Blobs* are chunked and stored as vein blobs. The SHA-1 to blob ID mapping is recorded.
+. *Blobs* are chunked and stored as veins blobs. The SHA-1 to blob ID mapping is recorded.
 . *Trees* are converted entry by entry. Git modes map as follows: `100644` -> file; `100755` -> executable; `120000` -> symlink; `040000` -> subtree; `160000` -> submodule. Any other mode MUST cause the tree to be stored in `raw`.
 . *Commits.* Author, committer (name, email, seconds, timezone), message, parents, and all other headers (`encoding`, `gpgsig`, `mergetag`, and so on) are carried into the fields and `extra`. `renames_state = 0`. The change ID is derived as described in <<sec-oplog,Operation log and change IDs>>.
 . *Round-trip check.* The importer MUST re-serialize each commit and tree using the exporter, and compare the SHA-1 with the original. If they differ (non-canonical modes, unusual header order or whitespace, trailing data, and so on), the original bytes MUST be stored in `raw` and the exporter MUST use them verbatim.
@@ -690,22 +690,22 @@ The initial import of a long history pays git's delta resolution cost once, for 
 
 To keep import time independent of blob count and blob size, the M1 importer uses lazy blob IDs. It converts commits, trees, refs, the view, and the operation log, but it does not read, chunk, hash, or recompress blob bodies. A blob referenced by an imported tree is represented by a 32-byte lazy ID:
 
-  `"vein-git-oid"` (12 bytes) followed by the 20-byte git SHA-1
+  `"veins-gitoid"` (12 bytes) followed by the 20-byte git SHA-1
 
-The body remains in the `.vein/git` mirror. Tree entries keep their normal file, executable, or symlink kind, but the target is a lazy blob ID instead of a canonical vein blob ID.
+The body remains in the `.veins/git` mirror. Tree entries keep their normal file, executable, or symlink kind, but the target is a lazy blob ID instead of a canonical veins blob ID.
 
-Reading a lazy blob reads the corresponding git object from the mirror. `vn checkout` uses this path, so an imported repository checks out to the same bytes as git. `vn fsck` treats lazy blob references as promised objects; they are not errors merely because they are absent from `.vein/store`.
+Reading a lazy blob reads the corresponding git object from the mirror. `vn checkout` uses this path, so an imported repository checks out to the same bytes as git. `vn fsck` treats lazy blob references as promised objects; they are not errors merely because they are absent from `.veins/store`.
 
-Lazy IDs are deterministic for a given git blob. The `blobs` mapping table records them so that a later materialization pass can replace lazy references with canonical chunked vein blobs. Materialization is a separate operation and will rewrite the affected tree, commit, and view IDs. Deleting `.vein/git` while lazy references remain makes those blobs unavailable.
+Lazy IDs are deterministic for a given git blob. The `blobs` mapping table records them so that a later materialization pass can replace lazy references with canonical chunked veins blobs. Materialization is a separate operation and will rewrite the affected tree, commit, and view IDs. Deleting `.veins/git` while lazy references remain makes those blobs unavailable.
 
-Lazy import is an importer fast path. Repositories created by a native vein clone use canonical chunked blobs and do not depend on a git mirror.
+Lazy import is an importer fast path. Repositories created by a native veins clone use canonical chunked blobs and do not depend on a git mirror.
 
-=== Export (vein to git)
+=== Export (veins to git)
 
 `vn git export` writes the commits reachable from bookmarks and tags into the mirror.
 
 . Commits are exported parents first. For a commit with a `raw` entry, those bytes are emitted unchanged (when its tree and parents map to the same git SHAs). Otherwise, the commit is serialized in git's canonical form from its fields, with `extra` headers in order.
-. Native commits (created by vein) include an extra header `vein-change-id <hex>` *(review)*, so that a later import of the same git commit recovers the change ID. This header is never added to imported commits.
+. Native commits (created by veins) include an extra header `veins-change-id <hex>` *(review)*, so that a later import of the same git commit recovers the change ID. This header is never added to imported commits.
 . Blobs are SHA-1-hashed once per distinct blob ID. The result is cached in the `blobs` table. SHA-1 MUST be computed with collision detection (sha1dc, as git does).
 . Trees are serialized with git's sort order (see <<sec-data,Data model>>).
 . Timestamps are exported at one-second precision.
@@ -727,16 +727,16 @@ Bookmarks map to git branches (`refs/heads/<name>`), and tags to git tags. A boo
 . `vn` creates a bookmark for the imported branch. Review, test, and merge happen natively.
 . After the merge, `vn git push` exports the merge commit. Because the contributor's commits are exported under their *original* SHA-1s (they are in the map, with `raw` where needed) and the merge commit lists them as parents, the host recognizes the pull request as merged. If the owner squashes or rebases instead, the pull request simply shows as closed.
 
-=== Leaving vein
+=== Leaving veins
 
-`vn git export --all` followed by copying `.vein/git` to a normal `.git` directory MUST yield a git repository whose working tree is identical to the vein working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using vein afterwards.
+`vn git export --all` followed by copying `.veins/git` to a normal `.git` directory MUST yield a git repository whose working tree is identical to the veins working copy, and whose history contains all exported commits, plus any conflict-free state. No other conversion is required. Users MAY keep using veins afterwards.
 
 === Invariants
 
 Conforming implementations MUST satisfy:
 
 . *Import then export* of any git repository reproduces every commit, tree, and blob SHA-1 exactly.
-. *Export then import* of any exportable vein history in a fresh repository yields commits whose root trees and ancestry are isomorphic to the original (IDs may differ because change IDs and rename records are not carried unless the header is present).
+. *Export then import* of any exportable veins history in a fresh repository yields commits whose root trees and ancestry are isomorphic to the original (IDs may differ because change IDs and rename records are not carried unless the header is present).
 . *Idempotence.* Repeating import or export with no changes performs no writes to the store other than its logs.
 
 [[sec-protocol]]
@@ -753,7 +753,7 @@ The reference transports are:
 | URL form | Transport | Notes
 
 | `ssh://[user@]host[:port]/path` | SSH. The client runs `ssh host vn serve --stdio <path>`. | Secure. No channel binding is available.
-| `vein://host[:port]/repo` | TCP with TLS 1.3 (`vn serve --listen`). | Secure. Channel binding is the TLS exporter value. The client validates the server certificate against the system trust store, or against a pinned fingerprint set in `remote.<name>.tls-pin`.
+| `veins://host[:port]/repo` | TCP with TLS 1.3 (`vn serve --listen`). | Secure. Channel binding is the TLS exporter value. The client validates the server certificate against the system trust store, or against a pinned fingerprint set in `remote.<name>.tls-pin`.
 | `file:///path` | Local. The client spawns `vn serve --stdio <path>`. | Secure (local process).
 |===
 
@@ -835,14 +835,14 @@ The operation log is *not* pushed or fetched. Operation history is a local conce
 
 === Server
 
-`vn serve` operates on a normal vein store plus a ref table (`refs/` with one file per bookmark and tag, updated by atomic rename under a lock). A server repository has no working copy. It MUST compact and gc like any other store, and MUST NOT delete objects reachable from any ref.
+`vn serve` operates on a normal veins store plus a ref table (`refs/` with one file per bookmark and tag, updated by atomic rename under a lock). A server repository has no working copy. It MUST compact and gc like any other store, and MUST NOT delete objects reachable from any ref.
 
 Two modes exist:
 
 . `vn serve --stdio <repo>` serves one repository over standard input and output. It is used by the SSH and local transports.
 . `vn serve --listen <addr:port> --root <dir> --tls-cert <file> --tls-key <file>` serves every repository under `<dir>` over TLS. The repository named in `HELLO` MUST be resolved relative to `<dir>`. Names containing `..`, absolute paths, or NUL MUST be rejected.
 
-Each repository's access policy is read from its own `.vein/access` file.
+Each repository's access policy is read from its own `.veins/access` file.
 
 === Errors
 
@@ -869,7 +869,7 @@ Each repository's access policy is read from its own `.vein/access` file.
 
 === Model
 
-A vein server authenticates clients itself, using *Ed25519 keys*. This is independent of the transport: the same keys work over SSH, TLS, and local connections, and the server never uses SSH user names, operating-system accounts, or TLS client certificates to decide what a client may do.
+A veins server authenticates clients itself, using *Ed25519 keys*. This is independent of the transport: the same keys work over SSH, TLS, and local connections, and the server never uses SSH user names, operating-system accounts, or TLS client certificates to decide what a client may do.
 
 Authorization is *per repository*. A key has exactly one of two roles on a repository, and a repository MAY additionally allow anonymous reads.
 
@@ -886,9 +886,9 @@ There are no accounts, passwords, groups, or per-bookmark and per-path rules in 
 
 === Keys
 
-* A key's public half is 32 bytes. Its *fingerprint* is the lowercase base32 (RFC 4648 alphabet, no padding) encoding of the first 16 bytes of `BLAKE3("vein/key/1" || public_key)`, which is 26 characters.
+* A key's public half is 32 bytes. Its *fingerprint* is the lowercase base32 (RFC 4648 alphabet, no padding) encoding of the first 16 bytes of `BLAKE3("veins/key/1" || public_key)`, which is 26 characters.
 * Public keys are written as `ed25519:` followed by unpadded base64url of the 32 bytes.
-* Private keys are stored on the client in the user key directory: `$XDG_CONFIG_HOME/vein/keys/` (default `~/.config/vein/keys/`) on Linux and macOS, and `%APPDATA%\vein\keys\` on Windows. One file per key, named `<key name>.key`. Each file holds a format version byte and the 32-byte seed. It SHOULD be encrypted with a passphrase (Argon2id key derivation and an authenticated cipher, with parameters recorded in the file).
+* Private keys are stored on the client in the user key directory: `$XDG_CONFIG_HOME/veins/keys/` (default `~/.config/veins/keys/`) on Linux and macOS, and `%APPDATA%\veins\keys\` on Windows. One file per key, named `<key name>.key`. Each file holds a format version byte and the 32-byte seed. It SHOULD be encrypted with a passphrase (Argon2id key derivation and an authenticated cipher, with parameters recorded in the file).
 * On POSIX systems `vn` MUST refuse to use a private key file that is readable or writable by group or others.
 * Private keys MUST NOT be written to repositories, configuration files, logs, or error messages.
 * A remote selects its key with `remote.<name>.key = <key name>`. The default key name is `default`.
@@ -896,7 +896,7 @@ There are no accounts, passwords, groups, or per-bookmark and per-path rules in 
 
 === Server access file
 
-The file `.vein/access` in a served repository defines who may do what. It is UTF-8 text, one directive per line. Blank lines and lines beginning with `#` are ignored.
+The file `.veins/access` in a served repository defines who may do what. It is UTF-8 text, one directive per line. Blank lines and lines beginning with `#` are ignored.
 
 [source,text]
 ----
@@ -976,7 +976,7 @@ The signature is a pure Ed25519 signature (RFC 8032) over the message:
 
 [source,text]
 ----
-"vein-auth/1" 0x00
+"veins-auth/1" 0x00
 || u16 version              ; the version from HELLO_OK
 || bytes repo                ; exactly as sent in HELLO
 || server_nonce
@@ -987,8 +987,8 @@ The signature is a pure Ed25519 signature (RFC 8032) over the message:
 Rules:
 
 . The server MUST generate `server_nonce` from a cryptographically secure random source and MUST NOT reuse it. It MUST verify the signature over the message using the nonces of the current connection. A signature is never valid on any other connection.
-. *Channel binding.* On TLS, `channel_binding` is the 32-byte TLS 1.3 exporter value for the label `EXPORTER-vein-auth/1` with an empty context. This ties the signature to the TLS session, so a malicious intermediary that accepts the client's connection cannot forward the signature to the real server. Other transports MUST define their binding. On transports without a binding (SSH stdio, local), it is empty and protection against relay depends on the transport authenticating the server (the SSH host key).
-. The server finds the public key in `.vein/access`. If the key is unknown, or its signature is invalid, or the repository does not exist, the server MUST send `AUTH_FAILED` with identical content and timing characteristics for all three cases, so that probing cannot discover which keys or repositories exist.
+. *Channel binding.* On TLS, `channel_binding` is the 32-byte TLS 1.3 exporter value for the label `EXPORTER-veins-auth/1` with an empty context. This ties the signature to the TLS session, so a malicious intermediary that accepts the client's connection cannot forward the signature to the real server. Other transports MUST define their binding. On transports without a binding (SSH stdio, local), it is empty and protection against relay depends on the transport authenticating the server (the SSH host key).
+. The server finds the public key in `.veins/access`. If the key is unknown, or its signature is invalid, or the repository does not exist, the server MUST send `AUTH_FAILED` with identical content and timing characteristics for all three cases, so that probing cannot discover which keys or repositories exist.
 . After a failed attempt the server SHOULD delay its reply by a fixed amount and MUST close the connection after three failed attempts. A server SHOULD rate-limit failed attempts per source address where the transport exposes one.
 . A second `AUTH` on the same connection is a protocol error (`BAD_FRAME`). The session's role is fixed once set and cannot be raised by a later message.
 . A client SHOULD authenticate whenever `auth_required` is 1 or it intends to push. A client that holds no key and sees `auth_required = 0` MAY proceed anonymously.
@@ -1029,13 +1029,13 @@ A repository that allows anonymous reads can be used by anyone, so the server MU
 
 === Audit log
 
-A server SHOULD append to `.vein/server.log` one line for each connection outcome (time, source address if known, repository, role, key fingerprint or `anonymous`, and success or error code) and one line for each successful `UPDATE_REFS` (time, fingerprint, ref name, old and new targets). Logs MUST NOT contain private keys, nonces, or signatures.
+A server SHOULD append to `.veins/server.log` one line for each connection outcome (time, source address if known, repository, role, key fingerprint or `anonymous`, and success or error code) and one line for each successful `UPDATE_REFS` (time, fingerprint, ref name, old and new targets). Logs MUST NOT contain private keys, nonces, or signatures.
 
-Authentication identifies the *key that pushed*, not the *author of the commits*. Author and committer fields in commits remain self-asserted. Commit signing is a separate, future feature (see `vein-sig` in <<sec-commit-obj,Commit objects>>).
+Authentication identifies the *key that pushed*, not the *author of the commits*. Author and committer fields in commits remain self-asserted. Commit signing is a separate, future feature (see `veins-sig` in <<sec-commit-obj,Commit objects>>).
 
 === Deployment notes (informative)
 
-* *Over SSH.* An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass vein's authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an `authorized_keys` entry of the form `command="vn serve --stdio /srv/vein/project",restrict ssh-ed25519 ...`. Then the vein keys, not the SSH accounts, decide each client's role.
+* *Over SSH.* An SSH account that has a shell, or file access to the repository directory, can read and write the store directly and bypass veins' authorization entirely. To enforce read-only access, give users a restricted account whose only permitted command is the server, for example an `authorized_keys` entry of the form `command="vn serve --stdio /srv/veins/project",restrict ssh-ed25519 ...`. Then the veins keys, not the SSH accounts, decide each client's role.
 * *Public repositories.* Add `anonymous read` and serve over the TLS transport. Authenticated keys then matter only for pushing.
 * *Revoking a key.* Run `vn access remove`. If the key was used to push something undesirable, history in the repository can still be rewritten or abandoned by an operator with local access.
 
@@ -1085,7 +1085,7 @@ All commands that change state MUST be atomic with respect to the operation log:
 
 | W1 (synthetic) | A repository of 2,000 revisions of one generated 100,000-line C file (about 4-6 MiB), where each regeneration changes 0.5-5% of lines in scattered locations, plus 200 ordinary source files with normal edit patterns.
 | W2 (real) | The `spectrelang/spectre` repository (about 17,700 objects, 228 MiB pack), as measured in the project's initial investigation: 16.2 s clone from GitHub, about 8.6 s clone from a local `file://` copy, with roughly 19 CPU-seconds in index-pack.
-| W3 (real) | The owner's largest private project(s) that motivated vein.
+| W3 (real) | The owner's largest private project(s) that motivated veins.
 |===
 
 === Requirements
@@ -1104,7 +1104,7 @@ All commands that change state MUST be atomic with respect to the operation log:
 | P8 | Store size on W1 SHOULD be no more than 2x that of the same history in an aggressively repacked git repository. This is a soft target. Chunking compresses less well than delta chains. This trade-off is accepted.
 |===
 
-*Go/no-go gate.* At milestone M1 (see <<sec-milestones,Milestones>>), measure P2 on W1 and W2. If vein is less than 2x faster than git on the clone of W1, stop and reconsider the design (or use jj with a tuned git repack) before building further.
+*Go/no-go gate.* At milestone M1 (see <<sec-milestones,Milestones>>), measure P2 on W1 and W2. If veins is less than 2x faster than git on the clone of W1, stop and reconsider the design (or use jj with a tuned git repack) before building further.
 
 === Measurement method
 
@@ -1114,10 +1114,10 @@ Benchmarks MUST be reproducible scripts: pinned inputs, cold and warm cache runs
 
 * *Hostile repositories.* All data received from the network or from imports MUST be treated as untrusted: verify hashes, enforce canonical form, enforce limits, and refuse names per the rules in <<sec-data,Data model>>.
 * *Decompression bombs.* A record's declared `raw_length` MUST be checked against type limits before decompressing, and decompression MUST stop at the declared length.
-* *Path attacks.* Checkout MUST NOT write outside the repository root (no `..`, no absolute paths, no writes through symlinks that point outside, no case-folded `.git` or `.vein` components).
-* *Code execution.* vein MUST NOT execute commands whose definition comes from tracked or fetched data. Merge tools, regenerate commands, and hooks are read from local config only.
+* *Path attacks.* Checkout MUST NOT write outside the repository root (no `..`, no absolute paths, no writes through symlinks that point outside, no case-folded `.git` or `.veins` components).
+* *Code execution.* veins MUST NOT execute commands whose definition comes from tracked or fetched data. Merge tools, regenerate commands, and hooks are read from local config only.
 * *Hash function.* BLAKE3 is not known to be vulnerable to collision attacks. Git SHA-1 is only used for export, with collision detection, and a detected collision MUST abort the export.
-* *Signatures.* Signature support (`vein-sig` in `extra`) is reserved for a future version. Imported `gpgsig` headers are preserved but not verified by vein.
+* *Signatures.* Signature support (`veins-sig` in `extra`) is reserved for a future version. Imported `gpgsig` headers are preserved but not verified by veins.
 * *Server.* The server MUST validate every pushed object as described in <<sec-protocol,Native protocol>>, and rate-limit or bound resource use per connection.
 * *Authentication.* Identity is an Ed25519 public key verified by a challenge-response signed over fresh nonces, the repository, the protocol version, and a channel binding. Replay of a captured signature fails because nonces are per-connection. Relay attacks are prevented by channel binding on TLS and by server authentication on SSH. See <<sec-auth,Authentication and authorization>>.
 * *Authorization.* Roles are checked on every request. Write requests need the `write` role, and a refused request never changes state. Anonymous sessions are read-only. No protocol message modifies the access file.
@@ -1185,11 +1185,11 @@ This section describes the project owner's intended implementation language, Spe
 [[sec-open-questions]]
 == Open questions
 
-. *Working copy model.* Should vein offer a git-like staging mode, or is the auto-snapshot model acceptable for all use? (Section "Working copy".)
+. *Working copy model.* Should veins offer a git-like staging mode, or is the auto-snapshot model acceptable for all use? (Section "Working copy".)
 . *Line-aware chunking.* Should chunk cut points prefer line boundaries for text files? This may improve diff and merge alignment, but makes the chunker content-type dependent and changes chunk IDs.
 . *Chunk parameters.* Is 64 KiB average the best size for generated C? Smaller chunks dedupe better but increase manifest and index overhead. This should be tuned on W1 and W3 before the parameters are frozen.
-. *Change-ID header.* Is adding `vein-change-id` to exported native commits acceptable? It changes the git SHA of every native commit versus an export without it, and some users might consider it noise.
-. *Cross-repository identity.* A native commit that is exported and imported into a second repository yields a different vein commit ID than the original. Is that acceptable, or should an optional hashed `git_origin` field be allowed?
+. *Change-ID header.* Is adding `veins-change-id` to exported native commits acceptable? It changes the git SHA of every native commit versus an export without it, and some users might consider it noise.
+. *Cross-repository identity.* A native commit that is exported and imported into a second repository yields a different veins commit ID than the original. Is that acceptable, or should an optional hashed `git_origin` field be allowed?
 . *Submodules and LFS.* Submodules are preserved opaquely. LFS pointer files are ordinary files, and no LFS support is specified.
 . *Case-insensitive file systems.* Need a policy for trees that contain names differing only by case.
 . *Windows.* The native design assumes POSIX semantics for checkout safety. Windows support is deferred.

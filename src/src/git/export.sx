@@ -1,4 +1,4 @@
-/// Export vein commits into the bare git mirror.
+/// Export veins commits into the bare git mirror.
 ///
 /// Objects are written as loose git objects so export is incremental: only
 /// commits missing from the ID map are visited, and each object is hashed
@@ -544,7 +544,7 @@ fn serialize_commit(
         @append(
             extras,
             commit.new_kv(
-                bytes.Bytes.dup(bytes.bytes(c"vein-change-id", 14)),
+                bytes.Bytes.dup(bytes.bytes(c"veins-change-id", 15)),
                 bytes.Bytes.dup(bytes.bytes(hex, 32))
             )
         )

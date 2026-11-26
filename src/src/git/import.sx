@@ -1,6 +1,6 @@
 lib "z"
 
-/// Import a git object graph into the vein store and record an operation.
+/// Import a git object graph into the veins store and record an operation.
 
 val str       = use("std/string")
 val stdio     = use("std/stdio")
@@ -111,7 +111,7 @@ fn append_object(ctx: mut ImportCtx, kind: u8, body: bytes.Bytes) objid.Id = tru
 
 fn derive_change_id(oid: bytes.Bytes) objid.ChangeId = trust {
     val b: mut buf.Buf = buf.new(48)
-    buf.Buf.put_raw(b, c"vein/change", 11)
+    buf.Buf.put_raw(b, c"veins/change", 12)
     buf.Buf.put_bytes(b, oid)
     val out: ref u8 = @alloc(32) as ref u8
     b3.hash(b.ptr, b.len, out)

@@ -64,7 +64,7 @@ fn run_import(args: list[ref u8], start: usize) i32 = trust {
             repo = r
         }
         none => {
-            stdio.eprint("vn: not a vein repository: {s}\n", {repo_path})
+            stdio.eprint("vn: not a veins repository: {s}\n", {repo_path})
             return 1
         }
     }
@@ -104,7 +104,7 @@ fn run_export(args: list[ref u8], start: usize) i32 = trust {
             repo = r
         }
         none => {
-            stdio.eprint("vn: not a vein repository: {s}\n", {repo_path})
+            stdio.eprint("vn: not a veins repository: {s}\n", {repo_path})
             return 1
         }
     }

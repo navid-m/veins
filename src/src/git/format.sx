@@ -382,7 +382,7 @@ pub fn parse_commit(body: bytes.Bytes) option[ref ParsedCommit] = trust {
                                 out.canonical = false
                             }
                         }
-                    } elif bytes.Bytes.eql(kv.key, bytes.bytes(c"vein-change-id", 14)) {
+                    } elif bytes.Bytes.eql(kv.key, bytes.bytes(c"veins-change-id", 15)) {
                         if kv.value.len == 32 {
                             val cid: ref u8 = @alloc(16) as ref u8
                             val j: mut usize = 0
@@ -582,7 +582,7 @@ fn entry_at(entries: list[ref RawTreeEntry], i: usize) mut ref RawTreeEntry = tr
 }
 
 
-/// Sort entries by plain name (vein's tree order).
+/// Sort entries by plain name (veins' tree order).
 pub fn sort_raw_entries(entries: mut list[ref RawTreeEntry]) void = trust {
     val n: usize = @len(entries)
     val i: mut usize = 1

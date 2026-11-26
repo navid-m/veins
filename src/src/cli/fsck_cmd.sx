@@ -14,7 +14,7 @@ pub fn run(path: str.StringView, verbose: bool) i32 = trust {
             layout.free_repo(repo)
         }
         none => {
-            stdio.eprint("vn: not a vein repository: {s}\n", {path})
+            stdio.eprint("vn: not a veins repository: {s}\n", {path})
         }
     }
     return status

@@ -1,6 +1,6 @@
 /// Working-copy snapshotting.
 ///
-/// Before a command reads or writes the working copy, vein snapshots the files
+/// Before a command reads or writes the working copy, veins snapshots the files
 /// on disk into the working-copy commit. The commit keeps its change ID and
 /// message and is amended in place. A snapshot that produces the same tree as
 /// the existing commit does not create an operation.
@@ -478,7 +478,7 @@ fn sort_names(xs: mut list[ref u8]) void = trust {
 }
 
 fn is_meta_name(name: bytes.Bytes) bool = trust {
-    if bytes.Bytes.eql(name, bytes.bytes(c".vein", 5)) {
+    if bytes.Bytes.eql(name, bytes.bytes(c".veins", 6)) {
         return true
     }
     if bytes.Bytes.eql(name, bytes.bytes(c".git", 4)) {

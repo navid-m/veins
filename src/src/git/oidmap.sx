@@ -1,7 +1,7 @@
 /// A small open-addressed map keyed by 20-byte git object IDs.
 ///
 /// Slots store the key, a 32-byte payload, and a used flag. This is used for
-/// reachability sets and for the in-memory git-to-vein ID maps during import.
+/// reachability sets and for the in-memory git-to-veins ID maps during import.
 
 val bytes = use("../core/bytes.sx")
 
