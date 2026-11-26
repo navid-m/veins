@@ -182,6 +182,27 @@ pub fn read_error(payload: bytes.Bytes) u8 = {
     return bytes.Bytes.at(payload, 0)
 }
 
+/// Decode the human-readable part of an ERROR payload. The returned bytes are
+/// owned by the caller.
+pub fn error_message(payload: bytes.Bytes) bytes.Bytes = trust {
+    if payload.len < 2 {
+        return bytes.empty()
+    }
+    val r: mut reader.Reader = reader.new(
+        @ptradd(payload.ptr, 1) as ref u8,
+        payload.len - 1
+    )
+    val decoded = reader.Reader.read_bytes(r, 4096)
+    match decoded {
+        ok v => {
+            return bytes.Bytes.dup(v)
+        }
+        err _ => {
+            return bytes.empty()
+        }
+    }
+}
+
 pub fn put_bytes_list(b: mut buf.Buf, xs: list[bytes.Bytes]) void = trust {
     buf.Buf.put_varint(b, @len(xs) as u64)
     for x in xs {
@@ -239,4 +260,19 @@ pub fn free_bytes_list(xs: list[bytes.Bytes]) void = trust {
         }
     }
     @listfree(xs)
+}
+
+test "error payloads expose code and message" {
+    trust {
+        val b: mut buf.Buf = buf.new(64)
+        buf.Buf.put_u8(b, ERR_FORBIDDEN)
+        buf.Buf.put_length_prefixed(b, bytes.bytes(c"write role required", 19))
+        val payload: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(b))
+        assert read_error(payload) == ERR_FORBIDDEN
+        val message: bytes.Bytes = error_message(payload)
+        assert bytes.Bytes.eql(message, bytes.bytes(c"write role required", 19))
+        bytes.free_owned(message)
+        bytes.free_owned(payload)
+        buf.Buf.free(b)
+    }
 }

@@ -58,7 +58,7 @@ fn selected_commits(
     return out
 }
 
-fn send_chunks(c: ref client.Client, repo: layout.Repo, all: list[bytes.Bytes]) bool = trust {
+fn send_chunks(c: mut ref client.Client, repo: layout.Repo, all: list[bytes.Bytes]) bool = trust {
     val n: usize = @len(all)
     val off: mut usize = 0
     for off < n {
@@ -84,6 +84,20 @@ fn send_chunks(c: ref client.Client, repo: layout.Repo, all: list[bytes.Bytes]) 
         off = lim
     }
     return true
+}
+
+fn report_client_error(c: ref client.Client, context: bytes.Bytes) void = trust {
+    val detail: bytes.Bytes = client.error_text(c)
+    cmsg.error_prefix()
+    if detail.len > 0 {
+        stdio.eprint("{s}: {s}\n", {
+            str.view(context.ptr, context.len as i64),
+            str.view(detail.ptr, detail.len as i64)
+        })
+    } else {
+        stdio.eprint("{s}\n", {str.view(context.ptr, context.len as i64)})
+    }
+    bytes.free_owned(detail)
 }
 
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
@@ -172,8 +186,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     val refs_opt = client.list_refs(c)
     if refs_opt is none {
-        cmsg.error_prefix()
-        stdio.eprint("cannot list refs\n", {})
+        report_client_error(c, bytes.bytes(c"cannot list remote refs", 23))
         client.free_client(c)
         layout.free_repo(repo)
         return 1
@@ -202,11 +215,17 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         return 0
     }
     val haves: list[bytes.Bytes] = lists.new[bytes.Bytes]()
-    client.negotiate(c, wants, haves)
+    if !client.negotiate(c, wants, haves) {
+        report_client_error(c, bytes.bytes(c"negotiation failed", 18))
+        @listfree(haves)
+        transfer.free_id_bytes(wants)
+        client.free_client(c)
+        layout.free_repo(repo)
+        return 1
+    }
     @listfree(haves)
     if !client.fetch_skeleton(c, repo, wants) {
-        cmsg.error_prefix()
-        stdio.eprint("fetch failed\n", {})
+        report_client_error(c, bytes.bytes(c"fetch failed", 12))
         transfer.free_id_bytes(wants)
         client.free_client(c)
         layout.free_repo(repo)
@@ -221,8 +240,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     transfer.free_id_bytes(chunks)
     store.close(st)
     if !chunks_ok {
-        cmsg.error_prefix()
-        stdio.eprint("chunk fetch failed\n", {})
+        report_client_error(c, bytes.bytes(c"chunk fetch failed", 18))
         client.free_client(c)
         layout.free_repo(repo)
         return 1

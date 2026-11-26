@@ -16,6 +16,20 @@ val transfer      = use("../protocol/transfer.sx")
 val msg_refs      = use("../protocol/messages.sx")
 val cmsg          = use("../core/msg.sx")
 
+fn report_client_error(c: ref client.Client, context: bytes.Bytes) void = trust {
+    val detail: bytes.Bytes = client.error_text(c)
+    cmsg.error_prefix()
+    if detail.len > 0 {
+        stdio.eprint("{s}: {s}\n", {
+            str.view(context.ptr, context.len as i64),
+            str.view(detail.ptr, detail.len as i64)
+        })
+    } else {
+        stdio.eprint("{s}\n", {str.view(context.ptr, context.len as i64)})
+    }
+    bytes.free_owned(detail)
+}
+
 fn find_server_target(refs: list[msg_refs.RefInfo], name: bytes.Bytes) bytes.Bytes = trust {
     for r in refs {
         if bytes.Bytes.eql(r.name, name) {
@@ -153,8 +167,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         }
     }
     if !client.push_objects(c, repo, objects) {
-        cmsg.error_prefix()
-        stdio.eprint("push transfer failed\n", {})
+        report_client_error(c, bytes.bytes(c"push failed", 11))
         client.free_client(c)
         transfer.free_id_bytes(commits)
         transfer.free_id_bytes(objects)
@@ -162,6 +175,14 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         return 1
     }
     val refs_opt = client.list_refs(c)
+    if refs_opt is none {
+        report_client_error(c, bytes.bytes(c"cannot list remote refs", 23))
+        client.free_client(c)
+        transfer.free_id_bytes(commits)
+        transfer.free_id_bytes(objects)
+        layout.free_repo(repo)
+        return 1
+    }
     val old: mut bytes.Bytes = bytes.empty()
     if refs_opt is some refs {
         old = find_server_target(refs, bookmark)
@@ -178,15 +199,18 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     )
     val pushed: bool = client.update_refs(c, updates)
     msg_refs.free_updates(updates)
+    if !pushed {
+        report_client_error(c, bytes.bytes(c"ref update rejected", 19))
+        client.free_client(c)
+        transfer.free_id_bytes(commits)
+        transfer.free_id_bytes(objects)
+        layout.free_repo(repo)
+        return 1
+    }
     client.free_client(c)
     transfer.free_id_bytes(commits)
     transfer.free_id_bytes(objects)
     layout.free_repo(repo)
-    if !pushed {
-        cmsg.error_prefix()
-        stdio.eprint("ref update rejected\n", {})
-        return 1
-    }
     cmsg.info_prefix()
     stdio.print(
         "pushed {s} to {s}\n",
