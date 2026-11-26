@@ -16,6 +16,7 @@ val status_cmd   = use("cli/status_cmd.sx")
 val ls_cmd       = use("cli/ls_cmd.sx")
 val log_cmd      = use("cli/log_cmd.sx")
 val show_cmd     = use("cli/show_cmd.sx")
+val hash_cmd     = use("cli/hash_cmd.sx")
 val diff_cmd     = use("cli/diff_cmd.sx")
 val merge_cmd    = use("cli/merge_cmd.sx")
 val resolve_cmd  = use("cli/resolve_cmd.sx")
@@ -777,6 +778,9 @@ pub fn main() i32 = trust {
     }
     if cmd_is(cmd, c"log", 3) {
         return run_log(args, 2)
+    }
+    if cmd_is(cmd, c"hash", 4) {
+        return hash_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"show", 4) {
         return run_show(args, 2)

@@ -20,6 +20,7 @@ pub fn usage() void = trust {
     stdio.puts("  inf          show a repository breakdown")
     stdio.puts("  log          show commit history")
     stdio.puts("  show         show a commit and its diff")
+    stdio.puts("  hash         print the commit hash for a revision")
     stdio.puts("  diff         show a unified diff")
     stdio.puts("  merge        create a merge commit; never fails")
     stdio.puts("  rebase       rewrite changes onto a new parent")
@@ -205,6 +206,18 @@ fn show_show() void = trust {
     stdio.puts("  -no-col-titles            omit the metadata labels")
 }
 
+fn show_hash() void = trust {
+    stdio.puts("usage: vn hash [rev]")
+    stdio.puts("")
+    stdio.puts("print the full commit hash for a revision")
+    stdio.puts("")
+    stdio.puts("arguments:")
+    stdio.puts("  [rev]                     revision to hash (default: @)")
+    stdio.puts("")
+    stdio.puts("options:")
+    stdio.puts("  -rev <rev>                revision to hash")
+}
+
 fn show_bookmark() void = trust {
     stdio.puts("usage: vn bmk <set|mv|ls|rm> ...")
     stdio.puts("")
@@ -347,6 +360,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"show", 4) {
         show_show()
+        return 0
+    }
+    if cmd_is(cmd, c"hash", 4) {
+        show_hash()
         return 0
     }
     if cmd_is(cmd, c"diff", 4) {
