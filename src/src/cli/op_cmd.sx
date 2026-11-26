@@ -2,6 +2,7 @@
 
 val str       = use("std/string")
 val stdio     = use("std/stdio")
+val msg       = use("../core/msg.sx")
 val bytes     = use("../core/bytes.sx")
 val lists     = use("../core/lists.sx")
 val objid     = use("../object/id.sx")
@@ -62,20 +63,16 @@ fn collect(
         }
         @append(seen, copy_id(id))
         val op_opt = state.read_operation(handles, id)
-        match op_opt {
-            some op => {
-                for p in op.parents {
-                    if !contains(seen, p) {
-                        @append(stack, copy_id(p))
-                    }
+        if op_opt is some op {
+            for p in op.parents {
+                if !contains(seen, p) {
+                    @append(stack, copy_id(p))
                 }
-                val rec: mut ref OpRec = @alloc(@sizeof(OpRec)) as ref OpRec
-                rec.id = id
-                rec.op = op
-                @append(out, rec)
             }
-            none => {
-            }
+            val rec: mut ref OpRec = @alloc(@sizeof(OpRec)) as ref OpRec
+            rec.id = id
+            rec.op = op
+            @append(out, rec)
         }
     }
     @listfree(stack)
@@ -138,7 +135,10 @@ fn resolve_op(recs: list[ref OpRec], text: bytes.Bytes) option[objid.Id] = trust
         val r = rec_at(recs, i)
         val hex: ref u8 = objid.Id.hex(r.id)
         val full: bytes.Bytes = bytes.bytes(hex, 64)
-        val matched: bool = full.len >= text.len && bytes.Bytes.eql(bytes.Bytes.slice(full, 0, text.len), text)
+        val matched: bool = full.len >= text.len && bytes.Bytes.eql(
+            bytes.Bytes.slice(full, 0, text.len),
+            text
+        )
         @free(hex as ref void)
         if matched {
             @append(matches, copy_id(r.id))
@@ -210,7 +210,8 @@ fn write_view(
             tx = t
         }
         none => {
-            stdio.eprint("vn: cannot load repository state\n", {})
+            msg.error_prefix()
+            stdio.eprint("cannot load repository state\n", {})
             return 1
         }
     }
@@ -233,11 +234,13 @@ pub fn restore(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
             if target_view is some tv {
                 status = write_view(repo, tv, bytes.bytes(c"op restore", 10))
             } else {
-                stdio.eprint("vn: cannot read operation view\n", {})
+                msg.error_prefix()
+                stdio.eprint("cannot read operation view\n", {})
             }
         }
     } else {
-        stdio.eprint("vn: unknown operation\n", {})
+        msg.error_prefix()
+        stdio.eprint("unknown operation\n", {})
     }
     free_recs(recs)
     free_ids(heads)
@@ -274,7 +277,8 @@ pub fn revert(repo: layout.Repo, text: bytes.Bytes) i32 = trust {
             }
         }
     } else {
-        stdio.eprint("vn: unknown operation\n", {})
+        msg.error_prefix()
+        stdio.eprint("unknown operation\n", {})
     }
     free_recs(recs)
     free_ids(heads)
@@ -286,7 +290,8 @@ pub fn undo(repo: layout.Repo) i32 = trust {
     val st: store.Store = store.open_all(repo)
     val heads: list[objid.Id] = state.heads(repo)
     if @len(heads) == 0 {
-        stdio.eprint("vn: no operations to undo\n", {})
+        msg.error_prefix()
+        stdio.eprint("no operations to undo\n", {})
         store.close(st)
         return 1
     }
@@ -313,7 +318,8 @@ pub fn undo(repo: layout.Repo) i32 = trust {
                 status = write_view(repo, tv, bytes.bytes(c"undo", 4))
             }
             none => {
-                stdio.eprint("vn: cannot resolve undo target\n", {})
+                msg.error_prefix()
+                stdio.eprint("cannot resolve undo target\n", {})
             }
         }
     }

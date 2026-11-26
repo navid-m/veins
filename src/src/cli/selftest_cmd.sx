@@ -4,6 +4,7 @@
 
 val stdio     = use("std/stdio")
 val str       = use("std/string")
+val msg       = use("../core/msg.sx")
 val time      = use("std/time")
 val bytes     = use("../core/bytes.sx")
 val buf       = use("../core/buf.sx")
@@ -531,6 +532,7 @@ pub fn run() i32 = trust {
             repo = r
         }
         err e => {
+            msg.error_prefix()
             stdio.eprint("self-test: cannot create repo ({d})\n", {e})
             @free(path as ref void)
             return 1
@@ -541,9 +543,11 @@ pub fn run() i32 = trust {
     layout.free_repo(repo)
     @free(path as ref void)
     if status != 0 {
+        msg.error_prefix()
         stdio.eprint("self-test: fsck failed\n", {})
         return 1
     }
-    stdio.puts("self-test: OK")
+    msg.info_prefix()
+    stdio.print("self-test: OK\n", {})
     return 0
 }

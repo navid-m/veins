@@ -2,6 +2,7 @@
 
 val str      = use("std/string")
 val stdio    = use("std/stdio")
+val msg      = use("../core/msg.sx")
 val bytes    = use("../core/bytes.sx")
 val layout   = use("../store/layout.sx")
 val checkout = use("../worktree/checkout.sx")
@@ -22,7 +23,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             return status
         }
         none => {
-            stdio.eprint("vn: not a veins repository\n", {})
+            msg.error_prefix()
+            stdio.eprint("not a veins repository\n", {})
             return 1
         }
     }

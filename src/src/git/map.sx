@@ -174,29 +174,25 @@ pub fn load_native(repo: layout.Repo) list[objid.Id] = trust {
     val p: str.StringView = native_path(repo)
     val data_opt = files.read_all(p)
     files.free_path(p)
-    match data_opt {
-        some data => {
-            val start: mut usize = 0
-            val i: mut usize = 0
-            for i <= data.len {
-                if i == data.len || bytes.Bytes.at(data, i) == 10 {
-                    val line: bytes.Bytes = bytes.Bytes.slice(data, start, i)
-                    if line.len >= 64 {
-                        val raw: ref u8 = @alloc(32) as ref u8
-                        if objid.hex_decode(line.ptr, 32, raw) {
-                            @append(out, objid.id(raw))
-                        } else {
-                            @free(raw as ref void)
-                        }
+    if data_opt is some data {
+        val start: mut usize = 0
+        val i: mut usize = 0
+        for i <= data.len {
+            if i == data.len || bytes.Bytes.at(data, i) == 10 {
+                val line: bytes.Bytes = bytes.Bytes.slice(data, start, i)
+                if line.len >= 64 {
+                    val raw: ref u8 = @alloc(32) as ref u8
+                    if objid.hex_decode(line.ptr, 32, raw) {
+                        @append(out, objid.id(raw))
+                    } else {
+                        @free(raw as ref void)
                     }
-                    start = i + 1
                 }
-                i++
+                start = i + 1
             }
-            files.free_buffer(data)
+            i++
         }
-        none => {
-        }
+        files.free_buffer(data)
     }
     return out
 }

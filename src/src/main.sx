@@ -3,6 +3,7 @@ lib "crypto"
 
 val stdio        = use("std/stdio")
 val str          = use("std/string")
+val msg          = use("core/msg.sx")
 val bytes        = use("core/bytes.sx")
 val init_cmd     = use("cli/init_cmd.sx")
 val fsck_cmd     = use("cli/fsck_cmd.sx")
@@ -47,13 +48,15 @@ fn run_init(args: list[ref u8], start: usize) i32 = trust {
             val prefix: bytes.Bytes = bytes.bytes(c"-git-import:", 12)
             if bytes.Bytes.starts_with(av, prefix) {
                 if av.len == 12 {
-                    stdio.eprint("vn: -git-import: requires a path\n", {})
+                    msg.error_prefix()
+                    stdio.eprint("-git-import: requires a path\n", {})
                     return 1
                 }
                 val value: bytes.Bytes = bytes.Bytes.slice(av, 12, av.len)
                 source = some str.view(value.ptr, value.len as i64)
             } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
             } else {
                 mut_path = str.from_cstr(a)
@@ -79,7 +82,8 @@ fn run_fsck(args: list[ref u8], start: usize) i32 = trust {
             } elif !end_flags && (cmd_is(a, c"-v", 2) || cmd_is(a, c"-verbose", 8)) {
                 verbose = true
             } elif !end_flags && is_flag(a) {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
             } else {
                 mut_path = str.from_cstr(a)
@@ -98,7 +102,8 @@ fn open_repo_or_error(path: str.StringView) option[layout.Repo] = trust {
             return some repo
         }
         none => {
-            stdio.eprint("vn: not a veins repository\n", {})
+            msg.error_prefix()
+            stdio.eprint("not a veins repository\n", {})
             return none
         }
     }
@@ -136,13 +141,15 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
                         i++
                     }
                 } else {
-                    stdio.eprint("vn: {s} requires a revision\n", {str.from_cstr(a)})
+                    msg.error_prefix()
+                    stdio.eprint("{s} requires a revision\n", {str.from_cstr(a)})
                     return 1
                 }
             } elif !end_flags && cmd_is(a, c"-no-col-titles", 14) {
                 col_titles = false
             } elif !end_flags && is_flag(a) {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
             } else {
                 rev = bytes.from_cstr(a)
@@ -180,12 +187,14 @@ fn run_diff(args: list[ref u8], start: usize) i32 = trust {
                         i++
                     }
                 } else {
-                    stdio.eprint("vn: {s} requires a revision\n", {str.from_cstr(a)})
+                    msg.error_prefix()
+                    stdio.eprint("{s} requires a revision\n", {str.from_cstr(a)})
                     @listfree(revs)
                     return 1
                 }
             } elif !end_flags && is_flag(a) {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 @listfree(revs)
                 return 1
             } else {
@@ -219,7 +228,8 @@ fn run_new(args: list[ref u8], start: usize) i32 = trust {
             if !end_flags && cmd_is(a, c"--", 2) {
                 end_flags = true
             } elif !end_flags && is_flag(a) {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 @listfree(revs)
                 return 1
             } else {
@@ -260,12 +270,14 @@ fn parse_message(args: list[ref u8], start: usize) result[list[bytes.Bytes], i32
                         i++
                     }
                 } else {
-                    stdio.eprint("vn: {s} requires a message\n", {str.from_cstr(a)})
+                    msg.error_prefix()
+                    stdio.eprint("{s} requires a message\n", {str.from_cstr(a)})
                     @listfree(parts)
                     return err 1
                 }
             } elif !end_flags && is_flag(a) {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 @listfree(parts)
                 return err 1
             } else {
@@ -351,7 +363,8 @@ fn run_op(args: list[ref u8], start: usize) i32 = trust {
             sub = s
         }
         none => {
-            stdio.eprint("vn: expected an op subcommand (log, restore, revert)\n", {})
+            msg.error_prefix()
+            stdio.eprint("expected an op subcommand (log, restore, revert)\n", {})
             return 1
         }
     }
@@ -373,17 +386,20 @@ fn run_op(args: list[ref u8], start: usize) i32 = trust {
         if o is some t {
             status = op_cmd.restore(repo, bytes.from_cstr(t))
         } else {
-            stdio.eprint("vn: op restore requires an operation id\n", {})
+            msg.error_prefix()
+            stdio.eprint("op restore requires an operation id\n", {})
         }
     } elif cmd_is(sub, c"revert", 6) {
         val o = @get(args, start + 1)
         if o is some t {
             status = op_cmd.revert(repo, bytes.from_cstr(t))
         } else {
-            stdio.eprint("vn: op revert requires an operation id\n", {})
+            msg.error_prefix()
+            stdio.eprint("op revert requires an operation id\n", {})
         }
     } else {
-        stdio.eprint("vn: unknown op subcommand: {s}\n", {str.from_cstr(sub)})
+        msg.error_prefix()
+        stdio.eprint("unknown op subcommand: {s}\n", {str.from_cstr(sub)})
     }
     layout.free_repo(repo)
     return status
@@ -457,7 +473,8 @@ pub fn main() i32 = trust {
         return help_cmd.run(args, 2)
     }
 
-    stdio.eprint("vn: unknown command: {s}\n", {str.from_cstr(cmd)})
+    msg.error_prefix()
+    stdio.eprint("unknown command: {s}\n", {str.from_cstr(cmd)})
     help_cmd.usage()
     return 1
 }

@@ -3,6 +3,7 @@
 val str    = use("std/string")
 val bytes  = use("../core/bytes.sx")
 val stdio  = use("std/stdio")
+val msg    = use("../core/msg.sx")
 val layout = use("../store/layout.sx")
 val mirror = use("../git/mirror.sx")
 val import = use("../git/import.sx")
@@ -16,7 +17,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             sub = s
         }
         none => {
-            stdio.eprint("vn: expected a git subcommand (import)\n", {})
+            msg.error_prefix()
+            stdio.eprint("expected a git subcommand (import)\n", {})
             return 1
         }
     }
@@ -26,7 +28,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     if @strcmp(sub, c"export") == 0 {
         return run_export(args, start + 1)
     }
-    stdio.eprint("vn: unknown git subcommand: {s}\n", {str.from_cstr(sub)})
+    msg.error_prefix()
+    stdio.eprint("unknown git subcommand: {s}\n", {str.from_cstr(sub)})
     return 1
 }
 
@@ -41,13 +44,15 @@ fn run_import(args: list[ref u8], start: usize) i32 = trust {
             val prefix: bytes.Bytes = bytes.bytes(c"-source:", 8)
             if bytes.Bytes.starts_with(av, prefix) {
                 if av.len == 8 {
-                    stdio.eprint("vn: -source: requires a path\n", {})
+                    msg.error_prefix()
+                    stdio.eprint("-source: requires a path\n", {})
                     return 1
                 }
                 val value: bytes.Bytes = bytes.Bytes.slice(av, 8, av.len)
                 source = some str.view(value.ptr, value.len as i64)
             } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
             } else {
                 repo_path = str.from_cstr(a)
@@ -64,14 +69,16 @@ fn run_import(args: list[ref u8], start: usize) i32 = trust {
             repo = r
         }
         none => {
-            stdio.eprint("vn: not a veins repository: {s}\n", {repo_path})
+            msg.error_prefix()
+            stdio.eprint("not a veins repository: {s}\n", {repo_path})
             return 1
         }
     }
     if source is some src {
         val prepared = mirror.prepare(repo, src)
         if prepared != 0 {
-            stdio.eprint("vn: cannot prepare git mirror (code {d})\n", {prepared})
+            msg.error_prefix()
+            stdio.eprint("cannot prepare git mirror (code {d})\n", {prepared})
             layout.free_repo(repo)
             return 1
         }
@@ -90,7 +97,8 @@ fn run_export(args: list[ref u8], start: usize) i32 = trust {
         if arg_opt is some a {
             val av: bytes.Bytes = bytes.from_cstr(a)
             if av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
-                stdio.eprint("vn: unknown flag: {s}\n", {str.from_cstr(a)})
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
             }
             repo_path = str.from_cstr(a)
@@ -104,7 +112,8 @@ fn run_export(args: list[ref u8], start: usize) i32 = trust {
             repo = r
         }
         none => {
-            stdio.eprint("vn: not a veins repository: {s}\n", {repo_path})
+            msg.error_prefix()
+            stdio.eprint("not a veins repository: {s}\n", {repo_path})
             return 1
         }
     }

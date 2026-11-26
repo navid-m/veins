@@ -2,6 +2,7 @@
 /// operation to a single pack, then advance the operation heads.
 
 val stdio     = use("std/stdio")
+val msg       = use("../core/msg.sx")
 val os        = use("std/os")
 val time      = use("std/time")
 val bytes     = use("../core/bytes.sx")
@@ -337,13 +338,9 @@ pub fn begin(repo: layout.Repo) option[ref Txn] = trust {
                 hid = x
             }
             val extra = load_view_for_head(st.handles, hid)
-            match extra {
-                some ev => {
-                    merge_view_into(base_view, ev)
-                    view.free_view(ev)
-                }
-                none => {
-                }
+            if extra is some ev {
+                merge_view_into(base_view, ev)
+                view.free_view(ev)
             }
             i++
         }
@@ -450,7 +447,8 @@ pub fn finish(tx: mut ref Txn, description: bytes.Bytes) i32 = trust {
 
     val wrote: bool = writer.finish(tx.writer)
     if !wrote {
-        stdio.eprint("vn: failed to write object pack\n", {})
+        msg.error_prefix()
+        stdio.eprint("failed to write object pack\n", {})
         free_txn(tx)
         return 1
     }

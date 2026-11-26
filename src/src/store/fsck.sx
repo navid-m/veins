@@ -2,6 +2,7 @@
 
 val str       = use("std/string")
 val stdio     = use("std/stdio")
+val msg       = use("../core/msg.sx")
 val bytes     = use("../core/bytes.sx")
 val lists     = use("../core/lists.sx")
 val derr      = use("../core/error.sx")
@@ -29,23 +30,26 @@ pub type Ctx = {
     warnings: mut usize
 }
 
-fn report(ctx: mut Ctx, path: str.StringView, msg: str.StringView) void = {
+fn report(ctx: mut Ctx, path: str.StringView, text: str.StringView) void = {
     ctx.errors++
-    trust stdio.eprint("fsck: {s}: {s}\n", {path, msg})
+    trust msg.error_prefix()
+    trust stdio.eprint("fsck: {s}: {s}\n", {path, text})
 }
 
-fn report_id(ctx: mut Ctx, path: str.StringView, msg: str.StringView, id: objid.Id) void = {
+fn report_id(ctx: mut Ctx, path: str.StringView, text: str.StringView, id: objid.Id) void = {
     ctx.errors++
     val hx: ref u8 = objid.Id.hex(id)
-    trust stdio.eprint("fsck: {s}: {s} {s}\n", {path, msg, str.from_cstr(hx)})
+    trust msg.error_prefix()
+    trust stdio.eprint("fsck: {s}: {s} {s}\n", {path, text, str.from_cstr(hx)})
     val p: mut ref void = hx as ref void
     trust @free(p)
 }
 
-fn warn(ctx: mut Ctx, path: str.StringView, msg: str.StringView) void = {
+fn warn(ctx: mut Ctx, path: str.StringView, text: str.StringView) void = {
     ctx.warnings++
     if ctx.verbose {
-        trust stdio.eprint("fsck: warning: {s}: {s}\n", {path, msg})
+        trust msg.warning_prefix()
+        trust stdio.eprint("fsck: {s}: {s}\n", {path, text})
     }
 }
 
@@ -675,12 +679,15 @@ pub fn check(repo: layout.Repo, verbose: bool) i32 = trust {
     }
     store.close_handles(handles)
     if ctx.warnings > 0 && verbose {
-        stdio.eprint("fsck: {d} warning(s)\n", {ctx.warnings})
+        msg.warning_prefix()
+        stdio.eprint("{d} warning(s)\n", {ctx.warnings})
     }
     if ctx.errors == 0 {
-        stdio.eprint("fsck: clean\n", {})
+        msg.info_prefix()
+        stdio.print("fsck: clean\n", {})
         return 0
     }
-    stdio.eprint("fsck: {d} error(s)\n", {ctx.errors})
+    msg.error_prefix()
+    stdio.eprint("{d} error(s)\n", {ctx.errors})
     return 1
 }

@@ -5,34 +5,35 @@
 /// message and is amended in place. A snapshot that produces the same tree as
 /// the existing commit does not create an operation.
 
-val str        = use("std/string")
-val stdio      = use("std/stdio")
-val time       = use("std/time")
-val bytes      = use("../core/bytes.sx")
-val buf        = use("../core/buf.sx")
-val reader     = use("../core/reader.sx")
-val lists      = use("../core/lists.sx")
-val prim       = use("../core/primitives.sx")
-val random     = use("std/crypto/random")
-val objid      = use("../object/id.sx")
-val types      = use("../object/types.sx")
-val tree       = use("../object/tree.sx")
-val commit     = use("../object/commit.sx")
-val blob       = use("../object/blob.sx")
-val treewalk   = use("../object/treewalk.sx")
-val store      = use("../store/store.sx")
-val layout     = use("../store/layout.sx")
-val state      = use("../store/state.sx")
-val txn        = use("../store/txn.sx")
-val viewops    = use("../store/viewops.sx")
-val identity   = use("../core/identity.sx")
-val gitmap    = use("../git/map.sx")
-val view       = use("../object/view.sx")
-val files      = use("../io/files.sx")
-val native     = use("../io/native.sx")
-val stat       = use("../io/stat.sx")
-val raw        = use("../object/raw.sx")
-val ignore     = use("ignore.sx")
+val str      = use("std/string")
+val stdio    = use("std/stdio")
+val msg      = use("../core/msg.sx")
+val time     = use("std/time")
+val bytes    = use("../core/bytes.sx")
+val buf      = use("../core/buf.sx")
+val reader   = use("../core/reader.sx")
+val lists    = use("../core/lists.sx")
+val prim     = use("../core/primitives.sx")
+val random   = use("std/crypto/random")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val tree     = use("../object/tree.sx")
+val commit   = use("../object/commit.sx")
+val blob     = use("../object/blob.sx")
+val treewalk = use("../object/treewalk.sx")
+val store    = use("../store/store.sx")
+val layout   = use("../store/layout.sx")
+val state    = use("../store/state.sx")
+val txn      = use("../store/txn.sx")
+val viewops  = use("../store/viewops.sx")
+val identity = use("../core/identity.sx")
+val gitmap   = use("../git/map.sx")
+val view     = use("../object/view.sx")
+val files    = use("../io/files.sx")
+val native   = use("../io/native.sx")
+val stat     = use("../io/stat.sx")
+val raw      = use("../object/raw.sx")
+val ignore   = use("ignore.sx")
 
 type CacheEntry = {
     path: mut bytes.Bytes
@@ -321,47 +322,23 @@ fn load_cache(repo: layout.Repo) Cache = trust {
         val kind: mut u8 = 0
         val ex: mut u8 = 0
         val idp: mut ref u8 = none
-        match sz_o {
-            some v => {
-                sz = v
-            }
-            none => {
-            }
+        if sz_o is some v {
+            sz = v
         }
-        match mt_o {
-            some v => {
-                mt = v
-            }
-            none => {
-            }
+        if mt_o is some v {
+            mt = v
         }
-        match ino_o {
-            some v => {
-                ino = v
-            }
-            none => {
-            }
+        if ino_o is some v {
+            ino = v
         }
-        match kind_o {
-            some v => {
-                kind = v
-            }
-            none => {
-            }
+        if kind_o is some v {
+            kind = v
         }
-        match ex_o {
-            some v => {
-                ex = v
-            }
-            none => {
-            }
+        if ex_o is some v {
+            ex = v
         }
-        match idp_o {
-            some v => {
-                idp = v
-            }
-            none => {
-            }
+        if idp_o is some v {
+            idp = v
         }
         val e: mut ref CacheEntry = @alloc(@sizeof(CacheEntry)) as ref CacheEntry
         e.path = bytes.Bytes.dup(p)
@@ -429,7 +406,13 @@ fn add_blob_data(tx: mut ref txn.Txn, data: ref u8, len: usize) objid.Id = trust
     return id
 }
 
-fn cache_matches(e: ref CacheEntry, info: stat.StatInfo, executable: bool, now_ms: i64, written_ms: i64) bool = trust {
+fn cache_matches(
+    e: ref CacheEntry,
+    info: stat.StatInfo,
+    executable: bool,
+    now_ms: i64,
+    written_ms: i64
+) bool = trust {
     if e.size != info.size || e.mtime_ns != info.mtime_ns || e.inode != info.inode {
         return false
     }
@@ -574,7 +557,13 @@ fn build_dir(
             files.free_buffer(path)
             continue
         }
-        val info: mut stat.StatInfo = stat.StatInfo{kind: 0, executable: false, size: 0, mtime_ns: 0, inode: 0}
+        val info: mut stat.StatInfo = stat.StatInfo{
+            kind: 0,
+            executable: false,
+            size: 0,
+            mtime_ns: 0,
+            inode: 0
+        }
         match stat_opt {
             some si => {
                 info = si
@@ -625,28 +614,20 @@ fn build_dir(
                     @free(cp)
                 }
             }
-            match child_opt {
-                some cid => {
-                    @append(entries, tree.entry(bytes.Bytes.dup(name), tree.KIND_SUBTREE, cid))
-                }
-                none => {
-                }
+            if child_opt is some cid {
+                @append(entries, tree.entry(bytes.Bytes.dup(name), tree.KIND_SUBTREE, cid))
             }
             files.free_buffer(path)
         } elif info.kind == stat.KIND_LINK {
             val fs2: str.StringView = files.join(dir, str.from_cstr(name_c))
             val target_opt = stat.link_target(fs2)
             files.free_path(fs2)
-            match target_opt {
-                some target => {
-                    val bid: objid.Id = add_blob_data(tx, target.ptr, target.len)
-                    val kind: u8 = tree.KIND_SYMLINK
-                    @append(entries, tree.entry(bytes.Bytes.dup(name), kind, bid))
-                    @append(new_cache, new_entry(bytes.Bytes.dup(path), info, false, bid))
-                    files.free_buffer(target)
-                }
-                none => {
-                }
+            if target_opt is some target {
+                val bid: objid.Id = add_blob_data(tx, target.ptr, target.len)
+                val kind: u8 = tree.KIND_SYMLINK
+                @append(entries, tree.entry(bytes.Bytes.dup(name), kind, bid))
+                @append(new_cache, new_entry(bytes.Bytes.dup(path), info, false, bid))
+                files.free_buffer(target)
             }
             files.free_buffer(path)
         } else {
@@ -760,7 +741,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
             tx = t
         }
         none => {
-            stdio.eprint("vn: cannot load repository state\n", {})
+            msg.error_prefix()
+            stdio.eprint("cannot load repository state\n", {})
             return 1
         }
     }
@@ -789,7 +771,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
                         old_tree = some(copy_id(c.root_tree))
                     }
                     err _ => {
-                        stdio.eprint("vn: corrupt working-copy commit\n", {})
+                        msg.error_prefix()
+                        stdio.eprint("corrupt working-copy commit\n", {})
                         store.close(st)
                         txn.abort(tx)
                         if wc.ptr != none {
@@ -801,7 +784,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
                 }
             }
             none => {
-                stdio.eprint("vn: missing working-copy commit\n", {})
+                msg.error_prefix()
+                stdio.eprint("missing working-copy commit\n", {})
                 store.close(st)
                 txn.abort(tx)
                 if wc.ptr != none {
@@ -846,7 +830,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
     }
     if objid.Id.is_none(new_root) && !build_failed {
-        stdio.eprint("vn: failed to build working-copy tree\n", {})
+        msg.error_prefix()
+        stdio.eprint("failed to build working-copy tree\n", {})
         build_failed = true
     }
     if build_failed {

@@ -4,6 +4,7 @@ lib "z"
 
 val str       = use("std/string")
 val stdio     = use("std/stdio")
+val msg       = use("../core/msg.sx")
 val os        = use("std/os")
 val time      = use("std/time")
 val bytes     = use("../core/bytes.sx")
@@ -563,7 +564,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
         err _ => {
             files.free_path(git_path)
-            stdio.eprint("vn: cannot open git mirror: {s}\n", {git_path})
+            msg.error_prefix()
+            stdio.eprint("cannot open git mirror: {s}\n", {git_path})
             return 1
         }
     }
@@ -600,7 +602,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
     }
     if !maps_ok {
-        stdio.eprint("vn: corrupt git mapping table\n", {})
+        msg.error_prefix()
+        stdio.eprint("corrupt git mapping table\n", {})
         object.free(git)
         return 1
     }
@@ -613,7 +616,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
             wref = w
         }
         none => {
-            stdio.eprint("vn: cannot create import pack\n", {})
+            msg.error_prefix()
+            stdio.eprint("cannot create import pack\n", {})
             refs.free(refset)
             oidmap.free(commits_map)
             oidmap.free(trees_map)
@@ -814,7 +818,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
     @listfree(queue)
     if topo_failed || @len(order) != n {
-        stdio.eprint("vn: git commit graph is incomplete or cyclic\n", {})
+        msg.error_prefix()
+        stdio.eprint("git commit graph is incomplete or cyclic\n", {})
         for cl3 in children {
             @listfree(cl3)
         }
@@ -952,7 +957,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
     oidmap.free(index_map)
 
     if build_failed {
-        stdio.eprint("vn: referenced git object is missing\n", {})
+        msg.error_prefix()
+        stdio.eprint("referenced git object is missing\n", {})
         free_commit_records(records)
         free_named_targets(branches)
         free_named_targets(tags)
@@ -970,7 +976,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
 
     if build_failed {
-        stdio.eprint("vn: failed to import a tree or blob\n", {})
+        msg.error_prefix()
+        stdio.eprint("failed to import a tree or blob\n", {})
         free_commit_records(records)
         free_named_targets(branches)
         free_named_targets(tags)
@@ -1081,7 +1088,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
         oidmap.free(ctx.blobs_map)
         store.close(store_handle)
         object.free(ctx.git)
-        stdio.eprint("vn: already up to date\n", {})
+        msg.info_prefix()
+        stdio.print("already up to date\n", {})
         return 0
     }
 
@@ -1125,7 +1133,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
 
     val wrote: bool = writer.finish(ctx.writer)
     if !wrote {
-        stdio.eprint("vn: failed to write object pack\n", {})
+        msg.error_prefix()
+        stdio.eprint("failed to write object pack\n", {})
         if old_encoded.ptr != none {
             val op2: mut ref void = old_encoded.ptr as ref void
             @free(op2)
@@ -1162,7 +1171,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
     val saved_trees: bool = gitmap.save_map(repo, str.from_cstr(c"trees"), ctx.trees_map)
     val saved_blobs: bool = gitmap.save_map(repo, str.from_cstr(c"blobs"), ctx.blobs_map)
     if !saved_commits || !saved_trees || !saved_blobs {
-        stdio.eprint("vn: failed to write git mapping tables\n", {})
+        msg.error_prefix()
+        stdio.eprint("failed to write git mapping tables\n", {})
     }
     val head_ok: bool = state.write_head(repo, op_id)
     if head_ok {
@@ -1173,8 +1183,9 @@ pub fn run(repo: layout.Repo) i32 = trust {
         }
     }
 
-    stdio.eprint(
-        "vn: imported {d} commits, {d} trees, {d} blobs\n",
+    msg.info_prefix()
+    stdio.print(
+        "imported {d} commits, {d} trees, {d} blobs\n",
         {ctx.new_commits, ctx.new_trees, ctx.new_blobs}
     )
 

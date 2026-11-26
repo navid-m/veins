@@ -1,12 +1,12 @@
 /// Author/committer identity from the local config or environment.
 
-val str     = use("std/string")
-val os      = use("std/os")
-val time    = use("std/time")
-val bytes   = use("../core/bytes.sx")
-val prim    = use("../core/primitives.sx")
-val layout  = use("../store/layout.sx")
-val files   = use("../io/files.sx")
+val str    = use("std/string")
+val os     = use("std/os")
+val time   = use("std/time")
+val bytes  = use("../core/bytes.sx")
+val prim   = use("../core/primitives.sx")
+val layout = use("../store/layout.sx")
+val files  = use("../io/files.sx")
 
 fn trim(b: bytes.Bytes) bytes.Bytes = trust {
     val start: mut usize = 0
@@ -32,45 +32,41 @@ fn config_value(repo: layout.Repo, key: bytes.Bytes) option[bytes.Bytes] = trust
     val path: str.StringView = layout.config_path(repo)
     val data_opt = files.read_all(path)
     files.free_path(path)
-    match data_opt {
-        some data => {
-            val pos: mut usize = 0
-            val start: mut usize = 0
-            for pos <= data.len {
-                val at_end: bool = pos == data.len
-                if at_end || bytes.Bytes.at(data, pos) == 10 {
-                    val line: bytes.Bytes = trim(bytes.Bytes.slice(data, start, pos))
-                    if line.len > 0 && bytes.Bytes.at(line, 0) != 35 {
-                        val eq: mut i64 = -1
-                        val i: mut usize = 0
-                        for i < line.len {
-                            if bytes.Bytes.at(line, i) == 61 {
-                                if eq < 0 {
-                                    eq = i as i64
-                                }
+    if data_opt is some data {
+        val pos: mut usize = 0
+        val start: mut usize = 0
+        for pos <= data.len {
+            val at_end: bool = pos == data.len
+            if at_end || bytes.Bytes.at(data, pos) == 10 {
+                val line: bytes.Bytes = trim(bytes.Bytes.slice(data, start, pos))
+                if line.len > 0 && bytes.Bytes.at(line, 0) != 35 {
+                    val eq: mut i64 = -1
+                    val i: mut usize = 0
+                    for i < line.len {
+                        if bytes.Bytes.at(line, i) == 61 {
+                            if eq < 0 {
+                                eq = i as i64
                             }
-                            i++
                         }
-                        if eq >= 0 {
-                            val k: bytes.Bytes = trim(bytes.Bytes.slice(line, 0, eq as usize))
-                            if bytes.Bytes.eql(k, key) {
-                                val v: bytes.Bytes = trim(
-                                    bytes.Bytes.slice(line, eq as usize + 1, line.len)
-                                )
-                                val out: bytes.Bytes = bytes.Bytes.dup(v)
-                                files.free_buffer(data)
-                                return some out
-                            }
+                        i++
+                    }
+                    if eq >= 0 {
+                        val k: bytes.Bytes = trim(bytes.Bytes.slice(line, 0, eq as usize))
+                        if bytes.Bytes.eql(k, key) {
+                            val v: bytes.Bytes = trim(
+                                bytes.Bytes.slice(line, eq as usize + 1, line.len)
+                            )
+                            val out: bytes.Bytes = bytes.Bytes.dup(v)
+                            files.free_buffer(data)
+                            return some out
                         }
                     }
-                    start = pos + 1
                 }
-                pos++
+                start = pos + 1
             }
-            files.free_buffer(data)
+            pos++
         }
-        none => {
-        }
+        files.free_buffer(data)
     }
     return none
 }
@@ -87,30 +83,23 @@ fn env_dup(name: ref u8) option[bytes.Bytes] = trust {
     }
 }
 
-fn first_config(repo: layout.Repo, key: bytes.Bytes, env1: ref u8, env2: ref u8) bytes.Bytes = trust {
+fn first_config(
+    repo: layout.Repo,
+    key: bytes.Bytes,
+    env1: ref u8,
+    env2: ref u8
+) bytes.Bytes = trust {
     val c = config_value(repo, key)
-    match c {
-        some v => {
-            return v
-        }
-        none => {
-        }
+    if c is some v {
+        return v
     }
     val e1 = env_dup(env1)
-    match e1 {
-        some v => {
-            return v
-        }
-        none => {
-        }
+    if e1 is some v {
+        return v
     }
     val e2 = env_dup(env2)
-    match e2 {
-        some v => {
-            return v
-        }
-        none => {
-        }
+    if e2 is some v {
+        return v
     }
     return bytes.Bytes.dup(bytes.bytes(c"unknown", 7))
 }

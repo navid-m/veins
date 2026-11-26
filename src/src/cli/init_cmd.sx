@@ -2,6 +2,7 @@
 
 val str    = use("std/string")
 val stdio  = use("std/stdio")
+val msg    = use("../core/msg.sx")
 val layout = use("../store/layout.sx")
 val mirror = use("../git/mirror.sx")
 val import = use("../git/import.sx")
@@ -10,12 +11,14 @@ pub fn run(path: str.StringView, source: option[str.StringView]) i32 = trust {
     val result = layout.init(path)
     match result {
         ok repo => {
+            msg.info_prefix()
             stdio.print("initialized veins repository at {s}\n", {layout.root_view(repo)})
             val mut_source = source
             if mut_source is some src {
                 val prepared: i32 = mirror.prepare(repo, src)
                 if prepared != 0 {
-                    stdio.eprint("vn: cannot prepare git mirror (code {d})\n", {prepared})
+                    msg.error_prefix()
+                    stdio.eprint("cannot prepare git mirror (code {d})\n", {prepared})
                     layout.free_repo(repo)
                     return 1
                 }
@@ -27,7 +30,8 @@ pub fn run(path: str.StringView, source: option[str.StringView]) i32 = trust {
             return 0
         }
         err code => {
-            stdio.eprint("vn: init failed with code {d}\n", {code})
+            msg.error_prefix()
+            stdio.eprint("init failed with code {d}\n", {code})
             return 1
         }
     }

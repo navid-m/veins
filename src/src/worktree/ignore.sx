@@ -4,10 +4,10 @@
 /// deciding which new files enter a snapshot: comments, negation, directory
 /// patterns, anchored patterns, `*`, `?`, and `**`.
 
-val str    = use("std/string")
-val bytes  = use("../core/bytes.sx")
-val lists  = use("../core/lists.sx")
-val files  = use("../io/files.sx")
+val str   = use("std/string")
+val bytes = use("../core/bytes.sx")
+val lists = use("../core/lists.sx")
+val files = use("../io/files.sx")
 
 pub type Rule = {
     pattern: mut bytes.Bytes
@@ -113,29 +113,30 @@ fn add_line(rules: mut Rules, base: bytes.Bytes, line_in: bytes.Bytes) void = tr
     )
 }
 
-pub fn load_file(rules: mut Rules, repo_root: str.StringView, base: bytes.Bytes, name: str.StringView) void = trust {
+pub fn load_file(
+    rules: mut Rules,
+    repo_root: str.StringView,
+    base: bytes.Bytes,
+    name: str.StringView
+) void = trust {
     val base_view: str.StringView = files.to_view(base)
     val dir: str.StringView = files.join(repo_root, base_view)
     val path: str.StringView = files.join(dir, name)
     val data_opt = files.read_all(path)
     files.free_path(dir)
     files.free_path(path)
-    match data_opt {
-        some data => {
-            val pos: mut usize = 0
-            val line_start: mut usize = 0
-            for pos <= data.len {
-                val at_end: bool = pos == data.len
-                if at_end || bytes.Bytes.at(data, pos) == 10 {
-                    add_line(rules, base, bytes.Bytes.slice(data, line_start, pos))
-                    line_start = pos + 1
-                }
-                pos++
+    if data_opt is some data {
+        val pos: mut usize = 0
+        val line_start: mut usize = 0
+        for pos <= data.len {
+            val at_end: bool = pos == data.len
+            if at_end || bytes.Bytes.at(data, pos) == 10 {
+                add_line(rules, base, bytes.Bytes.slice(data, line_start, pos))
+                line_start = pos + 1
             }
-            files.free_buffer(data)
+            pos++
         }
-        none => {
-        }
+        files.free_buffer(data)
     }
 }
 

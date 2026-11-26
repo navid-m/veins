@@ -1,23 +1,24 @@
 /// `vn describe`, `vn new`, and `vn commit`.
 
-val stdio     = use("std/stdio")
-val bytes     = use("../core/bytes.sx")
-val buf       = use("../core/buf.sx")
-val lists     = use("../core/lists.sx")
-val prim      = use("../core/primitives.sx")
-val random    = use("std/crypto/random")
-val objid     = use("../object/id.sx")
-val types     = use("../object/types.sx")
-val commit    = use("../object/commit.sx")
-val graph     = use("../object/graph.sx")
-val store     = use("../store/store.sx")
-val layout    = use("../store/layout.sx")
-val txn       = use("../store/txn.sx")
-val viewops   = use("../store/viewops.sx")
-val identity  = use("../core/identity.sx")
-val gitmap    = use("../git/map.sx")
-val snapshot  = use("../worktree/snapshot.sx")
-val checkout  = use("../worktree/checkout.sx")
+val stdio    = use("std/stdio")
+val msg      = use("../core/msg.sx")
+val bytes    = use("../core/bytes.sx")
+val buf      = use("../core/buf.sx")
+val lists    = use("../core/lists.sx")
+val prim     = use("../core/primitives.sx")
+val random   = use("std/crypto/random")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val commit   = use("../object/commit.sx")
+val graph    = use("../object/graph.sx")
+val store    = use("../store/store.sx")
+val layout   = use("../store/layout.sx")
+val txn      = use("../store/txn.sx")
+val viewops  = use("../store/viewops.sx")
+val identity = use("../core/identity.sx")
+val gitmap   = use("../git/map.sx")
+val snapshot = use("../worktree/snapshot.sx")
+val checkout = use("../worktree/checkout.sx")
 
 val NOTHING_TO_COMMIT: i32 = 2
 
@@ -114,7 +115,8 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
             tx = t
         }
         none => {
-            stdio.eprint("vn: cannot load repository state\n", {})
+            msg.error_prefix()
+            stdio.eprint("cannot load repository state\n", {})
             val mp: mut ref void = message.ptr as ref void
             @free(mp)
             return 1
@@ -128,7 +130,8 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
         have_wc = true
     }
     if !have_wc {
-        stdio.eprint("vn: no working-copy commit\n", {})
+        msg.error_prefix()
+        stdio.eprint("no working-copy commit\n", {})
         txn.abort(tx)
         val mp2: mut ref void = message.ptr as ref void
         @free(mp2)
@@ -137,7 +140,8 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
     val st: store.Store = store.open_all(repo)
     val lc_opt = graph.load_commit(st.handles, wc)
     if lc_opt is none {
-        stdio.eprint("vn: cannot read working-copy commit\n", {})
+        msg.error_prefix()
+        stdio.eprint("cannot read working-copy commit\n", {})
         store.close(st)
         txn.abort(tx)
         val mp2: mut ref void = message.ptr as ref void
@@ -145,18 +149,15 @@ fn describe_impl(repo: layout.Repo, args: list[bytes.Bytes], require_changes: bo
         return 1
     }
     val lc: mut ref graph.LoadedCommit = none
-    match lc_opt {
-        some x => {
-            lc = x
-        }
-        none => {
-        }
+    if lc_opt is some x {
+        lc = x
     }
     val changed: bool = graph.has_changes(st.handles, lc)
     val same_message: bool = bytes.Bytes.eql(message, lc.c.message)
     if !changed && (require_changes || same_message) {
         if require_changes {
-            stdio.puts("nothing to commit, working copy clean")
+            msg.info_prefix()
+            stdio.print("nothing to commit, working copy clean\n", {})
         }
         store.close(st)
         txn.abort(tx)
@@ -248,7 +249,8 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
             tx = t
         }
         none => {
-            stdio.eprint("vn: cannot load repository state\n", {})
+            msg.error_prefix()
+            stdio.eprint("cannot load repository state\n", {})
             return 1
         }
     }
@@ -264,7 +266,8 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
     val root_tree: mut objid.Id = objid.id_none()
     if @len(revs) == 0 {
         if !have_wc {
-            stdio.eprint("vn: no working-copy commit\n", {})
+            msg.error_prefix()
+            stdio.eprint("no working-copy commit\n", {})
             store.close(st)
             txn.abort(tx)
             return 1
@@ -277,7 +280,8 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
                 graph.free_loaded(lc)
             }
             none => {
-                stdio.eprint("vn: cannot read working-copy commit\n", {})
+                msg.error_prefix()
+                stdio.eprint("cannot read working-copy commit\n", {})
                 store.close(st)
                 txn.abort(tx)
                 return 1
@@ -316,7 +320,8 @@ pub fn new_change(repo: layout.Repo, revs: list[bytes.Bytes]) i32 = trust {
             i++
         }
         if mut_failed {
-            stdio.eprint("vn: unknown revision\n", {})
+            msg.error_prefix()
+            stdio.eprint("unknown revision\n", {})
             store.close(st)
             txn.abort(tx)
             graph.free_ids(parents)

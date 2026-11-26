@@ -1,21 +1,22 @@
 /// `vn log [-rev <revset>]`: show commit history, newest first.
 
-val str       = use("std/string")
-val stdio     = use("std/stdio")
-val terminal  = use("std/terminal")
-val bytes     = use("../core/bytes.sx")
-val lists     = use("../core/lists.sx")
-val objid     = use("../object/id.sx")
-val view      = use("../object/view.sx")
-val graph     = use("../object/graph.sx")
-val changeid  = use("../object/changeid.sx")
-val treewalk  = use("../object/treewalk.sx")
-val datetime  = use("../core/datetime.sx")
-val store     = use("../store/store.sx")
-val state     = use("../store/state.sx")
-val layout    = use("../store/layout.sx")
-val viewops   = use("../store/viewops.sx")
-val snapshot  = use("../worktree/snapshot.sx")
+val str      = use("std/string")
+val stdio    = use("std/stdio")
+val msg      = use("../core/msg.sx")
+val terminal = use("std/terminal")
+val bytes    = use("../core/bytes.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val view     = use("../object/view.sx")
+val graph    = use("../object/graph.sx")
+val changeid = use("../object/changeid.sx")
+val treewalk = use("../object/treewalk.sx")
+val datetime = use("../core/datetime.sx")
+val store    = use("../store/store.sx")
+val state    = use("../store/state.sx")
+val layout   = use("../store/layout.sx")
+val viewops  = use("../store/viewops.sx")
+val snapshot = use("../worktree/snapshot.sx")
 
 type LogRec = {
     id: mut objid.Id
@@ -191,7 +192,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes, col_titles: bool) i32 = trust {
         }
         none => {
             store.close(st)
-            stdio.eprint("vn: no operation state\n", {})
+            msg.error_prefix()
+            stdio.eprint("no operation state\n", {})
             return 1
         }
     }
@@ -206,28 +208,24 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes, col_titles: bool) i32 = trust {
     val recs: mut list[ref LogRec] = lists.new[ref LogRec]()
     for id in ids {
         val lc_opt = graph.load_commit(st.handles, id)
-        match lc_opt {
-            some lc => {
-                val cid_full: bytes.Bytes = changeid.encode(lc.c.change_id)
-                val msg: bytes.Bytes = first_line(lc.c.message)
-                val rec: mut ref LogRec = new_rec(
-                    id,
-                    cid_full,
-                    lc.c.committer.seconds,
-                    lc.c.root_tree,
-                    msg,
-                    lc.c.author.name
-                )
-                rec.conflicted = treewalk.conflicted(st.handles, lc.c.root_tree)
-                if objid.Id.eql(id, wc) {
-                    rec.has_changes = graph.has_changes(st.handles, lc)
-                }
-                changeid.free(cid_full)
-                graph.free_loaded(lc)
-                @append(recs, rec)
+        if lc_opt is some lc {
+            val cid_full: bytes.Bytes = changeid.encode(lc.c.change_id)
+            val msg: bytes.Bytes = first_line(lc.c.message)
+            val rec: mut ref LogRec = new_rec(
+                id,
+                cid_full,
+                lc.c.committer.seconds,
+                lc.c.root_tree,
+                msg,
+                lc.c.author.name
+            )
+            rec.conflicted = treewalk.conflicted(st.handles, lc.c.root_tree)
+            if objid.Id.eql(id, wc) {
+                rec.has_changes = graph.has_changes(st.handles, lc)
             }
-            none => {
-            }
+            changeid.free(cid_full)
+            graph.free_loaded(lc)
+            @append(recs, rec)
         }
     }
     sort_recs(recs)

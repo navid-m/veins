@@ -2,6 +2,7 @@
 
 val str        = use("std/string")
 val stdio      = use("std/stdio")
+val msg        = use("../core/msg.sx")
 val allocators = use("std/allocators")
 val thread     = use("std/thread")
 val bytes      = use("../core/bytes.sx")
@@ -699,7 +700,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
             v = x
         }
         none => {
-            stdio.eprint("vn: no operation state; import a repository first\n", {})
+            msg.error_prefix()
+            stdio.eprint("no operation state; import a repository first\n", {})
             store.close(store_handle)
             return 1
         }
@@ -711,7 +713,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
             commit_id = id
         }
         none => {
-            stdio.eprint("vn: unknown revision: {s}\n", {str.view(rev.ptr, rev.len as i64)})
+            msg.error_prefix()
+            stdio.eprint("unknown revision: {s}\n", {str.view(rev.ptr, rev.len as i64)})
             view.free_view(v)
             store.close(store_handle)
             return 1
@@ -724,7 +727,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
             cbody = b
         }
         none => {
-            stdio.eprint("vn: cannot read commit\n", {})
+            msg.error_prefix()
+            stdio.eprint("cannot read commit\n", {})
             view.free_view(v)
             store.close(store_handle)
             return 1
@@ -738,7 +742,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
         }
         err _ => {
             files.free_buffer(cbody)
-            stdio.eprint("vn: corrupt commit\n", {})
+            msg.error_prefix()
+            stdio.eprint("corrupt commit\n", {})
             view.free_view(v)
             store.close(store_handle)
             return 1
@@ -754,7 +759,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     val root_fd: i32 = openat(-100, root_c, o_directory() | o_cloexec(), 0)
     @free(root_c as ref void)
     if root_fd < 0 {
-        stdio.eprint("vn: cannot open working directory\n", {})
+        msg.error_prefix()
+        stdio.eprint("cannot open working directory\n", {})
         store.close(store_handle)
         return 1
     }
@@ -770,7 +776,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     }
     walk_tree(walk, root_tree, bytes.empty(), 0)
     if walk.failed {
-        stdio.eprint("vn: checkout tree validation failed\n", {})
+        msg.error_prefix()
+        stdio.eprint("checkout tree validation failed\n", {})
         close(root_fd)
         store.close(store_handle)
         return 1
@@ -780,7 +787,8 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     for d in dirs {
         if !ensure_dir(root_fd, d) {
             dir_failed = true
-            stdio.eprint("vn: cannot create directory: {s}\n", {str.view(d.ptr, d.len as i64)})
+            msg.error_prefix()
+            stdio.eprint("cannot create directory: {s}\n", {str.view(d.ptr, d.len as i64)})
             break
         }
     }
@@ -891,18 +899,21 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     close(root_fd)
     if had_failure {
         if failed_path.len > 0 {
+            msg.error_prefix()
             stdio.eprint(
-                "vn: checkout failed at: {s}\n",
+                "checkout failed at: {s}\n",
                 {str.view(failed_path.ptr, failed_path.len as i64)}
             )
         } else {
-            stdio.eprint("vn: checkout failed\n", {})
+            msg.error_prefix()
+            stdio.eprint("checkout failed\n", {})
         }
         store.close(store_handle)
         return 1
     }
 
-    stdio.eprint("vn: checked out {d} files\n", {n})
+    msg.info_prefix()
+    stdio.print("checked out {d} files\n", {n})
     store.close(store_handle)
     return 0
 }

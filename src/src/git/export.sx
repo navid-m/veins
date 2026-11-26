@@ -8,6 +8,7 @@ lib "z"
 
 val str      = use("std/string")
 val stdio    = use("std/stdio")
+val msg      = use("../core/msg.sx")
 val bytes    = use("../core/bytes.sx")
 val buf      = use("../core/buf.sx")
 val lists    = use("../core/lists.sx")
@@ -384,7 +385,11 @@ fn export_tree(ctx: mut ExportCtx, id: objid.Id) option[bytes.Bytes] = trust {
         if e.kind == tree.KIND_SUBTREE {
             child = export_tree(ctx, e.target)
         } elif e.kind == tree.KIND_SUBMODULE {
-            val oid20: bytes.Bytes = bytes.Bytes.dup(bytes.Bytes.slice(bytes.bytes(e.target.ptr, 32), 0, 20))
+            val oid20: bytes.Bytes = bytes.Bytes.dup(bytes.Bytes.slice(
+                    bytes.bytes(e.target.ptr, 32),
+                    0,
+                    20
+                ))
             child = some(oid20)
         } elif e.kind == tree.KIND_CONFLICT {
             ctx.failed = true
@@ -706,25 +711,21 @@ fn ordered_commits(
             m.expanded = true
             @append(stack, m)
             val lc_opt = graph.load_commit(handles, m.id)
-            match lc_opt {
-                some lc => {
-                    val pi: mut usize = @len(lc.c.parents)
-                    for pi > 0 {
-                        pi--
-                        val p = @get(lc.c.parents, pi)
-                        if p is some pid {
-                            if !contains(visited, pid) {
-                                val pm: mut ref Mark = @alloc(@sizeof(Mark)) as ref Mark
-                                pm.id = copy_id(pid)
-                                pm.expanded = false
-                                @append(stack, pm)
-                            }
+            if lc_opt is some lc {
+                val pi: mut usize = @len(lc.c.parents)
+                for pi > 0 {
+                    pi--
+                    val p = @get(lc.c.parents, pi)
+                    if p is some pid {
+                        if !contains(visited, pid) {
+                            val pm: mut ref Mark = @alloc(@sizeof(Mark)) as ref Mark
+                            pm.id = copy_id(pid)
+                            pm.expanded = false
+                            @append(stack, pm)
                         }
                     }
-                    graph.free_loaded(lc)
                 }
-                none => {
-                }
+                graph.free_loaded(lc)
             }
         } else {
             @append(visited, copy_id(m.id))
@@ -750,12 +751,8 @@ fn exportable_target(handles: list[ref store.Handle], id: objid.Id) option[objid
             return none
         }
         val lc: mut ref graph.LoadedCommit = none
-        match lc_opt {
-            some x => {
-                lc = x
-            }
-            none => {
-            }
+        if lc_opt is some x {
+            lc = x
         }
         val conflicted: bool = treewalk.conflicted(handles, lc.c.root_tree)
         if !conflicted {
@@ -831,7 +828,8 @@ fn write_ref(ctx: ref ExportCtx, ref_name: bytes.Bytes, oid: bytes.Bytes) bool =
 pub fn run(repo: layout.Repo) i32 = trust {
     val gitp: str.StringView = layout.git_dir(repo)
     if !files.exists_dir(gitp) {
-        stdio.eprint("vn: no git mirror; run `vn git import` first\n", {})
+        msg.error_prefix()
+        stdio.eprint("no git mirror; run `vn git import` first\n", {})
         files.free_path(gitp)
         return 1
     }
@@ -900,7 +898,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
             oidmap.free(trees)
             oidmap.free(blobs)
             free_ids(native_ids)
-            stdio.eprint("vn: no operation state\n", {})
+            msg.error_prefix()
+            stdio.eprint("no operation state\n", {})
             return 1
         }
     }
@@ -971,7 +970,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
     }
     val status: mut i32 = 0
     if ctx.failed {
-        stdio.eprint("vn: git export failed\n", {})
+        msg.error_prefix()
+        stdio.eprint("git export failed\n", {})
         status = 1
     } else {
         for bm in resolved_bookmarks {
@@ -1008,7 +1008,8 @@ pub fn run(repo: layout.Repo) i32 = trust {
             }
         }
         if mut_skipped > 0 {
-            stdio.eprint("vn: skipped {d} conflicted ref(s)\n", {mut_skipped})
+            msg.warning_prefix()
+            stdio.eprint("skipped {d} conflicted ref(s)\n", {mut_skipped})
         }
     }
     if status == 0 {
@@ -1016,11 +1017,13 @@ pub fn run(repo: layout.Repo) i32 = trust {
         val stree = gitmap.save_map(repo, str.from_cstr(c"trees"), trees)
         val sblob = gitmap.save_map(repo, str.from_cstr(c"blobs"), blobs)
         if !sc || !stree || !sblob {
-            stdio.eprint("vn: failed to write git mapping tables\n", {})
+            msg.error_prefix()
+            stdio.eprint("failed to write git mapping tables\n", {})
             status = 1
         }
     }
-    stdio.eprint("vn: exported {d} commits\n", {exported})
+    msg.info_prefix()
+    stdio.print("exported {d} commits\n", {exported})
     view.free_view(v)
     free_ids(roots)
     free_ids(ordered)

@@ -2,6 +2,7 @@
 
 val str   = use("std/string")
 val stdio = use("std/stdio")
+val msg   = use("../core/msg.sx")
 val time  = use("std/time")
 val bytes = use("../core/bytes.sx")
 val buf   = use("../core/buf.sx")
@@ -73,7 +74,8 @@ fn capture(cmd: ref u8, out: mut buf.Buf) bool = trust {
 
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
     if start >= @len(args) {
-        stdio.eprint("vn: bench-import requires a git directory\n", {})
+        msg.error_prefix()
+        stdio.eprint("bench-import requires a git directory\n", {})
         return 1
     }
     val repo_arg = @get(args, start)
@@ -93,7 +95,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     @free(list_cmd as ref void)
     if !listed {
         buf.Buf.free(listing)
-        stdio.eprint("vn: cannot run git rev-list\n", {})
+        msg.error_prefix()
+        stdio.eprint("cannot run git rev-list\n", {})
         return 1
     }
 
@@ -118,7 +121,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     buf.Buf.free(meta_buf)
     if !meta_written {
         @free(meta_path as ref void)
-        stdio.eprint("vn: cannot write temporary commit/tree list\n", {})
+        msg.error_prefix()
+        stdio.eprint("cannot write temporary commit/tree list\n", {})
         return 1
     }
 
@@ -133,7 +137,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         buf.Buf.free(data)
         files.delete(meta_view)
         @free(meta_path as ref void)
-        stdio.eprint("vn: cannot run git cat-file --batch\n", {})
+        msg.error_prefix()
+        stdio.eprint("cannot run git cat-file --batch\n", {})
         return 1
     }
 

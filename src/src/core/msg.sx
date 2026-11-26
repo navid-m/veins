@@ -1,0 +1,27 @@
+/// User-facing log messages with consistent level prefixes and colors.
+
+val stdio    = use("std/stdio")
+val terminal = use("std/terminal")
+
+/// Print a red, bold `error:` prefix to stderr.
+pub fn error_prefix() void = trust {
+    terminal.eprint_styled("error", terminal.Color.Red, terminal.Color.Default, terminal.Style.Bold)
+    stdio.eprint(": ", {})
+}
+
+/// Print a yellow, bold `warning:` prefix to stderr.
+pub fn warning_prefix() void = trust {
+    terminal.eprint_styled(
+        "warning",
+        terminal.Color.Yellow,
+        terminal.Color.Default,
+        terminal.Style.Bold
+    )
+    stdio.eprint(": ", {})
+}
+
+/// Print a cyan `info:` prefix to stdout.
+pub fn info_prefix() void = trust {
+    terminal.print_styled("info", terminal.Color.Cyan, terminal.Color.Default, terminal.Style.Plain)
+    stdio.print(": ", {})
+}
