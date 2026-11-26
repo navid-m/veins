@@ -230,6 +230,8 @@ fn show_commit() void = trust {
     stdio.puts("")
     stdio.puts("set the message and start a new change")
     stdio.puts("")
+    stdio.puts("a non-empty commit message is required")
+    stdio.puts("")
     stdio.puts("aliases: commit")
 }
 

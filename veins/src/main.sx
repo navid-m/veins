@@ -382,6 +382,20 @@ fn run_describe(args: list[ref u8], start: usize) i32 = trust {
     }
 }
 
+fn message_is_blank(parts: list[bytes.Bytes]) bool = trust {
+    for p in parts {
+        val i: mut usize = 0
+        for i < p.len {
+            val c: u8 = bytes.Bytes.at(p, i)
+            if c != 32 && c != 9 && c != 10 && c != 13 {
+                return false
+            }
+            i++
+        }
+    }
+    return true
+}
+
 fn run_commit(args: list[ref u8], start: usize) i32 = trust {
     val parsed = parse_message(args, start)
     val parts: mut list[bytes.Bytes] = lists.new[bytes.Bytes]()
@@ -392,6 +406,12 @@ fn run_commit(args: list[ref u8], start: usize) i32 = trust {
         err code => {
             return code
         }
+    }
+    if message_is_blank(parts) {
+        msg.error_prefix()
+        stdio.eprint("commit requires a non-empty message (-message)\n", {})
+        @listfree(parts)
+        return 1
     }
     val repo_opt = open_repo_or_error(str.from_cstr(c"."))
     match repo_opt {
