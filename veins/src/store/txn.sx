@@ -189,6 +189,60 @@ fn merge_view_into(dst: mut ref view.View, src: ref view.View) void = trust {
     }
 }
 
+fn sort_remote_refs(xs: mut list[ref view.RemoteRef]) void = trust {
+    val i: mut usize = 1
+    for i < @len(xs) {
+        val cur = @get(xs, i)
+        val c: mut ref view.RemoteRef = none
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut ref view.RemoteRef = none
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            val cmp: i64 = bytes.Bytes.cmp(prev.remote, c.remote)
+            val ordered: bool = cmp < 0 || (cmp == 0 && bytes.Bytes.cmp(prev.name, c.name) <= 0)
+            if ordered {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
+fn sort_heads(xs: mut list[objid.Id]) void = trust {
+    val i: mut usize = 1
+    for i < @len(xs) {
+        val cur = @get(xs, i)
+        val c: mut objid.Id = objid.id_none()
+        if cur is some v {
+            c = v
+        }
+        val j: mut usize = i
+        for j > 0 {
+            val prev_opt = @get(xs, j - 1)
+            val prev: mut objid.Id = objid.id_none()
+            if prev_opt is some v2 {
+                prev = v2
+            }
+            if objid.Id.cmp(prev, c) <= 0 {
+                break
+            }
+            @set(xs, j, prev)
+            j--
+        }
+        @set(xs, j, c)
+        i++
+    }
+}
+
 fn sort_bookmarks(xs: mut list[ref view.Bookmark]) void = trust {
     val i: mut usize = 1
     for i < @len(xs) {
@@ -454,9 +508,23 @@ pub fn abort(tx: mut ref Txn) void = trust {
     free_txn(tx)
 }
 
+/// Put view entries back into the canonical order required by the format.
+fn prepare_view(v: mut ref view.View) void = trust {
+    sort_heads(v.heads)
+    sort_bookmarks(v.bookmarks)
+    sort_tags(v.tags)
+    sort_remote_refs(v.remote_refs)
+    sort_workspaces(v.working_copies)
+}
+
+fn encode_canonical_view(v: mut ref view.View) bytes.Bytes = trust {
+    prepare_view(v)
+    return view.encode(v)
+}
+
 /// Encode the view, write an operation, and advance the heads.
 pub fn finish(tx: mut ref Txn, description: bytes.Bytes) i32 = trust {
-    val view_body: bytes.Bytes = view.encode(tx.view)
+    val view_body: bytes.Bytes = encode_canonical_view(tx.view)
     val view_id: objid.Id = writer.add(tx.writer, types.VIEW, view_body)
     val now: i64 = time.unix_now_millis()
     val hostname: bytes.Bytes = host_from_env()
@@ -511,4 +579,69 @@ pub fn finish(tx: mut ref Txn, description: bytes.Bytes) i32 = trust {
         return 1
     }
     return 0
+}
+
+fn test_id(fill: u8) objid.Id = trust {
+    val p: ref u8 = @alloc(32) as ref u8
+    val i: mut usize = 0
+    for i < 32 {
+        @store8(@ptradd(p, i as i64), fill)
+        i++
+    }
+    return objid.id(p)
+}
+
+test "transaction view entries are sorted before encoding" {
+    trust {
+        val v: mut ref view.View = state.empty_view()
+        val low: objid.Id = test_id(17)
+        val high: objid.Id = test_id(34)
+        @append(v.heads, copy_id(high))
+        @append(v.heads, copy_id(low))
+
+        val main_bm: mut ref view.Bookmark = @alloc(@sizeof(view.Bookmark)) as ref view.Bookmark
+        main_bm.name = bytes.Bytes.dup(bytes.bytes(c"main", 4))
+        main_bm.targets = view.empty_target_set()
+        @append(main_bm.targets.adds, copy_id(low))
+        @append(v.bookmarks, main_bm)
+
+        val feat_bm: mut ref view.Bookmark = @alloc(@sizeof(view.Bookmark)) as ref view.Bookmark
+        feat_bm.name = bytes.Bytes.dup(bytes.bytes(c"feat", 4))
+        feat_bm.targets = view.empty_target_set()
+        @append(feat_bm.targets.adds, copy_id(high))
+        @append(v.bookmarks, feat_bm)
+
+        val rr_main: mut ref view.RemoteRef = @alloc(@sizeof(view.RemoteRef)) as ref view.RemoteRef
+        rr_main.remote = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
+        rr_main.name = bytes.Bytes.dup(bytes.bytes(c"main", 4))
+        rr_main.target = copy_id(low)
+        @append(v.remote_refs, rr_main)
+
+        val rr_feat: mut ref view.RemoteRef = @alloc(@sizeof(view.RemoteRef)) as ref view.RemoteRef
+        rr_feat.remote = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
+        rr_feat.name = bytes.Bytes.dup(bytes.bytes(c"feat", 4))
+        rr_feat.target = copy_id(high)
+        @append(v.remote_refs, rr_feat)
+
+        val body: bytes.Bytes = encode_canonical_view(v)
+        val decoded = view.decode(body)
+        match decoded {
+            ok out => {
+                assert @len(out.heads) == 2
+                assert @len(out.bookmarks) == 2
+                val first = @get(out.bookmarks, 0)
+                if first is some bm {
+                    assert bytes.Bytes.eql(bm.name, bytes.bytes(c"feat", 4))
+                } else {
+                    assert false
+                }
+                view.free_view(out)
+            }
+            err _ => {
+                assert false
+            }
+        }
+        bytes.free_owned(body)
+        view.free_view(v)
+    }
 }

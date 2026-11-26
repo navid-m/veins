@@ -1,20 +1,20 @@
 /// `vn push`: native push.
 
-val stdio   = use("std/stdio")
-val str     = use("std/string")
-val bytes   = use("../core/bytes.sx")
-val lists   = use("../core/lists.sx")
-val objid   = use("../object/id.sx")
-val graph   = use("../object/graph.sx")
-val view    = use("../object/view.sx")
-val store   = use("../store/store.sx")
-val state   = use("../store/state.sx")
-val layout  = use("../store/layout.sx")
+val stdio         = use("std/stdio")
+val str           = use("std/string")
+val bytes         = use("../core/bytes.sx")
+val lists         = use("../core/lists.sx")
+val objid         = use("../object/id.sx")
+val graph         = use("../object/graph.sx")
+val view          = use("../object/view.sx")
+val store         = use("../store/store.sx")
+val state         = use("../store/state.sx")
+val layout        = use("../store/layout.sx")
 val remote_config = use("../git/remote.sx")
-val client  = use("../protocol/client.sx")
-val transfer = use("../protocol/transfer.sx")
-val msg_refs = use("../protocol/messages.sx")
-val cmsg    = use("../core/msg.sx")
+val client        = use("../protocol/client.sx")
+val transfer      = use("../protocol/transfer.sx")
+val msg_refs      = use("../protocol/messages.sx")
+val cmsg          = use("../core/msg.sx")
 
 fn find_server_target(refs: list[msg_refs.RefInfo], name: bytes.Bytes) bytes.Bytes = trust {
     for r in refs {
@@ -190,7 +190,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     cmsg.info_prefix()
     stdio.print(
         "pushed {s} to {s}\n",
-        {str.view(bookmark.ptr, bookmark.len as i64), str.view(remote_name.ptr, remote_name.len as i64)}
+        {
+            str.view(bookmark.ptr, bookmark.len as i64),
+            str.view(remote_name.ptr, remote_name.len as i64)
+        }
     )
     bytes.free_owned(bookmark)
     bytes.free_owned(remote_name)

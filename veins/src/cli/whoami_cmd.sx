@@ -1,13 +1,13 @@
 /// `vn whoami`: report the role and fingerprint granted by a server.
 
-val stdio  = use("std/stdio")
-val str    = use("std/string")
-val bytes  = use("../core/bytes.sx")
-val layout = use("../store/layout.sx")
+val stdio         = use("std/stdio")
+val str           = use("std/string")
+val bytes         = use("../core/bytes.sx")
+val layout        = use("../store/layout.sx")
 val remote_config = use("../git/remote.sx")
-val ed = use("../crypto/ed25519.sx")
-val client = use("../protocol/client.sx")
-val cmsg   = use("../core/msg.sx")
+val ed            = use("../crypto/ed25519.sx")
+val client        = use("../protocol/client.sx")
+val cmsg          = use("../core/msg.sx")
 
 fn role_text(role: u8) bytes.Bytes = {
     if role == 2 {
@@ -60,12 +60,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             layout.free_repo(repo)
             return 1
         }
-        match u {
-            some v => {
-                url = v
-            }
-            none => {
-            }
+        if u is some v {
+            url = v
         }
         val kn = remote_config.key_name_of(repo, remote)
         if kn is some k {

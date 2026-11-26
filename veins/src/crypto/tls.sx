@@ -23,7 +23,7 @@ extern (C) fn vn_tls_connect(
 extern (C) fn vn_tls_read(ssl: ref void, buf: ref void, len: usize) i64 = "vn_tls_read"
 extern (C) fn vn_tls_write(ssl: ref void, buf: ref void, len: usize) i64 = "vn_tls_write"
 extern (C) fn vn_tls_exporter(ssl: ref void, out: ref u8, len: usize) i32 =
-    "vn_tls_exporter"
+"vn_tls_exporter"
 extern (C) fn vn_tls_peer_sha256(ssl: ref void, out: ref u8) i32 = "vn_tls_peer_sha256"
 extern (C) fn vn_tls_free(ssl: ref void) void = "vn_tls_free"
 extern (C) fn vn_tls_ctx_free(ctx: ref void) void = "vn_tls_ctx_free"

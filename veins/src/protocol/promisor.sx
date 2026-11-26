@@ -1,12 +1,12 @@
 /// Lazy chunk fetching for repositories cloned with promised blobs.
 
-val bytes   = use("../core/bytes.sx")
-val lists   = use("../core/lists.sx")
-val objid   = use("../object/id.sx")
-val store   = use("../store/store.sx")
-val layout  = use("../store/layout.sx")
+val bytes  = use("../core/bytes.sx")
+val lists  = use("../core/lists.sx")
+val objid  = use("../object/id.sx")
+val store  = use("../store/store.sx")
+val layout = use("../store/layout.sx")
 val config = use("../core/repoconfig.sx")
-val client  = use("../protocol/client.sx")
+val client = use("../protocol/client.sx")
 
 fn key_for(remote: bytes.Bytes, field: bytes.Bytes) bytes.Bytes = trust {
     val out: ref u8 = @alloc(7 + remote.len + 1 + field.len) as ref u8

@@ -1,21 +1,21 @@
 /// View construction and chunk selection shared by clone and fetch.
 
-val bytes   = use("../core/bytes.sx")
-val lists   = use("../core/lists.sx")
-val objid   = use("../object/id.sx")
-val types   = use("../object/types.sx")
-val tree    = use("../object/tree.sx")
-val blob    = use("../object/blob.sx")
+val bytes    = use("../core/bytes.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val tree     = use("../object/tree.sx")
+val blob     = use("../object/blob.sx")
 val conflict = use("../object/conflict.sx")
-val graph   = use("../object/graph.sx")
-val store   = use("../store/store.sx")
-val state   = use("../store/state.sx")
-val layout  = use("../store/layout.sx")
-val idmap   = use("../store/idmap.sx")
-val txnmod  = use("../store/txn.sx")
-val viewops = use("../store/viewops.sx")
-val view    = use("../object/view.sx")
-val files   = use("../io/files.sx")
+val graph    = use("../object/graph.sx")
+val store    = use("../store/store.sx")
+val state    = use("../store/state.sx")
+val layout   = use("../store/layout.sx")
+val idmap    = use("../store/idmap.sx")
+val txnmod   = use("../store/txn.sx")
+val viewops  = use("../store/viewops.sx")
+val view     = use("../object/view.sx")
+val files    = use("../io/files.sx")
 val msg_refs = use("../protocol/messages.sx")
 
 type ChunkWalk = {
@@ -252,7 +252,12 @@ fn set_tag(v: mut ref view.View, name: bytes.Bytes, id: objid.Id) void = trust {
     @append(v.tags, t)
 }
 
-fn set_remote(v: mut ref view.View, remote: bytes.Bytes, name: bytes.Bytes, id: objid.Id) void = trust {
+fn set_remote(
+    v: mut ref view.View,
+    remote: bytes.Bytes,
+    name: bytes.Bytes,
+    id: objid.Id
+) void = trust {
     val i: mut usize = 0
     for i < @len(v.remote_refs) {
         val o = @get(v.remote_refs, i)
@@ -286,7 +291,10 @@ fn set_workspace(v: mut ref view.View, id: objid.Id) void = trust {
 
 pub fn default_target(refs: list[msg_refs.RefInfo]) option[objid.Id] = trust {
     for r in refs {
-        if r.kind == 0 && (bytes.Bytes.eql(r.name, bytes.bytes(c"main", 4)) || bytes.Bytes.eql(r.name, bytes.bytes(c"master", 6))) {
+        if r.kind == 0 && (bytes.Bytes.eql(
+                r.name,
+                bytes.bytes(c"main", 4)
+            ) || bytes.Bytes.eql(r.name, bytes.bytes(c"master", 6))) {
             return some objid.id(r.target.ptr)
         }
     }
@@ -340,4 +348,3 @@ pub fn apply_refs(
     }
     return txnmod.finish(tx, bytes.bytes(c"clone", 5))
 }
-

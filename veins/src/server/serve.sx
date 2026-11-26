@@ -1,41 +1,41 @@
 /// Native veins server: stdio and TLS transports.
 
-val stdio   = use("std/stdio")
-val str     = use("std/string")
-val cmsg    = use("../core/msg.sx")
-val reader  = use("../core/reader.sx")
-val random  = use("std/crypto/random")
-val time    = use("std/time")
-val bytes   = use("../core/bytes.sx")
-val buf     = use("../core/buf.sx")
-val lists   = use("../core/lists.sx")
-val objid   = use("../object/id.sx")
-val types   = use("../object/types.sx")
-val tree    = use("../object/tree.sx")
-val blob    = use("../object/blob.sx")
-val conflict = use("../object/conflict.sx")
-val commit = use("../object/commit.sx")
-val view    = use("../object/view.sx")
-val graph   = use("../object/graph.sx")
-val store   = use("../store/store.sx")
-val state   = use("../store/state.sx")
-val layout  = use("../store/layout.sx")
-val idmap   = use("../store/idmap.sx")
-val writer  = use("../store/writer.sx")
-val txnmod  = use("../store/txn.sx")
-val viewops = use("../store/viewops.sx")
-val zstd    = use("../store/zstd.sx")
-val files   = use("../io/files.sx")
-val stream  = use("../net/stream.sx")
-val net     = use("std/net")
+val stdio      = use("std/stdio")
+val str        = use("std/string")
+val cmsg       = use("../core/msg.sx")
+val reader     = use("../core/reader.sx")
+val random     = use("std/crypto/random")
+val time       = use("std/time")
+val bytes      = use("../core/bytes.sx")
+val buf        = use("../core/buf.sx")
+val lists      = use("../core/lists.sx")
+val objid      = use("../object/id.sx")
+val types      = use("../object/types.sx")
+val tree       = use("../object/tree.sx")
+val blob       = use("../object/blob.sx")
+val conflict   = use("../object/conflict.sx")
+val commit     = use("../object/commit.sx")
+val view       = use("../object/view.sx")
+val graph      = use("../object/graph.sx")
+val store      = use("../store/store.sx")
+val state      = use("../store/state.sx")
+val layout     = use("../store/layout.sx")
+val idmap      = use("../store/idmap.sx")
+val writer     = use("../store/writer.sx")
+val txnmod     = use("../store/txn.sx")
+val viewops    = use("../store/viewops.sx")
+val zstd       = use("../store/zstd.sx")
+val files      = use("../io/files.sx")
+val stream     = use("../net/stream.sx")
+val net        = use("std/net")
 val allocators = use("std/allocators")
-val wire    = use("../protocol/wire.sx")
-val msg     = use("../protocol/messages.sx")
-val ed      = use("../crypto/ed25519.sx")
-val tls     = use("../crypto/tls.sx")
-val access  = use("../auth/access.sx")
-val handshake = use("../auth/handshake.sx")
-val b3      = use("../crypto/blake3.sx")
+val wire       = use("../protocol/wire.sx")
+val msg        = use("../protocol/messages.sx")
+val ed         = use("../crypto/ed25519.sx")
+val tls        = use("../crypto/tls.sx")
+val access     = use("../auth/access.sx")
+val handshake  = use("../auth/handshake.sx")
+val b3         = use("../crypto/blake3.sx")
 
 val MAX_CHUNKS_PER_REQUEST: usize = 4096
 
@@ -92,7 +92,12 @@ fn deny(s: mut ref Session, rid: u32, write: bool) bool = trust {
             return false
         }
         if !s.authed {
-            wire.write_error(s.s, rid, wire.ERR_UNAUTHENTICATED, bytes.bytes(c"authentication required", 23))
+            wire.write_error(
+                s.s,
+                rid,
+                wire.ERR_UNAUTHENTICATED,
+                bytes.bytes(c"authentication required", 23)
+            )
         } else {
             wire.write_error(s.s, rid, wire.ERR_FORBIDDEN, bytes.bytes(c"write role required", 19))
         }
@@ -102,7 +107,12 @@ fn deny(s: mut ref Session, rid: u32, write: bool) bool = trust {
         return false
     }
     if !s.authed {
-        wire.write_error(s.s, rid, wire.ERR_UNAUTHENTICATED, bytes.bytes(c"authentication required", 23))
+        wire.write_error(
+            s.s,
+            rid,
+            wire.ERR_UNAUTHENTICATED,
+            bytes.bytes(c"authentication required", 23)
+        )
     } else {
         wire.write_error(s.s, rid, wire.ERR_FORBIDDEN, bytes.bytes(c"read role required", 18))
     }
@@ -387,7 +397,12 @@ fn handle_hello(s: mut ref Session, f: wire.Frame, root: option[layout.Repo]) bo
         }
     }
     if h.min_version > msg.PROTOCOL_VERSION || h.max_version < msg.PROTOCOL_VERSION {
-        wire.write_error(s.s, f.request_id, wire.ERR_UNSUPPORTED_VERSION, bytes.bytes(c"no common version", 17))
+        wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_UNSUPPORTED_VERSION,
+            bytes.bytes(c"no common version", 17)
+        )
         msg.free_hello(h)
         return false
     }
@@ -409,7 +424,12 @@ fn handle_hello(s: mut ref Session, f: wire.Frame, root: option[layout.Repo]) bo
                 "access file error at line {d} in {s}\n",
                 {s.access.error_line, layout.root_view(s.repo)}
             )
-            wire.write_error(s.s, f.request_id, wire.ERR_INTERNAL, bytes.bytes(c"invalid access file", 19))
+            wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_INTERNAL,
+                bytes.bytes(c"invalid access file", 19)
+            )
             msg.free_hello(h)
             return false
         }
@@ -463,7 +483,12 @@ fn handle_auth(s: mut ref Session, f: wire.Frame) bool = trust {
         }
         err _ => {
             s.failed_auth++
-            wire.write_error(s.s, f.request_id, wire.ERR_AUTH_FAILED, bytes.bytes(c"authentication failed", 21))
+            wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_AUTH_FAILED,
+                bytes.bytes(c"authentication failed", 21)
+            )
             return false
         }
     }
@@ -482,7 +507,12 @@ fn handle_auth(s: mut ref Session, f: wire.Frame) bool = trust {
     bytes.free_owned(message)
     if !sig_ok {
         s.failed_auth++
-        wire.write_error(s.s, f.request_id, wire.ERR_AUTH_FAILED, bytes.bytes(c"authentication failed", 21))
+        wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_AUTH_FAILED,
+            bytes.bytes(c"authentication failed", 21)
+        )
         if a.public_key.ptr != none {
             bytes.free_ptr(a.public_key.ptr)
         }
@@ -496,12 +526,8 @@ fn handle_auth(s: mut ref Session, f: wire.Frame) bool = trust {
     }
     val fp_opt = ed.fingerprint_bytes(a.public_key)
     val fp: mut bytes.Bytes = bytes.empty()
-    match fp_opt {
-        some v => {
-            fp = v
-        }
-        none => {
-        }
+    if fp_opt is some v {
+        fp = v
     }
     s.authed = true
     s.role = role
@@ -604,7 +630,12 @@ fn handle_negotiate(s: mut ref Session, f: wire.Frame) bool = trust {
             haves = v.haves
         }
         err _ => {
-            wire.write_error(s.s, f.request_id, wire.ERR_BAD_FRAME, bytes.bytes(c"bad NEGOTIATE", 13))
+            wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_BAD_FRAME,
+                bytes.bytes(c"bad NEGOTIATE", 13)
+            )
             return true
         }
     }
@@ -720,7 +751,12 @@ fn handle_get_chunks(s: mut ref Session, f: wire.Frame) bool = trust {
             ids = v
         }
         err _ => {
-            wire.write_error(s.s, f.request_id, wire.ERR_BAD_FRAME, bytes.bytes(c"bad chunk list", 14))
+            wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_BAD_FRAME,
+                bytes.bytes(c"bad chunk list", 14)
+            )
             return true
         }
     }
@@ -764,7 +800,12 @@ fn handle_have_query(s: mut ref Session, f: wire.Frame) bool = trust {
             ids = v
         }
         err _ => {
-            wire.write_error(s.s, f.request_id, wire.ERR_BAD_FRAME, bytes.bytes(c"bad HAVE_QUERY", 14))
+            wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_BAD_FRAME,
+                bytes.bytes(c"bad HAVE_QUERY", 14)
+            )
             return true
         }
     }
@@ -981,12 +1022,22 @@ fn handle_put_records(s: mut ref Session, f: wire.Frame) bool = trust {
     @free(hash as ref void)
     if failed {
         writer.abort(w)
-        wire.write_error(s.s, f.request_id, wire.ERR_HASH_MISMATCH, bytes.bytes(c"record rejected", 15))
+        wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_HASH_MISMATCH,
+            bytes.bytes(c"record rejected", 15)
+        )
         return true
     }
     val passed: bool = writer.finish(w)
     if !passed {
-        wire.write_error(s.s, f.request_id, wire.ERR_INTERNAL, bytes.bytes(c"pack write failed", 17))
+        wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_INTERNAL,
+            bytes.bytes(c"pack write failed", 17)
+        )
         return true
     }
     open_session_store(s)
@@ -1007,7 +1058,12 @@ fn handle_put_records(s: mut ref Session, f: wire.Frame) bool = trust {
     }
     @listfree(accepted)
     if !closure_ok {
-        return wire.write_error(s.s, f.request_id, wire.ERR_MISSING_CLOSURE, bytes.bytes(c"missing object closure", 22))
+        return wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_MISSING_CLOSURE,
+            bytes.bytes(c"missing object closure", 22)
+        )
     }
     return wire.write_frame(s.s, wire.END, f.request_id, bytes.empty())
 }
@@ -1139,7 +1195,12 @@ fn handle_update_refs(s: mut ref Session, f: wire.Frame) bool = trust {
             updates = v
         }
         err _ => {
-            wire.write_error(s.s, f.request_id, wire.ERR_BAD_FRAME, bytes.bytes(c"bad UPDATE_REFS", 15))
+            wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_BAD_FRAME,
+                bytes.bytes(c"bad UPDATE_REFS", 15)
+            )
             return true
         }
     }
@@ -1151,7 +1212,12 @@ fn handle_update_refs(s: mut ref Session, f: wire.Frame) bool = trust {
         }
         none => {
             msg.free_updates(updates)
-            wire.write_error(s.s, f.request_id, wire.ERR_INTERNAL, bytes.bytes(c"cannot update refs", 18))
+            wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_INTERNAL,
+                bytes.bytes(c"cannot update refs", 18)
+            )
             return true
         }
     }
@@ -1165,7 +1231,12 @@ fn handle_update_refs(s: mut ref Session, f: wire.Frame) bool = trust {
     if conflict {
         txnmod.abort(tx)
         msg.free_updates(updates)
-        return wire.write_error(s.s, f.request_id, wire.ERR_REF_CONFLICT, bytes.bytes(c"ref changed", 11))
+        return wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_REF_CONFLICT,
+            bytes.bytes(c"ref changed", 11)
+        )
     }
     for u in updates {
         apply_ref(tx.view, u.name, u.target)
@@ -1174,7 +1245,12 @@ fn handle_update_refs(s: mut ref Session, f: wire.Frame) bool = trust {
     val status: i32 = txnmod.finish(tx, bytes.bytes(c"remote push", 11))
     msg.free_updates(updates)
     if status != 0 {
-        return wire.write_error(s.s, f.request_id, wire.ERR_INTERNAL, bytes.bytes(c"commit failed", 13))
+        return wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_INTERNAL,
+            bytes.bytes(c"commit failed", 13)
+        )
     }
     val fp_text: bytes.Bytes = ed.base32_text(s.fingerprint)
     val line: ref u8 = @fmtalloc(
@@ -1198,7 +1274,12 @@ fn dispatch(s: mut ref Session, f: wire.Frame, root: option[layout.Repo]) bool =
         return handle_whoami(s, f)
     }
     if !s.repo_present {
-        wire.write_error(s.s, f.request_id, wire.ERR_UNAUTHENTICATED, bytes.bytes(c"authentication required", 23))
+        wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_UNAUTHENTICATED,
+            bytes.bytes(c"authentication required", 23)
+        )
         return true
     }
     if f.kind == wire.LIST_REFS {
@@ -1222,7 +1303,12 @@ fn dispatch(s: mut ref Session, f: wire.Frame, root: option[layout.Repo]) bool =
     if f.kind == wire.UPDATE_REFS {
         return handle_update_refs(s, f)
     }
-    return wire.write_error(s.s, f.request_id, wire.ERR_BAD_FRAME, bytes.bytes(c"unknown request", 15))
+    return wire.write_error(
+        s.s,
+        f.request_id,
+        wire.ERR_BAD_FRAME,
+        bytes.bytes(c"unknown request", 15)
+    )
 }
 
 fn free_session(s: mut ref Session) void = trust {

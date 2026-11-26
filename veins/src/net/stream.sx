@@ -1,7 +1,7 @@
 /// Reliable byte streams over a plain fd, TLS, stdio, or a child process.
 
-val bytes = use("../core/bytes.sx")
-val tls   = use("../crypto/tls.sx")
+val bytes  = use("../core/bytes.sx")
+val tls    = use("../crypto/tls.sx")
 val native = use("../io/native.sx")
 
 extern (C) fn c_pipe(fds: ref i32) i32 = "pipe"

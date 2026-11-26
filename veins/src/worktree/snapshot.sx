@@ -853,7 +853,8 @@ pub fn run_with(repo: layout.Repo, st: mut store.Store) i32 = trust {
     }
 
     val handles: list[ref store.Handle] = txn.handles(tx)
-    val wc_opt = viewops.working_copy(tx.view)    val wc: mut objid.Id = objid.id_none()
+    val wc_opt = viewops.working_copy(tx.view)
+    val wc: mut objid.Id = objid.id_none()
     val have_wc: mut bool = false
     if wc_opt is some id {
         wc = id

@@ -11,7 +11,7 @@ pub val SIGNATURE_LEN: usize = 64
 pub val FINGERPRINT_LEN: usize = 16
 
 extern (C) fn vn_ed25519_public_from_seed(seed: ref u8, public_out: ref u8) i32 =
-    "vn_ed25519_public_from_seed"
+"vn_ed25519_public_from_seed"
 extern (C) fn vn_ed25519_sign(
     seed: ref u8,
     msg: ref u8,

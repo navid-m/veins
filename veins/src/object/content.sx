@@ -1,16 +1,16 @@
 /// Materialize a blob into memory for diff and inspection commands.
 
-val bytes  = use("../core/bytes.sx")
-val buf    = use("../core/buf.sx")
-val objid  = use("../object/id.sx")
-val types  = use("../object/types.sx")
-val blob   = use("../object/blob.sx")
-val state  = use("../store/state.sx")
-val store  = use("../store/store.sx")
-val files  = use("../io/files.sx")
-val lazy   = use("../git/lazy.sx")
-val object = use("../git/object.sx")
-val txnmod = use("../store/txn.sx")
+val bytes    = use("../core/bytes.sx")
+val buf      = use("../core/buf.sx")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val blob     = use("../object/blob.sx")
+val state    = use("../store/state.sx")
+val store    = use("../store/store.sx")
+val files    = use("../io/files.sx")
+val lazy     = use("../git/lazy.sx")
+val object   = use("../git/object.sx")
+val txnmod   = use("../store/txn.sx")
 val promisor = use("../protocol/promisor.sx")
 
 fn read_body_any(

@@ -246,4 +246,3 @@ fn find_sub_from(hay: bytes.Bytes, needle: bytes.Bytes, from: usize) i64 = trust
     }
     return -1
 }
-

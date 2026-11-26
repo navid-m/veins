@@ -1,11 +1,11 @@
 /// `vn key`: manage local Ed25519 keys.
 
-val stdio  = use("std/stdio")
-val str    = use("std/string")
-val bytes  = use("../core/bytes.sx")
-val keys   = use("../auth/keys.sx")
-val ed     = use("../crypto/ed25519.sx")
-val cmsg   = use("../core/msg.sx")
+val stdio = use("std/stdio")
+val str   = use("std/string")
+val bytes = use("../core/bytes.sx")
+val keys  = use("../auth/keys.sx")
+val ed    = use("../crypto/ed25519.sx")
+val cmsg  = use("../core/msg.sx")
 
 fn print_key(k: keys.Key) void = trust {
     val pub_text: bytes.Bytes = ed.format_public(k.public_key)

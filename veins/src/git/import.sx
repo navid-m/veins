@@ -1372,7 +1372,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
     free_commit_records(records)
     free_named_targets(branches)
     free_named_targets(tags)
-        free_named_targets(remotes)
+    free_named_targets(remotes)
     if head_commit is some h7 {
         val hp7: mut ref void = h7.ptr as ref void
         @free(hp7)

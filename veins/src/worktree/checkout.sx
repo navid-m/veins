@@ -23,7 +23,7 @@ val layout     = use("../store/layout.sx")
 val state      = use("../store/state.sx")
 val txn        = use("../store/txn.sx")
 val viewops    = use("../store/viewops.sx")
-val promisor = use("../protocol/promisor.sx")
+val promisor   = use("../protocol/promisor.sx")
 val snapshot   = use("../worktree/snapshot.sx")
 val files      = use("../io/files.sx")
 val native     = use("../io/native.sx")
@@ -1366,7 +1366,11 @@ fn materialize_tree(
         job.has_git = git_usable
         @append(jobs, job)
         if use_threads {
-            val tr = thread.Thread.new[allocators.HeapAllocator](ac, checkout_worker, job as ref void)
+            val tr = thread.Thread.new[allocators.HeapAllocator](
+                ac,
+                checkout_worker,
+                job as ref void
+            )
             match tr {
                 ok t => {
                     @append(thread_refs, t)

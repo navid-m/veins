@@ -837,7 +837,11 @@ fn leak_report() void = trust {
         to_copy = max_records
     }
     if to_copy > 0 && d.records != none {
-        @memcpy(copy as ref void, d.records as ref void, (to_copy * (@sizeof(testing.LeakRecord) as i64)) as usize)
+        @memcpy(
+            copy as ref void,
+            d.records as ref void,
+            (to_copy * (@sizeof(testing.LeakRecord) as i64)) as usize
+        )
     }
     val i: mut i64 = 0
     for i < to_copy {

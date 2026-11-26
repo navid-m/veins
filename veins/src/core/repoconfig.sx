@@ -134,7 +134,10 @@ pub fn set(repo: layout.Repo, key: bytes.Bytes, value: bytes.Bytes) bool = trust
                 val line: bytes.Bytes = bytes.Bytes.slice(d, start, pos)
                 val t: bytes.Bytes = trim(line)
                 val eq: i64 = index_of(t, 61)
-                val is_key: bool = eq >= 0 && bytes.Bytes.eql(trim(bytes.Bytes.slice(t, 0, eq as usize)), key)
+                val is_key: bool = eq >= 0 && bytes.Bytes.eql(
+                    trim(bytes.Bytes.slice(t, 0, eq as usize)),
+                    key
+                )
                 if !is_key {
                     buf.Buf.put_bytes(b, line)
                     if pos < d.len {
@@ -183,7 +186,10 @@ pub fn remove(repo: layout.Repo, key: bytes.Bytes) bool = trust {
                 val line: bytes.Bytes = bytes.Bytes.slice(d, start, pos)
                 val t: bytes.Bytes = trim(line)
                 val eq: i64 = index_of(t, 61)
-                val is_key: bool = eq >= 0 && bytes.Bytes.eql(trim(bytes.Bytes.slice(t, 0, eq as usize)), key)
+                val is_key: bool = eq >= 0 && bytes.Bytes.eql(
+                    trim(bytes.Bytes.slice(t, 0, eq as usize)),
+                    key
+                )
                 if !is_key {
                     buf.Buf.put_bytes(b, line)
                     if pos < d.len {

@@ -1,21 +1,21 @@
 /// `vn clone`: fetch a repository over the native protocol.
 
-val stdio   = use("std/stdio")
-val str     = use("std/string")
-val bytes   = use("../core/bytes.sx")
-val lists   = use("../core/lists.sx")
-val objid   = use("../object/id.sx")
-val store   = use("../store/store.sx")
-val layout  = use("../store/layout.sx")
-val files   = use("../io/files.sx")
-val config  = use("../core/repoconfig.sx")
+val stdio         = use("std/stdio")
+val str           = use("std/string")
+val bytes         = use("../core/bytes.sx")
+val lists         = use("../core/lists.sx")
+val objid         = use("../object/id.sx")
+val store         = use("../store/store.sx")
+val layout        = use("../store/layout.sx")
+val files         = use("../io/files.sx")
+val config        = use("../core/repoconfig.sx")
 val remote_config = use("../git/remote.sx")
-val client  = use("../protocol/client.sx")
-val msg_refs = use("../protocol/messages.sx")
-val transfer = use("../protocol/transfer.sx")
-val promisor = use("../protocol/promisor.sx")
-val checkout = use("../worktree/checkout.sx")
-val cmsg    = use("../core/msg.sx")
+val client        = use("../protocol/client.sx")
+val msg_refs      = use("../protocol/messages.sx")
+val transfer      = use("../protocol/transfer.sx")
+val promisor      = use("../protocol/promisor.sx")
+val checkout      = use("../worktree/checkout.sx")
+val cmsg          = use("../core/msg.sx")
 
 fn last_segment(path: bytes.Bytes) bytes.Bytes = trust {
     val slash: mut i64 = -1
@@ -146,6 +146,11 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val url_key: bytes.Bytes = remote_config.key_for(remote_name, bytes.bytes(c"url", 3))
     config.set(repo, url_key, url)
     bytes.free_owned(url_key)
+    if key_name.ptr != none {
+        val remote_key: bytes.Bytes = remote_config.key_for(remote_name, bytes.bytes(c"key", 3))
+        config.set(repo, remote_key, key_name)
+        bytes.free_owned(remote_key)
+    }
     if tls_pin.len > 0 {
         val pk: bytes.Bytes = remote_config.key_for(remote_name, bytes.bytes(c"tls-pin", 7))
         config.set(repo, pk, tls_pin)
@@ -187,6 +192,14 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         if r.target.ptr != none {
             @append(wants, bytes.Bytes.dup(bytes.bytes(r.target.ptr, 32)))
         }
+    }
+    if @len(wants) == 0 {
+        @listfree(wants)
+        client.free_client(c)
+        cmsg.info_prefix()
+        stdio.print("cloned empty repository into {s}\n", {str.view(pv.ptr, pv.len as i64)})
+        layout.free_repo(repo)
+        return 0
     }
     val haves: list[bytes.Bytes] = lists.new[bytes.Bytes]()
     client.negotiate(c, wants, haves)
