@@ -387,7 +387,7 @@ fn run_rebase(args: list[ref u8], start: usize) i32 = trust {
     }
 }
 
-fn run_conflicts(args: list[ref u8], start: usize) i32 = trust {
+fn run_xs(args: list[ref u8], start: usize) i32 = trust {
     val porcelain: mut bool = false
     val end_flags: mut bool = false
     val i: mut usize = start
@@ -413,7 +413,7 @@ fn run_conflicts(args: list[ref u8], start: usize) i32 = trust {
     val repo_opt = open_repo_or_error(str.from_cstr(c"."))
     match repo_opt {
         some repo => {
-            val status: i32 = resolve_cmd.conflicts(repo, porcelain)
+            val status: i32 = resolve_cmd.xs(repo, porcelain)
             layout.free_repo(repo)
             return status
         }
@@ -479,7 +479,7 @@ fn run_resolve(args: list[ref u8], start: usize) i32 = trust {
         some repo => {
             val status: mut i32 = 1
             if list_only {
-                status = resolve_cmd.conflicts(repo, false)
+                status = resolve_cmd.xs(repo, false)
             } elif @len(paths) == 0 {
                 msg.error_prefix()
                 stdio.eprint("resolve requires at least one path\n", {})
@@ -790,8 +790,8 @@ pub fn main() i32 = trust {
     if cmd_is(cmd, c"rebase", 6) {
         return run_rebase(args, 2)
     }
-    if cmd_is(cmd, c"conflicts", 9) {
-        return run_conflicts(args, 2)
+    if cmd_is(cmd, c"xs", 2) {
+        return run_xs(args, 2)
     }
     if cmd_is(cmd, c"resolve", 7) {
         return run_resolve(args, 2)

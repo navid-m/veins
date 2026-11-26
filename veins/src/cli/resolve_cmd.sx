@@ -1,4 +1,4 @@
-/// `vn conflicts` and `vn resolve`.
+/// `vn xs` and `vn resolve`.
 
 val str        = use("std/string")
 val stdio      = use("std/stdio")
@@ -243,7 +243,7 @@ fn ranges_of(
     return none
 }
 
-pub fn conflicts(repo: layout.Repo, porcelain: bool) i32 = trust {
+pub fn xs(repo: layout.Repo, porcelain: bool) i32 = trust {
     val snap: i32 = snapshot.run(repo)
     if snap != 0 {
         return snap

@@ -23,7 +23,7 @@ pub fn usage() void = trust {
     stdio.puts("  diff         show a unified diff")
     stdio.puts("  merge        create a merge commit; never fails")
     stdio.puts("  rebase       rewrite changes onto a new parent")
-    stdio.puts("  conflicts    list conflicted paths")
+    stdio.puts("  xs           list conflicted paths")
     stdio.puts("  resolve      resolve a conflicted path")
     stdio.puts("  new          start a new change")
     stdio.puts("  bmk          manage named branch pointers")
@@ -137,8 +137,8 @@ fn show_rebase() void = trust {
     stdio.puts("  -d, -destination <rev>    new parent")
 }
 
-fn show_conflicts() void = trust {
-    stdio.puts("usage: vn conflicts [-porcelain]")
+fn show_xs() void = trust {
+    stdio.puts("usage: vn xs [-porcelain]")
     stdio.puts("")
     stdio.puts("list conflicted paths and, for text conflicts, conflicting line ranges")
     stdio.puts("")
@@ -361,8 +361,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         show_rebase()
         return 0
     }
-    if cmd_is(cmd, c"conflicts", 9) {
-        show_conflicts()
+    if cmd_is(cmd, c"xs", 2) {
+        show_xs()
         return 0
     }
     if cmd_is(cmd, c"resolve", 7) {
