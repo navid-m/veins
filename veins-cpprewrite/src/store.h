@@ -2,6 +2,7 @@
 
 #include "object.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <set>
@@ -9,6 +10,11 @@
 #include <vector>
 
 namespace vn {
+
+// Called when a promised chunk is missing. Returns true when the object was
+// fetched and written to a pack.
+using PromisorFetcher = std::function<bool(const fs::path &, const Id &)>;
+void set_promisor_fetcher(PromisorFetcher fetcher);
 
 // ---------------------------------------------------------------------------
 // Repository layout
@@ -124,11 +130,13 @@ public:
 
   std::vector<StoreHandle> &handles() { return handles_; }
   const std::vector<StoreHandle> &handles() const { return handles_; }
+  const fs::path &root() const { return root_; }
   void preload();
 
 private:
   bool ensure_index(StoreHandle &handle);
   bool ensure_pack(StoreHandle &handle);
+  fs::path root_;
   std::vector<StoreHandle> handles_;
 };
 

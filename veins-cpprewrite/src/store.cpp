@@ -11,6 +11,14 @@
 
 namespace vn {
 
+namespace {
+PromisorFetcher promisor_fetcher;
+} // namespace
+
+void set_promisor_fetcher(PromisorFetcher fetcher) {
+  promisor_fetcher = std::move(fetcher);
+}
+
 // ---------------------------------------------------------------------------
 // Layout
 // ---------------------------------------------------------------------------
@@ -559,6 +567,7 @@ static std::uint64_t handle_mtime(const fs::path &path) {
 
 Store Store::open_all(const fs::path &root) {
   Store store;
+  store.root_ = root;
   for (const auto &name : list_directory(packs_dir(root))) {
     if (name.size() <= 6)
       continue;
@@ -640,7 +649,13 @@ Result<std::vector<std::uint8_t>> Store::get(const Loc &loc) {
 
 std::optional<std::vector<std::uint8_t>>
 Store::read_body(const Id &id, std::uint8_t expected) {
-  const auto loc = find(id);
+  auto loc = find(id);
+  if (!loc && expected == TYPE_CHUNK && promisor_fetcher && !root_.empty()) {
+    if (promisor_fetcher(root_, id)) {
+      refresh(root_);
+      loc = find(id);
+    }
+  }
   if (!loc || loc->kind != expected)
     return std::nullopt;
   auto body = get(*loc);

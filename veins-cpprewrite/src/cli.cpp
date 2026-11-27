@@ -2,6 +2,8 @@
 
 #include "local_commands.h"
 #include "merge.h"
+#include "net_commands.h"
+#include "promisor.h"
 #include "store.h"
 #include "worktree.h"
 
@@ -2210,10 +2212,8 @@ int run_help(const std::vector<std::string> &args) {
     show_version();
   else if (cmd == "help")
     show_help();
-  else if (cmd == "git" || cmd == "remote" || cmd == "clone" ||
-           cmd == "fetch" || cmd == "push" || cmd == "serve" || cmd == "key" ||
-           cmd == "auth" || cmd == "access" || cmd == "whoami" ||
-           cmd == "bench-import")
+  else if (net_help(cmd)) {
+  } else if (cmd == "git" || cmd == "bench-import")
     show_unimplemented(cmd);
   else {
     usage();
@@ -2227,6 +2227,7 @@ int run_help(const std::vector<std::string> &args) {
 } // namespace
 
 int cli_run(const std::vector<std::string> &args) {
+  install_promisor_fetcher();
   if (args.size() < 2) {
     usage();
     return 1;
@@ -2289,9 +2290,26 @@ int cli_run(const std::vector<std::string> &args) {
   if (cmd == "help" || cmd == "-help" || cmd == "-h")
     return run_help(args);
 
-  if (cmd == "git" || cmd == "remote" || cmd == "clone" || cmd == "fetch" ||
-      cmd == "push" || cmd == "serve" || cmd == "key" || cmd == "auth" ||
-      cmd == "access" || cmd == "whoami" || cmd == "bench-import") {
+  if (cmd == "remote")
+    return remote_run(args);
+  if (cmd == "clone")
+    return clone_run(args);
+  if (cmd == "fetch")
+    return fetch_run(args);
+  if (cmd == "push")
+    return push_run(args);
+  if (cmd == "serve")
+    return serve_run(args);
+  if (cmd == "key")
+    return key_run(args);
+  if (cmd == "auth")
+    return auth_run(args);
+  if (cmd == "access")
+    return access_run(args);
+  if (cmd == "whoami")
+    return whoami_run(args);
+
+  if (cmd == "git" || cmd == "bench-import") {
     error_prefix();
     std::cout << "command '" << cmd << "' is not available in this stage\n";
     return 1;

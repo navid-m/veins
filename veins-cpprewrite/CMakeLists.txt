@@ -25,6 +25,30 @@ set(BUILD_SHARED_LIBS OFF)
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
+# OpenSSL: TLS 1.3, Ed25519, and cryptographic randomness for the native
+# protocol. Homebrew keeps OpenSSL keg-only on macOS, so try `brew` before the
+# default search when the caller did not provide an explicit root.
+# ---------------------------------------------------------------------------
+if(APPLE AND NOT OPENSSL_ROOT_DIR AND NOT DEFINED ENV{OPENSSL_ROOT_DIR})
+    find_program(VN_BREW_EXECUTABLE brew)
+    if(VN_BREW_EXECUTABLE)
+        foreach(_formula openssl@3 openssl)
+            execute_process(
+                COMMAND "${VN_BREW_EXECUTABLE}" --prefix "${_formula}"
+                OUTPUT_VARIABLE _prefix
+                OUTPUT_STRIP_TRAILING_WHITESPACE
+                ERROR_QUIET
+            )
+            if(_prefix AND EXISTS "${_prefix}/include/openssl")
+                set(OPENSSL_ROOT_DIR "${_prefix}")
+                break()
+            endif()
+        endforeach()
+    endif()
+endif()
+find_package(OpenSSL REQUIRED)
+
+# ---------------------------------------------------------------------------
 # zstd: prefer an installed package, otherwise a system library, otherwise
 # fetch a pinned release.
 # ---------------------------------------------------------------------------
@@ -111,12 +135,26 @@ add_executable(vn
     src/oplog.cpp
     src/merge.cpp
     src/cli.cpp
+    src/crypto.cpp
+    src/net.cpp
+    src/wire.cpp
+    src/protocol.cpp
+    src/auth.cpp
+    src/server.cpp
+    src/promisor.cpp
+    src/net_commands.cpp
 )
 
 target_include_directories(vn PRIVATE src)
-target_link_libraries(vn PRIVATE BLAKE3::blake3 ${VN_ZSTD_TARGET} Threads::Threads)
+target_link_libraries(vn PRIVATE
+    BLAKE3::blake3
+    ${VN_ZSTD_TARGET}
+    OpenSSL::SSL
+    OpenSSL::Crypto
+    Threads::Threads
+)
 if(WIN32)
-    target_link_libraries(vn PRIVATE bcrypt)
+    target_link_libraries(vn PRIVATE bcrypt ws2_32 crypt32)
 endif()
 target_compile_definitions(vn PRIVATE VN_VERSION="0.0.1")
 
