@@ -17,6 +17,13 @@ val transfer      = use("../protocol/transfer.sx")
 val msg_refs      = use("../protocol/messages.sx")
 val cmsg          = use("../core/msg.sx")
 
+fn target_matches(target: objid.Id, old: bytes.Bytes) bool = {
+    if old.len != 32 {
+        return false
+    }
+    return bytes.Bytes.eql(bytes.bytes(target.ptr, 32), old)
+}
+
 fn report_client_error(c: ref client.Client, context: bytes.Bytes) void = trust {
     val detail: bytes.Bytes = client.error_text(c)
     cmsg.error_prefix()
@@ -193,14 +200,6 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             return 1
         }
     }
-    if !client.push_objects(c, repo, objects) {
-        report_client_error(c, bytes.bytes(c"push failed", 11))
-        client.free_client(c)
-        transfer.free_id_bytes(commits)
-        transfer.free_id_bytes(objects)
-        layout.free_repo(repo)
-        return 1
-    }
     val refs_opt = client.list_refs(c)
     if refs_opt is none {
         report_client_error(c, bytes.bytes(c"cannot list remote refs", 23))
@@ -214,6 +213,26 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     if refs_opt is some refs {
         old = find_server_target(refs, bookmark)
         msg_refs.free_refs(refs)
+    }
+    if target_matches(target, old) {
+        bytes.free_owned(old)
+        client.free_client(c)
+        transfer.free_id_bytes(commits)
+        transfer.free_id_bytes(objects)
+        layout.free_repo(repo)
+        cmsg.info_prefix()
+        stdio.print("nothing to push, everything is up to date\n", {})
+        bytes.free_owned(bookmark)
+        bytes.free_owned(remote_name)
+        return 0
+    }
+    if !client.push_objects(c, repo, objects) {
+        report_client_error(c, bytes.bytes(c"push failed", 11))
+        client.free_client(c)
+        transfer.free_id_bytes(commits)
+        transfer.free_id_bytes(objects)
+        layout.free_repo(repo)
+        return 1
     }
     val updates: mut list[msg_refs.UpdateRef] = lists.new[msg_refs.UpdateRef]()
     @append(
@@ -249,4 +268,22 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     bytes.free_owned(bookmark)
     bytes.free_owned(remote_name)
     return 0
+}
+
+test "remote target comparison" {
+    trust {
+        val raw: ref u8 = @alloc(32) as ref u8
+        val i: mut usize = 0
+        for i < 32 {
+            @store8(@ptradd(raw, i as i64), 7)
+            i++
+        }
+        val id: objid.Id = objid.id(raw)
+        val same: bytes.Bytes = bytes.Bytes.dup(bytes.bytes(raw, 32))
+        assert target_matches(id, same)
+        assert !target_matches(id, bytes.empty())
+        assert !target_matches(id, bytes.bytes(c"short", 5))
+        bytes.free_owned(same)
+        @free(raw as ref void)
+    }
 }
