@@ -608,7 +608,7 @@ fn request(c: mut ref Client, kind: u8, payload: bytes.Bytes) option[wire.Frame]
             return some f
         }
         none => {
-            set_error(c, bytes.bytes(c"connection closed while waiting for server response", 45))
+            set_error(c, bytes.bytes(c"connection closed while waiting for server response", 51))
             return none
         }
     }
@@ -899,7 +899,7 @@ pub fn push_objects(c: mut ref Client, repo: layout.Repo, ids: list[objid.Id]) b
     b3.hasher_final(hash, digest)
     if good {
         if !wire.write_frame(c.s, wire.END, rid, bytes.bytes(digest, 32)) {
-            set_error(c, bytes.bytes(c"connection closed while finishing push", 39))
+            set_error(c, bytes.bytes(c"connection closed while finishing push", 38))
             good = false
         }
     } else {

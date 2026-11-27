@@ -29,6 +29,7 @@ val files      = use("../io/files.sx")
 val stream     = use("../net/stream.sx")
 val net        = use("std/net")
 val allocators = use("std/allocators")
+val runtime    = use("std/runtime")
 val wire       = use("../protocol/wire.sx")
 val msg        = use("../protocol/messages.sx")
 val ed         = use("../crypto/ed25519.sx")
@@ -64,6 +65,14 @@ fn copy_id(id: objid.Id) objid.Id = trust {
     val out: ref u8 = @alloc(32) as ref u8
     @memcpy(out as ref void, id.ptr as ref void, 32)
     return objid.id(out)
+}
+
+/// A client disappearing mid-write must not take the whole server down.
+/// Without a handler, POSIX delivers SIGPIPE and the default action terminates
+/// the process, which looks like an unexplained connection drop to everyone
+/// else. Returning from the handler lets the write fail with EPIPE instead.
+fn ignore_sigpipe(_: i32) void = trust {
+    return
 }
 
 fn free_bytes_list(xs: list[bytes.Bytes]) void = trust {
@@ -416,6 +425,21 @@ fn handle_hello(s: mut ref Session, f: wire.Frame, root: option[layout.Repo]) bo
     }
     s.client_nonce = bytes.Bytes.dup(h.client_nonce)
     select_repo(s, root)
+    if !s.repo_present && s.hello_repo.len > 0 {
+        cmsg.error_prefix()
+        stdio.eprint(
+            "repository not found: {s}\n",
+            {str.view(s.hello_repo.ptr, s.hello_repo.len as i64)}
+        )
+        wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_NOT_FOUND,
+            bytes.bytes(c"repository not found", 20)
+        )
+        msg.free_hello(h)
+        return false
+    }
     if s.repo_present {
         s.access = access.load(s.repo)
         if !s.access.valid {
@@ -572,6 +596,9 @@ fn handle_list_refs(s: mut ref Session, f: wire.Frame) bool = trust {
     if deny(s, f.request_id, false) {
         return true
     }
+    // Log before reading state: if the process dies while assembling the
+    // response, this line (without a matching "close") localises the failure.
+    log_outcome(s, bytes.bytes(c"list-refs", 9))
     val v_opt = state.current_view(s.repo, s.handles)
     val v: mut ref view.View = none
     match v_opt {
@@ -579,6 +606,28 @@ fn handle_list_refs(s: mut ref Session, f: wire.Frame) bool = trust {
             v = x
         }
         none => {
+            // No operation heads is a legitimate empty repository. Anything
+            // else is an unreadable state; answer with an error frame instead
+            // of silently pretending the repository is empty.
+            val hs: list[objid.Id] = state.heads(s.repo)
+            val have_heads: bool = @len(hs) > 0
+            for h in hs {
+                if h.ptr != none {
+                    val hp: mut ref void = h.ptr as ref void
+                    @free(hp)
+                }
+            }
+            @listfree(hs)
+            if have_heads {
+                wire.write_error(
+                    s.s,
+                    f.request_id,
+                    wire.ERR_INTERNAL,
+                    bytes.bytes(c"cannot read operation state", 27)
+                )
+                log_outcome(s, bytes.bytes(c"list-refs-error", 15))
+                return true
+            }
             v = state.empty_view()
         }
     }
@@ -587,34 +636,41 @@ fn handle_list_refs(s: mut ref Session, f: wire.Frame) bool = trust {
         if @len(bm.targets.adds) == 1 {
             val o = @get(bm.targets.adds, 0)
             if o is some target {
-                @append(
-                    out,
-                    msg.RefInfo{
-                        name: bytes.Bytes.dup(bm.name),
-                        target: bytes.Bytes.dup(bytes.bytes(target.ptr, 32)),
-                        change_id: change_id_of(s, target),
-                        kind: 0
-                    }
-                )
+                if target.ptr != none {
+                    @append(
+                        out,
+                        msg.RefInfo{
+                            name: bytes.Bytes.dup(bm.name),
+                            target: bytes.Bytes.dup(bytes.bytes(target.ptr, 32)),
+                            change_id: change_id_of(s, target),
+                            kind: 0
+                        }
+                    )
+                }
             }
         }
     }
     for t in v.tags {
-        @append(
-            out,
-            msg.RefInfo{
-                name: bytes.Bytes.dup(t.name),
-                target: bytes.Bytes.dup(bytes.bytes(t.target.ptr, 32)),
-                change_id: change_id_of(s, t.target),
-                kind: 1
-            }
-        )
+        if t.target.ptr != none {
+            @append(
+                out,
+                msg.RefInfo{
+                    name: bytes.Bytes.dup(t.name),
+                    target: bytes.Bytes.dup(bytes.bytes(t.target.ptr, 32)),
+                    change_id: change_id_of(s, t.target),
+                    kind: 1
+                }
+            )
+        }
     }
     view.free_view(v)
     val body: bytes.Bytes = msg.encode_refs(out)
     msg.free_refs(out)
-    log_outcome(s, bytes.bytes(c"list-refs", 9))
-    return wire.write_frame(s.s, wire.REFS, f.request_id, body)
+    val wrote: bool = wire.write_frame(s.s, wire.REFS, f.request_id, body)
+    if !wrote {
+        log_outcome(s, bytes.bytes(c"list-refs-write-error", 21))
+    }
+    return wrote
 }
 
 fn handle_negotiate(s: mut ref Session, f: wire.Frame) bool = trust {
@@ -1439,6 +1495,12 @@ pub fn serve_listen(
     cert: bytes.Bytes,
     key: bytes.Bytes
 ) i32 = trust {
+    when linux {
+        val _ = runtime.signal(13, ignore_sigpipe)
+    }
+    when darwin {
+        val _ = runtime.signal(13, ignore_sigpipe)
+    }
     val port_opt = parse_port(addr)
     val port: mut i32 = 0
     match port_opt {

@@ -51,6 +51,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val remote_name: mut bytes.Bytes = bytes.Bytes.dup(bytes.bytes(c"origin", 6))
     val bookmark: mut bytes.Bytes = bytes.empty()
     val explicit_key: mut bytes.Bytes = bytes.empty()
+    val explicit_pin: mut bytes.Bytes = bytes.empty()
     val path: mut str.StringView = str.from_cstr(c".")
     val have_remote: mut bool = false
     val i: mut usize = start
@@ -65,6 +66,8 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                     stdio.eprint("-key: expects a local key name, not a public key\n", {})
                     return 1
                 }
+            } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-pin:", 5)) {
+                explicit_pin = bytes.Bytes.dup(bytes.Bytes.slice(av, 5, av.len))
             } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
                 cmsg.error_prefix()
                 stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
@@ -134,8 +137,12 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     val pin_opt = remote_config.tls_pin_of(repo, remote_name)
     val pin: mut bytes.Bytes = bytes.empty()
-    if pin_opt is some pv {
-        pin = pv
+    if explicit_pin.ptr != none {
+        pin = explicit_pin
+    } else {
+        if pin_opt is some pv {
+            pin = pv
+        }
     }
     val st: store.Store = store.open_all(repo)
     val v_opt = state.current_view(repo, st.handles)
