@@ -1,5 +1,6 @@
 #include "cli.h"
 
+#include "git.h"
 #include "local_commands.h"
 #include "merge.h"
 #include "net_commands.h"
@@ -474,9 +475,20 @@ int run_init(const std::vector<std::string> &args) {
   std::cout << "initialized veins repository at " << path_display(*initialized)
             << "\n";
   if (source) {
-    error_prefix();
-    std::cout << "cannot prepare git mirror from " << *source << " (code 1)\n";
-    return 1;
+    const int prepared = git_prepare_mirror(*initialized, *source);
+    if (prepared != 0) {
+      error_prefix();
+      if (prepared == 2) {
+        std::cout << "-git-import: " << *source
+                  << " is not a git repository root (expected the directory "
+                     "containing .git)\n";
+      } else {
+        std::cout << "cannot prepare git mirror from " << *source << " (code "
+                  << prepared << ")\n";
+      }
+      return 1;
+    }
+    return git_import(*initialized);
   }
   return 0;
 }
@@ -2146,6 +2158,35 @@ void show_resolve() {
   std::cout << "and $OUTPUT in the command.\n";
 }
 
+void show_git() {
+  std::cout << "usage: vn git <subcommand> [arguments]\n\n";
+  std::cout << "git bridge commands:\n";
+  std::cout << "  import [-source:<gitdir>] [path]\n";
+  std::cout << "                            import reachable git commits and refs\n";
+  std::cout << "  export [path]             export commits into the git mirror\n";
+  std::cout << "  fetch [<remote>] [path]   git fetch into the mirror, then import\n";
+  std::cout << "  push [<remote>] <bookmark> [path]\n";
+  std::cout << "                            export and git push a bookmark\n";
+  std::cout << "  remote <add|list|remove>  manage git remotes\n\n";
+  std::cout << "run 'vn help git <subcommand>' for details\n";
+}
+
+void show_git_import() {
+  std::cout << "usage: vn git import [-source:<gitdir>] [path]\n\n";
+  std::cout << "import commits and refs reachable from a git repository\n\n";
+  std::cout << "an empty working tree is checked out to the imported head\n\n";
+  std::cout << "arguments:\n";
+  std::cout << "  [path]                    veins repository (default: .)\n\n";
+  std::cout << "options:\n";
+  std::cout << "  -source:<gitdir>          source git root to mirror (a directory "
+               "containing .git)\n";
+}
+
+void show_git_export() {
+  std::cout << "usage: vn git export [path]\n\n";
+  std::cout << "export commits reachable from bookmarks and tags into .veins/git\n";
+}
+
 void show_unimplemented(std::string_view command) {
   std::cout << "usage: vn " << command << "\n\n";
   std::cout << "this command is planned for a later stage of the C++ rewrite\n";
@@ -2213,7 +2254,28 @@ int run_help(const std::vector<std::string> &args) {
   else if (cmd == "help")
     show_help();
   else if (net_help(cmd)) {
-  } else if (cmd == "git" || cmd == "bench-import")
+  } else if (cmd == "git") {
+    if (args.size() > 3) {
+      const std::string &sub = args[3];
+      if (sub == "import")
+        show_git_import();
+      else if (sub == "export")
+        show_git_export();
+      else if (sub == "fetch")
+        std::cout << "usage: vn git fetch [<remote>] [path]\n";
+      else if (sub == "push")
+        std::cout << "usage: vn git push [<remote>] <bookmark> [path]\n";
+      else if (sub == "remote")
+        std::cout << "usage: vn git remote <add|list|remove> ...\n";
+      else {
+        error_prefix();
+        std::cout << "unknown git subcommand: " << sub << "\n";
+        return 1;
+      }
+    } else {
+      show_git();
+    }
+  } else if (cmd == "bench-import")
     show_unimplemented(cmd);
   else {
     usage();
@@ -2309,7 +2371,9 @@ int cli_run(const std::vector<std::string> &args) {
   if (cmd == "whoami")
     return whoami_run(args);
 
-  if (cmd == "git" || cmd == "bench-import") {
+  if (cmd == "git")
+    return git_cli_run(args);
+  if (cmd == "bench-import") {
     error_prefix();
     std::cout << "command '" << cmd << "' is not available in this stage\n";
     return 1;

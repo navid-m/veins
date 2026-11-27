@@ -1,5 +1,7 @@
 #include "store.h"
 
+#include "git.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstring>
@@ -1466,8 +1468,13 @@ static bool append_blob_data(Store &store, const Id &id,
                              std::size_t depth) {
   if (depth > 64)
     return false;
-  if (is_lazy_blob(id))
-    return false;
+  if (is_lazy_blob(id)) {
+    auto data = git_read_lazy_blob(store.root(), id);
+    if (!data)
+      return false;
+    out.insert(out.end(), data->begin(), data->end());
+    return true;
+  }
   auto body = store.read_body(id, TYPE_BLOB);
   if (!body)
     return false;

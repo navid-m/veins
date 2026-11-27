@@ -47,6 +47,7 @@ if(APPLE AND NOT OPENSSL_ROOT_DIR AND NOT DEFINED ENV{OPENSSL_ROOT_DIR})
     endif()
 endif()
 find_package(OpenSSL REQUIRED)
+find_package(ZLIB REQUIRED)
 
 # ---------------------------------------------------------------------------
 # zstd: prefer an installed package, otherwise a system library, otherwise
@@ -143,6 +144,8 @@ add_executable(vn
     src/server.cpp
     src/promisor.cpp
     src/net_commands.cpp
+    src/git_object.cpp
+    src/git.cpp
 )
 
 target_include_directories(vn PRIVATE src)
@@ -151,6 +154,7 @@ target_link_libraries(vn PRIVATE
     ${VN_ZSTD_TARGET}
     OpenSSL::SSL
     OpenSSL::Crypto
+    ZLIB::ZLIB
     Threads::Threads
 )
 if(WIN32)
