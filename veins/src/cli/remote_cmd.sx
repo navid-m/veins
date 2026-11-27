@@ -38,8 +38,8 @@ fn run_upsert(repo: layout.Repo, args: list[ref u8], start: usize, replace: bool
             val av: bytes.Bytes = bytes.from_cstr(a)
             if bytes.Bytes.starts_with(av, bytes.bytes(c"-key:", 5)) {
                 key = some(bytes.Bytes.slice(av, 5, av.len))
-            } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-tls-pin:", 9)) {
-                pin = some(bytes.Bytes.slice(av, 9, av.len))
+            } elif bytes.Bytes.starts_with(av, bytes.bytes(c"-pin:", 5)) {
+                pin = some(bytes.Bytes.slice(av, 5, av.len))
             } elif av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
                 msg.error_prefix()
                 stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})

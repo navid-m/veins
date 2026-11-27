@@ -390,8 +390,8 @@ int remote_run(const std::vector<std::string> &args) {
       const std::string &arg = args[i];
       if (starts_with(arg, "-key:")) {
         key = arg.substr(5);
-      } else if (starts_with(arg, "-tls-pin:")) {
-        pin = arg.substr(9);
+      } else if (starts_with(arg, "-pin:")) {
+        pin = arg.substr(5);
       } else if (is_flag(arg)) {
         error_prefix();
         std::cout << "unknown flag: " << arg << "\n";
@@ -1224,14 +1224,14 @@ bool net_help(std::string_view command) {
     std::cout << "usage: vn remote <add|set-url|list|remove> ...\n\n";
     std::cout << "manage native remotes stored in .veins/config\n\n";
     std::cout << "subcommands:\n";
-    std::cout << "  add <name> <url> [-key:<name>] [-tls-pin:<hash>]\n";
+    std::cout << "  add <name> <url> [-key:<name>] [-pin:<hash>]\n";
     std::cout << "                            add a remote\n";
-    std::cout << "  set-url <name> <url> [-key:<name>] [-tls-pin:<hash>]\n";
+    std::cout << "  set-url <name> <url> [-key:<name>] [-pin:<hash>]\n";
     std::cout << "                            change a remote URL (and "
                  "optionally key/pin)\n";
     std::cout << "  list                      list remotes\n";
     std::cout << "  remove <name>             remove a remote\n\n";
-    std::cout << "an empty -key: or -tls-pin: value clears that setting\n\n";
+    std::cout << "an empty -key: or -pin: value clears that setting\n\n";
     std::cout << "examples:\n";
     std::cout << "  vn remote add origin veins://127.0.0.1:7419/navid-m/veins2\n";
     std::cout << "  vn remote set-url origin veins://example/repo -key:my-key\n";

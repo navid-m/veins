@@ -265,9 +265,9 @@ mkdir -p "$WORK/whoami_repo"
   cd "$WORK/whoami_repo"
   run_cpp init . >/dev/null
   run_cpp remote add tls_cpp "veins://localhost:$PORT_CPP/bench_src" \
-    -key:benchkey -tls-pin:"$PIN" >/dev/null
+    -key:benchkey -pin:"$PIN" >/dev/null
   run_cpp remote add tls_sx "veins://localhost:$PORT_SX/bench_src" \
-    -key:benchkey -tls-pin:"$PIN" >/dev/null
+    -key:benchkey -pin:"$PIN" >/dev/null
 )
 
 # ---------------------------------------------------------------------------
