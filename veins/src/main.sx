@@ -10,6 +10,7 @@ val init_cmd     = use("cli/init_cmd.sx")
 val fsck_cmd     = use("cli/fsck_cmd.sx")
 val selftest_cmd = use("cli/selftest_cmd.sx")
 val git_cmd      = use("cli/git_cmd.sx")
+val remote_cmd   = use("cli/remote_cmd.sx")
 val clone_cmd    = use("cli/clone_cmd.sx")
 val fetch_cmd    = use("cli/fetch_cmd.sx")
 val push_cmd     = use("cli/push_cmd.sx")
@@ -894,6 +895,9 @@ fn run_main() i32 = trust {
     }
     if cmd_is(cmd, c"git", 3) {
         return git_cmd.run(args, 2)
+    }
+    if cmd_is(cmd, c"remote", 6) {
+        return remote_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"clone", 5) {
         return clone_cmd.run(args, 2)

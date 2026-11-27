@@ -14,6 +14,7 @@ pub fn usage() void = trust {
     stdio.puts("subcommands:")
     stdio.puts("  init         create a repository")
     stdio.puts("  git          import from or export to git")
+    stdio.puts("  remote       manage native remotes")
     stdio.puts("  clone        clone a repository over the native protocol")
     stdio.puts("  fetch        fetch from a native remote")
     stdio.puts("  push         push a bookmark to a native remote")
@@ -63,6 +64,26 @@ fn show_init() void = trust {
     stdio.puts("")
     stdio.puts("options:")
     stdio.puts("  -git-import:<gitdir>      import from <gitdir> (a directory containing .git)")
+}
+
+fn show_remote() void = trust {
+    stdio.puts("usage: vn remote <add|set-url|list|remove> ...")
+    stdio.puts("")
+    stdio.puts("manage native remotes stored in .veins/config")
+    stdio.puts("")
+    stdio.puts("subcommands:")
+    stdio.puts("  add <name> <url> [-key:<name>] [-tls-pin:<hash>]")
+    stdio.puts("                            add a remote")
+    stdio.puts("  set-url <name> <url> [-key:<name>] [-tls-pin:<hash>]")
+    stdio.puts("                            change a remote URL (and optionally key/pin)")
+    stdio.puts("  list                      list remotes")
+    stdio.puts("  remove <name>             remove a remote")
+    stdio.puts("")
+    stdio.puts("an empty -key: or -tls-pin: value clears that setting")
+    stdio.puts("")
+    stdio.puts("examples:")
+    stdio.puts("  vn remote add origin veins://127.0.0.1:7419/navid-m/veins2")
+    stdio.puts("  vn remote set-url origin veins://example/repo -key:my-key")
 }
 
 fn show_git() void = trust {
@@ -544,6 +565,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"whoami", 6) {
         show_whoami()
+        return 0
+    }
+    if cmd_is(cmd, c"remote", 6) {
+        show_remote()
         return 0
     }
     if cmd_is(cmd, c"git", 3) {
