@@ -37,6 +37,7 @@ pub fn usage() void = trust {
     stdio.puts("  resolve      resolve a conflicted path")
     stdio.puts("  new          start a new change")
     stdio.puts("  bmk          manage named branch pointers")
+    stdio.puts("  tag          manage named tags")
     stdio.puts("  rm           untrack paths, keeping files on disk by default")
     stdio.puts("  mv           move a tracked file and record the rename")
     stdio.puts("  ex           add paths or globs to .vnexclude")
@@ -273,6 +274,21 @@ fn show_bookmark() void = trust {
     stdio.puts("  vn co main")
 }
 
+fn show_tag() void = trust {
+    stdio.puts("usage: vn tag <set|ls|rm|latest> ...")
+    stdio.puts("")
+    stdio.puts("manage named pointers to commits (tags)")
+    stdio.puts("")
+    stdio.puts("subcommands:")
+    stdio.puts("  set <name> [-rev <rev>]   create or move a tag (default: @)")
+    stdio.puts("  ls [-no-col-titles]       list tags")
+    stdio.puts("  rm <name>                 delete a tag")
+    stdio.puts("  latest                    print the latest tag name")
+    stdio.puts("")
+    stdio.puts("the latest tag is the one whose target commit has the newest")
+    stdio.puts("committer timestamp; equal timestamps use natural name order")
+}
+
 fn show_diff() void = trust {
     stdio.puts("usage: vn diff [-rev <rev>] [<rev> <rev>]")
     stdio.puts("")
@@ -497,6 +513,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"bmk", 3) {
         show_bookmark()
+        return 0
+    }
+    if cmd_is(cmd, c"tag", 3) {
+        show_tag()
         return 0
     }
     if cmd_is(cmd, c"new", 3) {

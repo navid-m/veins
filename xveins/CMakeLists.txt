@@ -146,6 +146,7 @@ add_executable(vn
     src/net_commands.cpp
     src/git_object.cpp
     src/git.cpp
+    src/tag.cpp
 )
 
 target_include_directories(vn PRIVATE src)

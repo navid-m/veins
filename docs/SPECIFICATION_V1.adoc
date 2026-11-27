@@ -478,6 +478,17 @@ Two processes that run concurrently may therefore produce two heads. The next co
 * If two or more visible commits share a change ID, the change is *divergent*. `vn log` MUST flag divergence, and the commits are addressed by commit ID until one is abandoned.
 * Commands accept change IDs, commit ID prefixes, bookmark names, and `@` (the working-copy commit) wherever a revision is expected. A change ID that resolves to one visible commit refers to that commit.
 
+[[sec-tags]]
+=== Tags
+
+Tags are named, movable pointers to commits. They are stored in `view.tags` and sorted by name. Unlike bookmarks, tags are release markers: they are exported as git tags and do not carry remote tracking state.
+
+* `vn tag set <name> [-rev <rev>]` creates or moves a tag. The default revision is `@`. The command snapshots the working copy first, records one operation, and rejects names that are not valid git ref names.
+* `vn tag ls [-no-col-titles]` lists tags with their target commit and change ID. A `@` marker identifies the tag whose target is the working-copy commit.
+* `vn tag rm <name>` deletes a tag and records one operation. Removing a non-existent tag is an error.
+* `vn tag latest` prints only the tag name and no prefix or decoration. The latest tag is the tag whose target commit has the greatest committer timestamp; ties are broken by natural name order, where digit runs compare numerically (so `v0.0.10` follows `v0.0.9`). If no tags exist the command fails.
+* Tags are exported to `.veins/git` as `refs/tags/<name>` by `vn git export` and are imported from git `refs/tags` by `vn git import`. `vn git push` pushes the requested bookmark; it does not push tags.
+
 [[sec-wc]]
 == Working copy
 
@@ -735,7 +746,7 @@ Lazy import is an importer fast path. Repositories created by a native veins clo
 
 === Refs
 
-Bookmarks map to git branches (`refs/heads/<name>`), and tags to git tags. A bookmark's remote tracking state is stored in `remote_refs` of the view and mirrored under `refs/remotes/<remote>/` in the mirror. Fetching moves remote refs, not local bookmarks. Local bookmarks move on explicit command or merge.
+Bookmarks map to git branches (`refs/heads/<name>`), and tags to git tags (`refs/tags/<name>`). Tags are created natively with `vn tag set` or imported from git. A bookmark's remote tracking state is stored in `remote_refs` of the view and mirrored under `refs/remotes/<remote>/` in the mirror. Fetching moves remote refs, not local bookmarks. Local bookmarks move on explicit command or merge.
 
 === Pull request workflow
 
@@ -1080,7 +1091,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn resolve` | See <<sec-merge,Merging and conflicts>>.
 | `vn regenerate` | Run configured regeneration commands for `merge=regenerate` paths.
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
-| `vn bookmark set\|list\|delete`, `vn tag` | Manage named pointers.
+| `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers.
 | `vn fetch`, `vn push` | Native protocol.
 | `vn git import [-source:<gitdir>] [path]`, `vn git export`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
 | `vn serve -stdio <repo>`, `vn serve -listen <addr:port> -root <dir> ...` | Run the native server over stdio or TLS.

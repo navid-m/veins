@@ -601,6 +601,7 @@ pre.rouge .gs {
 <li><a href="#_concurrency">5.2. Concurrency</a></li>
 <li><a href="#_undo_and_restore">5.3. Undo and restore</a></li>
 <li><a href="#_change_ids">5.4. Change IDs</a></li>
+<li><a href="#sec-tags">5.5. Tags</a></li>
 </ul>
 </li>
 <li><a href="#sec-wc">6. Working copy</a>
@@ -1680,6 +1681,31 @@ record:
 </ul>
 </div>
 </div>
+<div class="sect2">
+<h3 id="sec-tags">5.5. Tags</h3>
+<div class="paragraph">
+<p>Tags are named, movable pointers to commits. They are stored in <code>view.tags</code> and sorted by name. Unlike bookmarks, tags are release markers: they are exported as git tags and do not carry remote tracking state.</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>vn tag set &lt;name&gt; [-rev &lt;rev&gt;]</code> creates or moves a tag. The default revision is <code>@</code>. The command snapshots the working copy first, records one operation, and rejects names that are not valid git ref names.</p>
+</li>
+<li>
+<p><code>vn tag ls [-no-col-titles]</code> lists tags with their target commit and change ID. A <code>@</code> marker identifies the tag whose target is the working-copy commit.</p>
+</li>
+<li>
+<p><code>vn tag rm &lt;name&gt;</code> deletes a tag and records one operation. Removing a non-existent tag is an error.</p>
+</li>
+<li>
+<p><code>vn tag latest</code> prints only the tag name and no prefix or decoration. The latest tag is the tag whose target commit has the greatest committer timestamp; ties are broken by natural name order, where digit runs compare numerically (so <code>v0.0.10</code> follows <code>v0.0.9</code>). If no tags exist the command fails.</p>
+</li>
+<li>
+<p>Tags are exported to <code>.veins/git</code> as <code>refs/tags/&lt;name&gt;</code> by <code>vn git export</code> and are imported from git <code>refs/tags</code> by <code>vn git import</code>. <code>vn git push</code> pushes the requested bookmark; it does not push tags.</p>
+</li>
+</ul>
+</div>
+</div>
 </div>
 </div>
 <div class="sect1">
@@ -2253,7 +2279,7 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="sect2">
 <h3 id="_refs">8.6. Refs</h3>
 <div class="paragraph">
-<p>Bookmarks map to git branches (<code>refs/heads/&lt;name&gt;</code>), and tags to git tags. A bookmark&#8217;s remote tracking state is stored in <code>remote_refs</code> of the view and mirrored under <code>refs/remotes/&lt;remote&gt;/</code> in the mirror. Fetching moves remote refs, not local bookmarks. Local bookmarks move on explicit command or merge.</p>
+<p>Bookmarks map to git branches (<code>refs/heads/&lt;name&gt;</code>), and tags to git tags (<code>refs/tags/&lt;name&gt;</code>). Tags are created natively with <code>vn tag set</code> or imported from git. A bookmark&#8217;s remote tracking state is stored in <code>remote_refs</code> of the view and mirrored under <code>refs/remotes/&lt;remote&gt;/</code> in the mirror. Fetching moves remote refs, not local bookmarks. Local bookmarks move on explicit command or merge.</p>
 </div>
 </div>
 <div class="sect2">
@@ -3077,7 +3103,7 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Operation log commands.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn bookmark set|list|delete</code>, <code>vn tag</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn bookmark set|list|delete</code>, <code>vn tag set|ls|rm|latest</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Manage named pointers.</p></td>
 </tr>
 <tr>

@@ -1913,6 +1913,7 @@ void usage() {
   std::cout << "  resolve      resolve a conflicted path\n";
   std::cout << "  new          start a new change\n";
   std::cout << "  bmk          manage named branch pointers\n";
+  std::cout << "  tag          manage named tags\n";
   std::cout
       << "  rm           untrack paths, keeping files on disk by default\n";
   std::cout << "  mv           move a tracked file and record the rename\n";
@@ -2082,6 +2083,18 @@ void show_bmk() {
   std::cout << "  vn co main\n";
 }
 
+void show_tag() {
+  std::cout << "usage: vn tag <set|ls|rm|latest> ...\n\n";
+  std::cout << "manage named pointers to commits (tags)\n\n";
+  std::cout << "subcommands:\n";
+  std::cout << "  set <name> [-rev <rev>]   create or move a tag (default: @)\n";
+  std::cout << "  ls [-no-col-titles]       list tags\n";
+  std::cout << "  rm <name>                 delete a tag\n";
+  std::cout << "  latest                    print the latest tag name\n\n";
+  std::cout << "the latest tag is the one whose target commit has the newest\n";
+  std::cout << "committer timestamp; equal timestamps use natural name order\n";
+}
+
 void show_rm() {
   std::cout << "usage: vn rm [-delete] <path>...\n\n";
   std::cout << "remove paths from the working-copy tree\n\n";
@@ -2229,6 +2242,8 @@ int run_help(const std::vector<std::string> &args) {
     show_fsck();
   else if (cmd == "bmk")
     show_bmk();
+  else if (cmd == "tag")
+    show_tag();
   else if (cmd == "rm")
     show_rm();
   else if (cmd == "mv")
@@ -2323,6 +2338,8 @@ int cli_run(const std::vector<std::string> &args) {
     return run_checkout(args);
   if (cmd == "bmk")
     return bmk_run(args);
+  if (cmd == "tag")
+    return tag_run(args);
   if (cmd == "rm")
     return rm_run(args);
   if (cmd == "mv")
