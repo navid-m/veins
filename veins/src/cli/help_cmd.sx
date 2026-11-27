@@ -85,6 +85,8 @@ fn show_git_import() void = trust {
     stdio.puts("")
     stdio.puts("import commits and refs reachable from a git repository")
     stdio.puts("")
+    stdio.puts("an empty working tree is checked out to the imported head")
+    stdio.puts("")
     stdio.puts("arguments:")
     stdio.puts("  [path]                    veins repository (default: .)")
     stdio.puts("")

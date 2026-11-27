@@ -90,7 +90,10 @@ fn run_import(args: list[ref u8], start: usize) i32 = trust {
         if prepared != 0 {
             msg.error_prefix()
             if prepared == 2 {
-                stdio.eprint("-source: {s} is not a git repository root (expected the directory containing .git)\n", {src})
+                stdio.eprint(
+                    "-source: {s} is not a git repository root (expected the directory containing .git)\n",
+                    {src}
+                )
             } else {
                 stdio.eprint("cannot prepare git mirror from {s} (code {d})\n", {src, prepared})
             }
