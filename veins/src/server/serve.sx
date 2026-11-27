@@ -459,6 +459,7 @@ fn handle_hello(s: mut ref Session, f: wire.Frame, root: option[layout.Repo]) bo
         }
         open_session_store(s)
     }
+    log_outcome(s, bytes.bytes(c"hello", 5))
     val nonce: ref u8 = @alloc(32) as ref u8
     random.random_bytes(nonce as ref void, 32)
     s.server_nonce = bytes.bytes(nonce, 32)
