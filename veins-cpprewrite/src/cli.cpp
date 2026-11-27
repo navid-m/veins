@@ -1,5 +1,7 @@
 #include "cli.h"
 
+#include "local_commands.h"
+#include "merge.h"
 #include "store.h"
 #include "worktree.h"
 
@@ -2052,6 +2054,96 @@ void show_help() {
   std::cout << "  [command]                 command to describe\n";
 }
 
+void show_bmk() {
+  std::cout << "usage: vn bmk <set|mv|ls|rm> ...\n\n";
+  std::cout << "manage named, movable pointers to commits (branches)\n\n";
+  std::cout << "subcommands:\n";
+  std::cout << "  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n";
+  std::cout << "  mv <name> [-rev <rev>]    alias of set\n";
+  std::cout << "  ls [-no-col-titles]       list bookmarks\n";
+  std::cout << "  rm <name>                 delete a bookmark\n\n";
+  std::cout << "examples:\n";
+  std::cout << "  vn bmk set main\n";
+  std::cout << "  vn new main\n";
+  std::cout << "  vn co main\n";
+}
+
+void show_rm() {
+  std::cout << "usage: vn rm [-delete] <path>...\n\n";
+  std::cout << "remove paths from the working-copy tree\n\n";
+  std::cout
+      << "files stay on disk by default. Arguments may be paths or globs and are\n";
+  std::cout
+      << "resolved relative to the current directory. Supported wildcards are\n";
+  std::cout << "'*', '?', and '**'; '*' and '?' do not cross directory separators.\n\n";
+  std::cout << "options:\n";
+  std::cout
+      << "  -delete                   delete matching files from disk after untracking\n";
+}
+
+void show_mv() {
+  std::cout << "usage: vn mv <from> <to>\n\n";
+  std::cout
+      << "move a tracked file; the following snapshot records the rename\n";
+}
+
+void show_ex() {
+  std::cout << "usage: vn ex <pattern>...\n\n";
+  std::cout << "append ignore patterns to the repository root .vnexclude\n\n";
+  std::cout
+      << "patterns use gitignore syntax and are resolved relative to the current\n";
+  std::cout
+      << "directory. Quote wildcard patterns so the shell does not expand them:\n";
+  std::cout << "  vn ex '*.dSYM'\n";
+}
+
+void show_undo() {
+  std::cout << "usage: vn undo\n\n";
+  std::cout
+      << "record an operation that restores the previous operation view\n";
+}
+
+void show_op() {
+  std::cout << "usage: vn op <log|restore|revert> [<op>]\n\n";
+  std::cout << "inspect and restore operations\n";
+}
+
+void show_merge() {
+  std::cout << "usage: vn merge <rev>...\n\n";
+  std::cout
+      << "create a merge commit from the working-copy commit and the revisions\n";
+  std::cout
+      << "the merge never fails; conflicts are stored as conflict values\n";
+}
+
+void show_rebase() {
+  std::cout << "usage: vn rebase -s <rev> -d <rev>\n\n";
+  std::cout
+      << "rewrite the source change and its descendants onto the destination\n\n";
+  std::cout << "options:\n";
+  std::cout << "  -s, -source <rev>         first change to rewrite\n";
+  std::cout << "  -d, -destination <rev>    new parent\n";
+}
+
+void show_xs() {
+  std::cout << "usage: vn xs [-porcelain]\n\n";
+  std::cout
+      << "list conflicted paths and, for text conflicts, conflicting line ranges\n\n";
+  std::cout << "porcelain columns (tab-separated):\n";
+  std::cout << "  path, kind, base-ranges, ours-ranges, theirs-ranges\n";
+}
+
+void show_resolve() {
+  std::cout
+      << "usage: vn resolve [-take ours|theirs|base] [-tool <cmd>] <path>...\n";
+  std::cout << "       vn resolve -list\n\n";
+  std::cout
+      << "resolve conflicted paths. Without -take, the current file content is\n";
+  std::cout
+      << "recorded as the resolution. -tool substitutes $BASE, $OURS, $THEIRS,\n";
+  std::cout << "and $OUTPUT in the command.\n";
+}
+
 void show_unimplemented(std::string_view command) {
   std::cout << "usage: vn " << command << "\n\n";
   std::cout << "this command is planned for a later stage of the C++ rewrite\n";
@@ -2092,6 +2184,26 @@ int run_help(const std::vector<std::string> &args) {
     show_checkout();
   else if (cmd == "fsck")
     show_fsck();
+  else if (cmd == "bmk")
+    show_bmk();
+  else if (cmd == "rm")
+    show_rm();
+  else if (cmd == "mv")
+    show_mv();
+  else if (cmd == "ex")
+    show_ex();
+  else if (cmd == "undo")
+    show_undo();
+  else if (cmd == "op")
+    show_op();
+  else if (cmd == "merge")
+    show_merge();
+  else if (cmd == "rebase")
+    show_rebase();
+  else if (cmd == "xs")
+    show_xs();
+  else if (cmd == "resolve")
+    show_resolve();
   else if (cmd == "self-test")
     show_selftest();
   else if (cmd == "version")
@@ -2101,9 +2213,7 @@ int run_help(const std::vector<std::string> &args) {
   else if (cmd == "git" || cmd == "remote" || cmd == "clone" ||
            cmd == "fetch" || cmd == "push" || cmd == "serve" || cmd == "key" ||
            cmd == "auth" || cmd == "access" || cmd == "whoami" ||
-           cmd == "merge" || cmd == "rebase" || cmd == "xs" ||
-           cmd == "resolve" || cmd == "bmk" || cmd == "rm" || cmd == "mv" ||
-           cmd == "ex" || cmd == "undo" || cmd == "op" || cmd == "bench-import")
+           cmd == "bench-import")
     show_unimplemented(cmd);
   else {
     usage();
@@ -2148,6 +2258,26 @@ int cli_run(const std::vector<std::string> &args) {
     return run_amend(args);
   if (cmd == "co" || cmd == "checkout")
     return run_checkout(args);
+  if (cmd == "bmk")
+    return bmk_run(args);
+  if (cmd == "rm")
+    return rm_run(args);
+  if (cmd == "mv")
+    return mv_run(args);
+  if (cmd == "ex")
+    return ex_run(args);
+  if (cmd == "op")
+    return op_run(args);
+  if (cmd == "undo")
+    return undo_run(args);
+  if (cmd == "merge")
+    return merge_run(args);
+  if (cmd == "rebase")
+    return rebase_run(args);
+  if (cmd == "xs")
+    return xs_run(args);
+  if (cmd == "resolve")
+    return resolve_run(args);
   if (cmd == "fsck")
     return run_fsck(args);
   if (cmd == "self-test")
@@ -2161,10 +2291,7 @@ int cli_run(const std::vector<std::string> &args) {
 
   if (cmd == "git" || cmd == "remote" || cmd == "clone" || cmd == "fetch" ||
       cmd == "push" || cmd == "serve" || cmd == "key" || cmd == "auth" ||
-      cmd == "access" || cmd == "whoami" || cmd == "merge" || cmd == "rebase" ||
-      cmd == "xs" || cmd == "resolve" || cmd == "bmk" || cmd == "rm" ||
-      cmd == "mv" || cmd == "ex" || cmd == "undo" || cmd == "op" ||
-      cmd == "bench-import") {
+      cmd == "access" || cmd == "whoami" || cmd == "bench-import") {
     error_prefix();
     std::cout << "command '" << cmd << "' is not available in this stage\n";
     return 1;

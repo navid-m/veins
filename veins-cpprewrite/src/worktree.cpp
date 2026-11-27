@@ -1,5 +1,7 @@
 #include "worktree.h"
 
+#include "merge.h"
+
 #include <algorithm>
 #include <atomic>
 #include <fstream>
@@ -828,6 +830,21 @@ int snapshot_run(const fs::path &root, Store &store) {
   std::vector<Rename> renames;
   if (old_commit)
     renames = old_commit->renames;
+  if (old_tree &&
+      std::memcmp(old_tree->data(), new_root->data(), ID_LEN) != 0) {
+    auto detected = detect_renames(
+        tx->store(), &*tx, old_tree, std::optional<Id>{*new_root},
+        rename_similar_pct(root), 0);
+    for (auto &rename : detected)
+      renames.push_back(std::move(rename));
+  }
+  std::stable_sort(renames.begin(), renames.end(),
+                   [](const Rename &a, const Rename &b) {
+                     if (a.parent_index != b.parent_index)
+                       return a.parent_index < b.parent_index;
+                     return compare(bytes_of(a.to_path), bytes_of(b.to_path)) <
+                            0;
+                   });
 
   Commit commit;
   commit.version = 1;
@@ -883,6 +900,25 @@ int checkout_materialize_commit(const fs::path &root, Store &store,
 
 void clear_stat_cache(const fs::path &root) {
   (void)remove_file(working_copy_dir(root) / "stat-cache");
+}
+
+int checkout_materialize_optional(const fs::path &root, Store &store,
+                                  std::optional<Id> old_root,
+                                  std::optional<Id> new_root) {
+  if (new_root)
+    return checkout_materialize_commit(root, store, old_root, *new_root);
+  const auto old_entries = flatten_or_empty(store, old_root);
+  if (old_entries.empty()) {
+    clear_stat_cache(root);
+    return 0;
+  }
+  if (!delete_stale(store, root, old_entries, {})) {
+    error_prefix();
+    std::cout << "cannot remove files absent from the restored view\n";
+    return 1;
+  }
+  clear_stat_cache(root);
+  return 0;
 }
 
 int checkout_run(const fs::path &root, std::string_view rev) {

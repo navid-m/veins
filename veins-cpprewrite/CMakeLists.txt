@@ -19,6 +19,9 @@ endif()
 include(FetchContent)
 include(CheckCXXCompilerFlag)
 
+# Prefer static archives for fetched dependencies (BLAKE3, zstd fallback).
+set(BUILD_SHARED_LIBS OFF)
+
 find_package(Threads REQUIRED)
 
 # ---------------------------------------------------------------------------
@@ -28,12 +31,8 @@ find_package(Threads REQUIRED)
 find_package(zstd CONFIG QUIET)
 if(TARGET zstd::libzstd_static)
     set(VN_ZSTD_TARGET zstd::libzstd_static)
-elseif(TARGET zstd::libzstd_shared)
-    set(VN_ZSTD_TARGET zstd::libzstd_shared)
 elseif(TARGET libzstd_static)
     set(VN_ZSTD_TARGET libzstd_static)
-elseif(TARGET libzstd)
-    set(VN_ZSTD_TARGET libzstd)
 else()
     # Ubuntu/Debian's libzstd-dev ships zstd.h and libzstd.{a,so} but no CMake
     # config. Never pass "libzstd" to the linker: -llibzstd looks for
@@ -52,6 +51,10 @@ else()
             )
         endif()
         set(VN_ZSTD_TARGET vn_zstd)
+    elseif(TARGET zstd::libzstd_shared)
+        set(VN_ZSTD_TARGET zstd::libzstd_shared)
+    elseif(TARGET libzstd)
+        set(VN_ZSTD_TARGET libzstd)
     endif()
 endif()
 
@@ -101,6 +104,12 @@ add_executable(vn
     src/object.cpp
     src/store.cpp
     src/worktree.cpp
+    src/pathspec.cpp
+    src/bookmark.cpp
+    src/remove.cpp
+    src/exclude.cpp
+    src/oplog.cpp
+    src/merge.cpp
     src/cli.cpp
 )
 

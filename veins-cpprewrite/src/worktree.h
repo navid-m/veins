@@ -13,6 +13,9 @@ int snapshot_run(const fs::path &root, Store &store);
 int checkout_run(const fs::path &root, std::string_view rev);
 int checkout_materialize_commit(const fs::path &root, Store &store,
                                 std::optional<Id> old_root, const Id &new_root);
+int checkout_materialize_optional(const fs::path &root, Store &store,
+                                  std::optional<Id> old_root,
+                                  std::optional<Id> new_root);
 void clear_stat_cache(const fs::path &root);
 
 } // namespace vn
