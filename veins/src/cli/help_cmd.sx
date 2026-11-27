@@ -62,7 +62,7 @@ fn show_init() void = trust {
     stdio.puts("  [path]                    directory to create (default: .)")
     stdio.puts("")
     stdio.puts("options:")
-    stdio.puts("  -git-import:<gitdir>      import reachable commits and refs from <gitdir>")
+    stdio.puts("  -git-import:<gitdir>      import from <gitdir> (a directory containing .git)")
 }
 
 fn show_git() void = trust {
@@ -89,7 +89,7 @@ fn show_git_import() void = trust {
     stdio.puts("  [path]                    veins repository (default: .)")
     stdio.puts("")
     stdio.puts("options:")
-    stdio.puts("  -source:<gitdir>          prepare the mirror from <gitdir> before importing")
+    stdio.puts("  -source:<gitdir>          source git root to mirror (a directory containing .git)")
 }
 
 fn show_checkout() void = trust {

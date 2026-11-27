@@ -18,7 +18,11 @@ pub fn run(path: str.StringView, source: option[str.StringView]) i32 = trust {
                 val prepared: i32 = mirror.prepare(repo, src)
                 if prepared != 0 {
                     msg.error_prefix()
-                    stdio.eprint("cannot prepare git mirror (code {d})\n", {prepared})
+                    if prepared == 2 {
+                        stdio.eprint("-git-import: {s} is not a git repository root (expected the directory containing .git)\n", {src})
+                    } else {
+                        stdio.eprint("cannot prepare git mirror from {s} (code {d})\n", {src, prepared})
+                    }
                     layout.free_repo(repo)
                     return 1
                 }
