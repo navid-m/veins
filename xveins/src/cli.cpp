@@ -2177,6 +2177,7 @@ void show_git() {
   std::cout << "  import [-source:<gitdir>] [path]\n";
   std::cout << "                            import reachable git commits and refs\n";
   std::cout << "  export [path]             export commits into the git mirror\n";
+  std::cout << "  materialize [path]        replace lazy git blobs with stored blobs\n";
   std::cout << "  fetch [<remote>] [path]   git fetch into the mirror, then import\n";
   std::cout << "  push [<remote>] <bookmark> [path]\n";
   std::cout << "                            export and git push a bookmark\n";
@@ -2198,6 +2199,13 @@ void show_git_import() {
 void show_git_export() {
   std::cout << "usage: vn git export [path]\n\n";
   std::cout << "export commits reachable from bookmarks and tags into .veins/git\n";
+}
+
+void show_git_materialize() {
+  std::cout << "usage: vn git materialize [path]\n\n";
+  std::cout << "replace lazy git-backed blobs with canonical stored blobs.\n";
+  std::cout << "rewrites affected trees, commits, and refs and records one "
+               "operation\n";
 }
 
 void show_unimplemented(std::string_view command) {
@@ -2276,6 +2284,8 @@ int run_help(const std::vector<std::string> &args) {
         show_git_import();
       else if (sub == "export")
         show_git_export();
+      else if (sub == "materialize")
+        show_git_materialize();
       else if (sub == "fetch")
         std::cout << "usage: vn git fetch [<remote>] [path]\n";
       else if (sub == "push")

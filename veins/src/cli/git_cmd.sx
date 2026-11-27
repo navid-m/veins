@@ -8,6 +8,7 @@ val layout = use("../store/layout.sx")
 val mirror = use("../git/mirror.sx")
 val import = use("../git/import.sx")
 val export = use("../git/export.sx")
+val materialize = use("../git/materialize.sx")
 val remote = use("../git/remote.sx")
 val config = use("../core/repoconfig.sx")
 
@@ -20,7 +21,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         }
         none => {
             msg.error_prefix()
-            stdio.eprint("expected a git subcommand (import)\n", {})
+            stdio.eprint(
+                "expected a git subcommand (import, export, materialize, fetch, push, remote)\n",
+                {}
+            )
             return 1
         }
     }
@@ -29,6 +33,9 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if @strcmp(sub, c"export") == 0 {
         return run_export(args, start + 1)
+    }
+    if @strcmp(sub, c"materialize") == 0 {
+        return run_materialize(args, start + 1)
     }
     if @strcmp(sub, c"fetch") == 0 {
         return run_fetch(args, start + 1)
@@ -136,6 +143,39 @@ fn run_export(args: list[ref u8], start: usize) i32 = trust {
         }
     }
     val status: i32 = export.run(repo)
+    layout.free_repo(repo)
+    return status
+}
+
+fn run_materialize(args: list[ref u8], start: usize) i32 = trust {
+    val repo_path: mut str.StringView = str.from_cstr(c".")
+    val i: mut usize = start
+    for i < @len(args) {
+        val arg_opt = @get(args, i)
+        if arg_opt is some a {
+            val av: bytes.Bytes = bytes.from_cstr(a)
+            if av.len > 0 && bytes.Bytes.at(av, 0) == 45 {
+                msg.error_prefix()
+                stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
+                return 1
+            }
+            repo_path = str.from_cstr(a)
+        }
+        i++
+    }
+    val repo_opt = layout.discover(repo_path)
+    val repo: mut layout.Repo = layout.Repo{root: @zeroed}
+    match repo_opt {
+        some r => {
+            repo = r
+        }
+        none => {
+            msg.error_prefix()
+            stdio.eprint("not a veins repository: {s}\n", {repo_path})
+            return 1
+        }
+    }
+    val status: i32 = materialize.run(repo)
     layout.free_repo(repo)
     return status
 }

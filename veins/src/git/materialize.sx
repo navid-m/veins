@@ -1,0 +1,812 @@
+/// Replace lazy git-backed blobs with canonical chunked veins blobs.
+///
+/// Materialization rewrites the trees, conflict objects, commits, and view
+/// reachable from the current view. Objects without lazy descendants keep
+/// their existing IDs.
+
+val str      = use("std/string")
+val stdio    = use("std/stdio")
+val msg      = use("../core/msg.sx")
+val bytes    = use("../core/bytes.sx")
+val lists    = use("../core/lists.sx")
+val objid    = use("../object/id.sx")
+val types    = use("../object/types.sx")
+val raw      = use("../object/raw.sx")
+val blob     = use("../object/blob.sx")
+val tree     = use("../object/tree.sx")
+val commit   = use("../object/commit.sx")
+val conflict = use("../object/conflict.sx")
+val view     = use("../object/view.sx")
+val graph    = use("../object/graph.sx")
+val content  = use("../object/content.sx")
+val store    = use("../store/store.sx")
+val state    = use("../store/state.sx")
+val txn      = use("../store/txn.sx")
+val layout   = use("../store/layout.sx")
+val idmap    = use("../store/idmap.sx")
+val files    = use("../io/files.sx")
+val object   = use("object.sx")
+val lazy     = use("lazy.sx")
+val gitmap   = use("map.sx")
+val oidmap   = use("oidmap.sx")
+val refmap   = use("refmap.sx")
+val checkout = use("../worktree/checkout.sx")
+
+type RawSave = {
+    id: mut objid.Id
+    body: mut bytes.Bytes
+}
+
+type MatCtx = {
+    repo: layout.Repo
+    tx: mut ref txn.Txn
+    handles: list[ref store.Handle]
+    git: mut object.GitRepo
+    has_git: mut bool
+    trees: mut refmap.RefMap
+    blobs: mut refmap.RefMap
+    commits: mut refmap.RefMap
+    conflicts: mut refmap.RefMap
+    raw_saves: mut list[ref RawSave]
+    new_commits: mut usize
+    new_trees: mut usize
+    new_blobs: mut usize
+    changed: mut bool
+}
+
+type Mark = {
+    id: mut objid.Id
+    expanded: mut bool
+}
+
+fn copy_id(id: objid.Id) objid.Id = trust {
+    val out: ref u8 = @alloc(32) as ref u8
+    @memcpy(out as ref void, id.ptr as ref void, 32)
+    return objid.id(out)
+}
+
+fn free_id(id: objid.Id) void = trust {
+    if id.ptr != none {
+        val p: mut ref void = id.ptr as ref void
+        @free(p)
+    }
+}
+
+fn free_ids(ids: list[objid.Id]) void = trust {
+    for id in ids {
+        free_id(id)
+    }
+    @listfree(ids)
+}
+
+fn map_get(map: refmap.RefMap, id: objid.Id) option[objid.Id] = trust {
+    val got = refmap.get(map, bytes.bytes(id.ptr, 32))
+    match got {
+        some v => {
+            // Copy the value: growing the map later must not invalidate IDs
+            // already handed to tree entries, commits, or the view.
+            val out: ref u8 = @alloc(32) as ref u8
+            @memcpy(out as ref void, v.ptr as ref void, 32)
+            return some objid.id(out)
+        }
+        none => {
+            return none
+        }
+    }
+}
+
+fn map_put(map: mut refmap.RefMap, old_id: objid.Id, new_id: objid.Id) void = trust {
+    refmap.put(map, bytes.bytes(old_id.ptr, 32), bytes.bytes(new_id.ptr, 32))
+}
+
+fn mapped_commit(ctx: MatCtx, id: objid.Id) objid.Id = trust {
+    val got = map_get(ctx.commits, id)
+    if got is some mapped {
+        return mapped
+    }
+    return id
+}
+
+fn record_raw(ctx: mut MatCtx, old_id: objid.Id, new_id: objid.Id) void = trust {
+    val raw_opt = gitmap.load_raw(ctx.repo, old_id)
+    match raw_opt {
+        some body => {
+            val rs: mut ref RawSave = @alloc(@sizeof(RawSave)) as ref RawSave
+            rs.id = copy_id(new_id)
+            rs.body = body
+            @append(ctx.raw_saves, rs)
+        }
+        none => {
+        }
+    }
+}
+
+fn free_raw_saves(xs: list[ref RawSave]) void = trust {
+    for rs in xs {
+        if rs.body.ptr != none {
+            val bp: mut ref void = rs.body.ptr as ref void
+            @free(bp)
+        }
+        if rs.id.ptr != none {
+            val ip: mut ref void = rs.id.ptr as ref void
+            @free(ip)
+        }
+        val rp: mut ref void = rs as ref void
+        @free(rp)
+    }
+    @listfree(xs)
+}
+
+fn ordered_commits(
+    handles: list[ref store.Handle],
+    roots: list[objid.Id]
+) list[objid.Id] = trust {
+    val stack: mut list[ref Mark] = lists.new[ref Mark]()
+    for r in roots {
+        val m: mut ref Mark = @alloc(@sizeof(Mark)) as ref Mark
+        m.id = copy_id(r)
+        m.expanded = false
+        @append(stack, m)
+    }
+    val visited: mut idmap.IdSet = idmap.new(64)
+    val out: mut list[objid.Id] = lists.new[objid.Id]()
+    for @len(stack) > 0 {
+        val m: mut ref Mark = @remove(stack, @len(stack) - 1)
+        if idmap.contains(visited, bytes.bytes(m.id.ptr, 32)) {
+            free_id(m.id)
+            @free(m as ref void)
+            continue
+        }
+        if !m.expanded {
+            m.expanded = true
+            @append(stack, m)
+            val lc_opt = graph.load_commit(handles, m.id)
+            if lc_opt is some lc {
+                for p in lc.c.parents {
+                    if !idmap.contains(visited, bytes.bytes(p.ptr, 32)) {
+                        val pm: mut ref Mark = @alloc(@sizeof(Mark)) as ref Mark
+                        pm.id = copy_id(p)
+                        pm.expanded = false
+                        @append(stack, pm)
+                    }
+                }
+                graph.free_loaded(lc)
+            }
+        } else {
+            val _ = idmap.put(visited, bytes.bytes(m.id.ptr, 32))
+            @append(out, copy_id(m.id))
+            free_id(m.id)
+            @free(m as ref void)
+        }
+    }
+    idmap.free(visited)
+    @listfree(stack)
+    return out
+}
+
+fn materialize_blob(ctx: mut MatCtx, old_id: objid.Id) objid.Id = trust {
+    val existing = map_get(ctx.blobs, old_id)
+    if existing is some id {
+        return id
+    }
+    if !lazy.is_lazy(old_id) {
+        map_put(ctx.blobs, old_id, old_id)
+        return old_id
+    }
+    val data_opt = content.read_blob(ctx.handles, old_id, ctx.git, ctx.has_git)
+    val data: mut bytes.Bytes = bytes.empty()
+    match data_opt {
+        some d => {
+            data = d
+        }
+        none => {
+            return objid.id_none()
+        }
+    }
+    val built: ref blob.BlobBuild = blob.build(data.ptr, data.len)
+    val root: objid.Id = copy_id(blob.root_id(built))
+    val i: mut usize = 0
+    for i < @len(built.objects) {
+        val o = @get(built.objects, i)
+        if o is some obj {
+            val orf: mut ref raw.RawObject = obj
+            val oid: objid.Id = objid.id(orf.id)
+            val _ = txn.add_known(ctx.tx, orf.type_byte, oid, orf.body)
+            orf.body = bytes.empty()
+        }
+        i++
+    }
+    blob.free_build(built)
+    files.free_buffer(data)
+    map_put(ctx.blobs, old_id, root)
+    ctx.new_blobs++
+    ctx.changed = true
+    return root
+}
+
+/// Materialize one object. Kind 0 is a blob, 1 a tree, and 2 a conflict.
+fn materialize_node(
+    ctx: mut MatCtx,
+    old_id: objid.Id,
+    kind: u8,
+    depth: usize
+) objid.Id = trust {
+    if depth > 4096 {
+        return objid.id_none()
+    }
+    if kind == 0 {
+        return materialize_blob(ctx, old_id)
+    }
+    if kind == 1 {
+        val existing = map_get(ctx.trees, old_id)
+        if existing is some id {
+            return id
+        }
+        val body_opt = state.read_body(ctx.handles, old_id, types.TREE)
+        val body: mut bytes.Bytes = bytes.empty()
+        match body_opt {
+            some b => {
+                body = b
+            }
+            none => {
+                return objid.id_none()
+            }
+        }
+        val decoded = tree.decode(body)
+        val t: mut ref tree.Tree = @zeroed
+        match decoded {
+            ok v => {
+                t = v
+            }
+            err _ => {
+                files.free_buffer(body)
+                return objid.id_none()
+            }
+        }
+        val changed: mut bool = false
+        val ei: mut usize = 0
+        for ei < @len(t.entries) {
+            val eo = @get(t.entries, ei)
+            if eo is some e {
+                if e.kind == tree.KIND_FILE || e.kind == tree.KIND_EXECUTABLE
+                || e.kind == tree.KIND_SYMLINK {
+                    if lazy.is_lazy(e.target) {
+                        val mapped: objid.Id = materialize_node(
+                            ctx,
+                            e.target,
+                            0,
+                            depth + 1
+                        )
+                        if objid.Id.is_none(mapped) {
+                            tree.free_tree(t)
+                            files.free_buffer(body)
+                            return objid.id_none()
+                        }
+                        if !objid.Id.eql(mapped, e.target) {
+                            e.target = mapped
+                            changed = true
+                        }
+                    }
+                } elif e.kind == tree.KIND_SUBTREE {
+                    val mapped: objid.Id = materialize_node(
+                        ctx,
+                        e.target,
+                        1,
+                        depth + 1
+                    )
+                    if objid.Id.is_none(mapped) {
+                        tree.free_tree(t)
+                        files.free_buffer(body)
+                        return objid.id_none()
+                    }
+                    if !objid.Id.eql(mapped, e.target) {
+                        e.target = mapped
+                        changed = true
+                    }
+                } elif e.kind == tree.KIND_CONFLICT {
+                    val mapped: objid.Id = materialize_node(
+                        ctx,
+                        e.target,
+                        2,
+                        depth + 1
+                    )
+                    if objid.Id.is_none(mapped) {
+                        tree.free_tree(t)
+                        files.free_buffer(body)
+                        return objid.id_none()
+                    }
+                    if !objid.Id.eql(mapped, e.target) {
+                        e.target = mapped
+                        changed = true
+                    }
+                } elif e.kind == tree.KIND_SUBMODULE {
+                } else {
+                    tree.free_tree(t)
+                    files.free_buffer(body)
+                    return objid.id_none()
+                }
+            }
+            ei++
+        }
+        val result: mut objid.Id = objid.id_none()
+        if changed {
+            val encoded = tree.encode(t.entries)
+            match encoded {
+                ok new_body => {
+                    result = txn.add_object(ctx.tx, types.TREE, new_body)
+                    map_put(ctx.trees, old_id, result)
+                    ctx.new_trees++
+                    ctx.changed = true
+                    record_raw(ctx, old_id, result)
+                }
+                err _ => {
+                    tree.free_tree(t)
+                    files.free_buffer(body)
+                    return objid.id_none()
+                }
+            }
+        } else {
+            result = old_id
+            map_put(ctx.trees, old_id, old_id)
+        }
+        tree.free_tree(t)
+        files.free_buffer(body)
+        return result
+    }
+    if kind == 2 {
+        val existing = map_get(ctx.conflicts, old_id)
+        if existing is some id {
+            return id
+        }
+        val body_opt = state.read_body(ctx.handles, old_id, types.CONFLICT)
+        val body: mut bytes.Bytes = bytes.empty()
+        match body_opt {
+            some b => {
+                body = b
+            }
+            none => {
+                return objid.id_none()
+            }
+        }
+        val decoded = conflict.decode(body)
+        val c: mut ref conflict.Conflict = @zeroed
+        match decoded {
+            ok v => {
+                c = v
+            }
+            err _ => {
+                files.free_buffer(body)
+                return objid.id_none()
+            }
+        }
+        val changed: mut bool = false
+        val vi: mut usize = 0
+        for vi < @len(c.adds) {
+            val vo = @get(c.adds, vi)
+            if vo is some v {
+                if !objid.Id.is_none(v.target) {
+                    val target_kind: mut u8 = 0
+                    val skip: mut bool = false
+                    if v.kind == tree.KIND_SUBTREE {
+                        target_kind = 1
+                    } elif v.kind == tree.KIND_CONFLICT {
+                        target_kind = 2
+                    } elif v.kind == tree.KIND_SUBMODULE {
+                        skip = true
+                    }
+                    if !skip {
+                        val before: objid.Id = v.target
+                        val mapped: objid.Id = materialize_node(
+                            ctx,
+                            v.target,
+                            target_kind,
+                            depth + 1
+                        )
+                        if objid.Id.is_none(mapped) {
+                            conflict.free_conflict(c)
+                            files.free_buffer(body)
+                            return objid.id_none()
+                        }
+                        if !objid.Id.eql(before, mapped) {
+                            v.target = mapped
+                            changed = true
+                        }
+                    }
+                }
+            }
+            vi++
+        }
+        val ri: mut usize = 0
+        for ri < @len(c.removes) {
+            val ro = @get(c.removes, ri)
+            if ro is some v {
+                if !objid.Id.is_none(v.target) {
+                    val target_kind: mut u8 = 0
+                    val skip: mut bool = false
+                    if v.kind == tree.KIND_SUBTREE {
+                        target_kind = 1
+                    } elif v.kind == tree.KIND_CONFLICT {
+                        target_kind = 2
+                    } elif v.kind == tree.KIND_SUBMODULE {
+                        skip = true
+                    }
+                    if !skip {
+                        val before: objid.Id = v.target
+                        val mapped: objid.Id = materialize_node(
+                            ctx,
+                            v.target,
+                            target_kind,
+                            depth + 1
+                        )
+                        if objid.Id.is_none(mapped) {
+                            conflict.free_conflict(c)
+                            files.free_buffer(body)
+                            return objid.id_none()
+                        }
+                        if !objid.Id.eql(before, mapped) {
+                            v.target = mapped
+                            changed = true
+                        }
+                    }
+                }
+            }
+            ri++
+        }
+        val result: mut objid.Id = objid.id_none()
+        if changed {
+            val encoded: bytes.Bytes = conflict.encode(c.adds, c.removes)
+            result = txn.add_object(ctx.tx, types.CONFLICT, encoded)
+            map_put(ctx.conflicts, old_id, result)
+            ctx.changed = true
+        } else {
+            result = old_id
+            map_put(ctx.conflicts, old_id, old_id)
+        }
+        conflict.free_conflict(c)
+        files.free_buffer(body)
+        return result
+    }
+    return objid.id_none()
+}
+
+fn remap_table(old_map: oidmap.OidMap, mappings: refmap.RefMap) oidmap.OidMap = trust {
+    val out: mut oidmap.OidMap = oidmap.new(old_map.len + 16)
+    val i: mut usize = 0
+    for i < old_map.cap {
+        if oidmap.slot_used(old_map, i) {
+            val key: bytes.Bytes = oidmap.slot_oid(old_map, i)
+            val value: bytes.Bytes = oidmap.slot_value(old_map, i)
+            val mapped = refmap.get(mappings, value)
+            if mapped is some new_value {
+                oidmap.put(out, key, new_value)
+            } else {
+                oidmap.put(out, key, value)
+            }
+        }
+        i++
+    }
+    return out
+}
+
+fn free_maps(ctx: mut MatCtx) void = trust {
+    refmap.free(ctx.trees)
+    refmap.free(ctx.blobs)
+    refmap.free(ctx.commits)
+    refmap.free(ctx.conflicts)
+}
+
+pub fn run(repo: layout.Repo) i32 = trust {
+    val git_path = layout.git_dir(repo)
+    val git_opt = object.open(git_path)
+    val git_repo: mut object.GitRepo = @zeroed
+    val has_git: mut bool = false
+    match git_opt {
+        ok g => {
+            git_repo = g
+            has_git = true
+        }
+        err _ => {
+            files.free_path(git_path)
+        }
+    }
+
+    val commits_map_opt = gitmap.load_map(repo, str.from_cstr(c"commits"))
+    val trees_map_opt = gitmap.load_map(repo, str.from_cstr(c"trees"))
+    val blobs_map_opt = gitmap.load_map(repo, str.from_cstr(c"blobs"))
+    val commits_map: mut oidmap.OidMap = oidmap.new(64)
+    val trees_map: mut oidmap.OidMap = oidmap.new(64)
+    val blobs_map: mut oidmap.OidMap = oidmap.new(64)
+    val maps_ok: mut bool = true
+    match commits_map_opt {
+        ok m => {
+            oidmap.free(commits_map)
+            commits_map = m
+        }
+        err _ => {
+            maps_ok = false
+        }
+    }
+    match trees_map_opt {
+        ok m => {
+            oidmap.free(trees_map)
+            trees_map = m
+        }
+        err _ => {
+            maps_ok = false
+        }
+    }
+    match blobs_map_opt {
+        ok m => {
+            oidmap.free(blobs_map)
+            blobs_map = m
+        }
+        err _ => {
+            maps_ok = false
+        }
+    }
+    if !maps_ok {
+        msg.error_prefix()
+        stdio.eprint("corrupt git mapping table\n", {})
+        oidmap.free(commits_map)
+        oidmap.free(trees_map)
+        oidmap.free(blobs_map)
+        if has_git {
+            object.free(git_repo)
+        }
+        return 1
+    }
+
+    val tx_opt = txn.begin(repo)
+    val tx: mut ref txn.Txn = none
+    match tx_opt {
+        some t => {
+            tx = t
+        }
+        none => {
+            msg.error_prefix()
+            stdio.eprint("cannot load repository state\n", {})
+            oidmap.free(commits_map)
+            oidmap.free(trees_map)
+            oidmap.free(blobs_map)
+            if has_git {
+                object.free(git_repo)
+            }
+            return 1
+        }
+    }
+    val handles: list[ref store.Handle] = txn.handles(tx)
+    val ctx: mut MatCtx = MatCtx{
+        repo: repo,
+        tx: tx,
+        handles: handles,
+        git: git_repo,
+        has_git: has_git,
+        trees: refmap.new(64),
+        blobs: refmap.new(64),
+        commits: refmap.new(64),
+        conflicts: refmap.new(64),
+        raw_saves: lists.new[ref RawSave](),
+        new_commits: 0,
+        new_trees: 0,
+        new_blobs: 0,
+        changed: false
+    }
+
+    val roots: list[objid.Id] = graph.roots(tx.view)
+    val ordered: list[objid.Id] = ordered_commits(handles, roots)
+    free_ids(roots)
+
+    val failed: mut bool = false
+    for old_id in ordered {
+        val body_opt = state.read_body(handles, old_id, types.COMMIT)
+        val body: mut bytes.Bytes = bytes.empty()
+        match body_opt {
+            some b => {
+                body = b
+            }
+            none => {
+                failed = true
+            }
+        }
+        if failed {
+            break
+        }
+        val decoded = commit.decode(body)
+        val c: mut ref commit.Commit = @zeroed
+        match decoded {
+            ok v => {
+                c = v
+            }
+            err _ => {
+                failed = true
+            }
+        }
+        if failed {
+            files.free_buffer(body)
+            break
+        }
+        val new_root: objid.Id = materialize_node(ctx, c.root_tree, 1, 0)
+        if objid.Id.is_none(new_root) {
+            failed = true
+            commit.free_commit(c)
+            files.free_buffer(body)
+            break
+        }
+        val new_parents: mut list[objid.Id] = lists.new[objid.Id]()
+        val changed: mut bool = !objid.Id.eql(new_root, c.root_tree)
+        for p in c.parents {
+            val mapped = map_get(ctx.commits, p)
+            if mapped is some m {
+                @append(new_parents, m)
+                if !objid.Id.eql(m, p) {
+                    changed = true
+                }
+            } else {
+                failed = true
+                break
+            }
+        }
+        if failed {
+            @listfree(new_parents)
+            commit.free_commit(c)
+            files.free_buffer(body)
+            break
+        }
+        if !changed {
+            map_put(ctx.commits, old_id, old_id)
+            @listfree(new_parents)
+            commit.free_commit(c)
+            files.free_buffer(body)
+            continue
+        }
+        @listfree(c.parents)
+        c.parents = new_parents
+        c.root_tree = new_root
+        val new_body: bytes.Bytes = commit.encode(c)
+        val new_id: objid.Id = txn.add_object(tx, types.COMMIT, new_body)
+        map_put(ctx.commits, old_id, new_id)
+        ctx.new_commits++
+        ctx.changed = true
+        record_raw(ctx, old_id, new_id)
+        commit.free_commit(c)
+        files.free_buffer(body)
+    }
+
+    if failed {
+        msg.error_prefix()
+        stdio.eprint("git materialize failed (missing or corrupt object)\n", {})
+        free_ids(ordered)
+        free_raw_saves(ctx.raw_saves)
+        free_maps(ctx)
+        txn.abort(tx)
+        oidmap.free(commits_map)
+        oidmap.free(trees_map)
+        oidmap.free(blobs_map)
+        if has_git {
+            object.free(git_repo)
+        }
+        return 1
+    }
+
+    if !ctx.changed {
+        msg.info_prefix()
+        stdio.print("already materialized\n", {})
+        free_ids(ordered)
+        free_raw_saves(ctx.raw_saves)
+        free_maps(ctx)
+        txn.abort(tx)
+        oidmap.free(commits_map)
+        oidmap.free(trees_map)
+        oidmap.free(blobs_map)
+        if has_git {
+            object.free(git_repo)
+        }
+        return 0
+    }
+
+    val v: mut ref view.View = tx.view
+    val new_heads: mut list[objid.Id] = lists.new[objid.Id]()
+    for h in v.heads {
+        @append(new_heads, mapped_commit(ctx, h))
+    }
+    @listfree(v.heads)
+    v.heads = new_heads
+    val bi: mut usize = 0
+    for bi < @len(v.bookmarks) {
+        val bo = @get(v.bookmarks, bi)
+        if bo is some bm {
+            val i: mut usize = 0
+            for i < @len(bm.targets.adds) {
+                val o = @get(bm.targets.adds, i)
+                if o is some id {
+                    @set(bm.targets.adds, i, mapped_commit(ctx, id))
+                }
+                i++
+            }
+            val j: mut usize = 0
+            for j < @len(bm.targets.removes) {
+                val o = @get(bm.targets.removes, j)
+                if o is some id {
+                    @set(bm.targets.removes, j, mapped_commit(ctx, id))
+                }
+                j++
+            }
+        }
+        bi++
+    }
+    val ti: mut usize = 0
+    for ti < @len(v.tags) {
+        val to = @get(v.tags, ti)
+        if to is some t {
+            t.target = mapped_commit(ctx, t.target)
+        }
+        ti++
+    }
+    val ri: mut usize = 0
+    for ri < @len(v.remote_refs) {
+        val ro = @get(v.remote_refs, ri)
+        if ro is some rr {
+            rr.target = mapped_commit(ctx, rr.target)
+        }
+        ri++
+    }
+    val wi: mut usize = 0
+    for wi < @len(v.working_copies) {
+        val wo = @get(v.working_copies, wi)
+        if wo is some w {
+            w.target = mapped_commit(ctx, w.target)
+        }
+        wi++
+    }
+
+    val status: i32 = txn.finish(tx, bytes.bytes(c"git materialize", 15))
+    if status != 0 {
+        free_ids(ordered)
+        free_raw_saves(ctx.raw_saves)
+        free_maps(ctx)
+        oidmap.free(commits_map)
+        oidmap.free(trees_map)
+        oidmap.free(blobs_map)
+        if has_git {
+            object.free(git_repo)
+        }
+        return status
+    }
+
+    for rs in ctx.raw_saves {
+        val _ = gitmap.save_raw(repo, rs.id, rs.body)
+    }
+    free_raw_saves(ctx.raw_saves)
+
+    val new_commits_map: oidmap.OidMap = remap_table(commits_map, ctx.commits)
+    oidmap.free(commits_map)
+    commits_map = new_commits_map
+    val new_trees_map: oidmap.OidMap = remap_table(trees_map, ctx.trees)
+    oidmap.free(trees_map)
+    trees_map = new_trees_map
+    val new_blobs_map: oidmap.OidMap = remap_table(blobs_map, ctx.blobs)
+    oidmap.free(blobs_map)
+    blobs_map = new_blobs_map
+    if !gitmap.save_map(repo, str.from_cstr(c"commits"), commits_map)
+    || !gitmap.save_map(repo, str.from_cstr(c"trees"), trees_map)
+    || !gitmap.save_map(repo, str.from_cstr(c"blobs"), blobs_map) {
+        msg.error_prefix()
+        stdio.eprint("failed to write git mapping tables\n", {})
+    }
+    checkout.clear_stat_cache(repo)
+    msg.info_prefix()
+    stdio.print(
+        "materialized {d} commits, {d} trees, {d} blobs\n",
+        {ctx.new_commits, ctx.new_trees, ctx.new_blobs}
+    )
+
+    free_ids(ordered)
+    free_maps(ctx)
+    oidmap.free(commits_map)
+    oidmap.free(trees_map)
+    oidmap.free(blobs_map)
+    if has_git {
+        object.free(git_repo)
+    }
+    return 0
+}

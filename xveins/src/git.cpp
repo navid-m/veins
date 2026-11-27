@@ -229,6 +229,182 @@ std::optional<Id> exportable_target(Store &store, const Id &start) {
   return std::nullopt;
 }
 
+struct MaterializeCtx {
+  const fs::path &root;
+  Store &store;
+  Writer &writer;
+  std::map<Id, Id> trees;
+  std::map<Id, Id> blobs;
+  std::map<Id, Id> commits;
+  std::map<Id, Id> conflicts;
+  std::vector<std::pair<Id, std::vector<std::uint8_t>>> raw_saves;
+  std::size_t new_commits = 0;
+  std::size_t new_trees = 0;
+  std::size_t new_blobs = 0;
+  bool changed = false;
+};
+
+std::optional<Id> materialize_blob(MaterializeCtx &ctx, const Id &old_id) {
+  auto existing = ctx.blobs.find(old_id);
+  if (existing != ctx.blobs.end())
+    return existing->second;
+  const auto oid = git::lazy_blob_oid(old_id);
+  if (!oid) {
+    ctx.blobs[old_id] = old_id;
+    return old_id;
+  }
+  auto data = git_read_lazy_blob(ctx.root, old_id);
+  if (!data)
+    return std::nullopt;
+  BlobBuild build = build_blob(bytes_of(*data));
+  if (build.root == Id{})
+    return std::nullopt;
+  for (auto &object : build.objects) {
+    const Id id = object.id ? *object.id
+                            : object_id(object.type, bytes_of(object.body));
+    (void)ctx.writer.add_known(object.type, id, std::move(object.body));
+  }
+  ctx.blobs[old_id] = build.root;
+  ++ctx.new_blobs;
+  ctx.changed = true;
+  return build.root;
+}
+
+std::optional<Id> materialize_tree(MaterializeCtx &ctx, const Id &old_id,
+                                   std::size_t depth);
+
+std::optional<Id> materialize_conflict(MaterializeCtx &ctx, const Id &old_id,
+                                       std::size_t depth) {
+  if (depth > 4096)
+    return std::nullopt;
+  auto existing = ctx.conflicts.find(old_id);
+  if (existing != ctx.conflicts.end())
+    return existing->second;
+  auto body = ctx.store.read_body(old_id, TYPE_CONFLICT);
+  if (!body)
+    return std::nullopt;
+  auto conflict = decode_conflict(bytes_of(*body));
+  if (!conflict)
+    return std::nullopt;
+  bool changed = false;
+  auto rewire = [&](ConflictValue &value) -> bool {
+    if (!value.target)
+      return true;
+    if (value.kind == KIND_FILE || value.kind == KIND_EXECUTABLE ||
+        value.kind == KIND_SYMLINK) {
+      if (!is_lazy_blob(*value.target))
+        return true;
+      auto mapped = materialize_blob(ctx, *value.target);
+      if (!mapped)
+        return false;
+      if (std::memcmp(mapped->data(), value.target->data(), ID_LEN) != 0) {
+        value.target = *mapped;
+        changed = true;
+      }
+      return true;
+    }
+    if (value.kind == KIND_SUBTREE) {
+      auto mapped = materialize_tree(ctx, *value.target, depth + 1);
+      if (!mapped)
+        return false;
+      if (std::memcmp(mapped->data(), value.target->data(), ID_LEN) != 0) {
+        value.target = *mapped;
+        changed = true;
+      }
+      return true;
+    }
+    if (value.kind == KIND_CONFLICT) {
+      auto mapped = materialize_conflict(ctx, *value.target, depth + 1);
+      if (!mapped)
+        return false;
+      if (std::memcmp(mapped->data(), value.target->data(), ID_LEN) != 0) {
+        value.target = *mapped;
+        changed = true;
+      }
+      return true;
+    }
+    return true;
+  };
+  for (auto &value : conflict->adds) {
+    if (!rewire(value))
+      return std::nullopt;
+  }
+  for (auto &value : conflict->removes) {
+    if (!rewire(value))
+      return std::nullopt;
+  }
+  if (!changed) {
+    ctx.conflicts[old_id] = old_id;
+    return old_id;
+  }
+  const Id new_id =
+      ctx.writer.add(TYPE_CONFLICT, encode_conflict(*conflict));
+  ctx.conflicts[old_id] = new_id;
+  ctx.changed = true;
+  return new_id;
+}
+
+std::optional<Id> materialize_tree(MaterializeCtx &ctx, const Id &old_id,
+                                   std::size_t depth) {
+  if (depth > 4096)
+    return std::nullopt;
+  auto existing = ctx.trees.find(old_id);
+  if (existing != ctx.trees.end())
+    return existing->second;
+  auto body = ctx.store.read_body(old_id, TYPE_TREE);
+  if (!body)
+    return std::nullopt;
+  auto tree = decode_tree(bytes_of(*body));
+  if (!tree)
+    return std::nullopt;
+  bool changed = false;
+  std::vector<TreeEntry> entries = tree->entries;
+  for (auto &entry : entries) {
+    std::optional<Id> mapped;
+    if (entry.kind == KIND_FILE || entry.kind == KIND_EXECUTABLE ||
+        entry.kind == KIND_SYMLINK) {
+      if (!is_lazy_blob(entry.target))
+        continue;
+      mapped = materialize_blob(ctx, entry.target);
+    } else if (entry.kind == KIND_SUBTREE) {
+      mapped = materialize_tree(ctx, entry.target, depth + 1);
+    } else if (entry.kind == KIND_CONFLICT) {
+      mapped = materialize_conflict(ctx, entry.target, depth + 1);
+    } else if (entry.kind == KIND_SUBMODULE) {
+      continue;
+    } else {
+      return std::nullopt;
+    }
+    if (!mapped)
+      return std::nullopt;
+    if (std::memcmp(mapped->data(), entry.target.data(), ID_LEN) != 0) {
+      entry.target = *mapped;
+      changed = true;
+    }
+  }
+  if (!changed) {
+    ctx.trees[old_id] = old_id;
+    return old_id;
+  }
+  auto new_body = encode_tree(entries);
+  if (!new_body)
+    return std::nullopt;
+  const Id new_id = ctx.writer.add(TYPE_TREE, *new_body);
+  ctx.trees[old_id] = new_id;
+  ++ctx.new_trees;
+  ctx.changed = true;
+  if (auto raw = git::load_raw(ctx.root, old_id))
+    ctx.raw_saves.emplace_back(new_id, std::move(*raw));
+  return new_id;
+}
+
+std::map<Id, git::Oid> reverse_git_map(const git::IdMap &map) {
+  std::map<Id, git::Oid> out;
+  for (const auto &item : map.items)
+    out[item.second] = item.first;
+  return out;
+}
+
 std::string shell_quote(std::string_view value) {
   std::string out;
   out.push_back('\'');
@@ -801,6 +977,155 @@ int git_import(const fs::path &root) {
   return 0;
 }
 
+int git_materialize(const fs::path &root) {
+  git::IdMap commits_map;
+  git::IdMap trees_map;
+  git::IdMap blobs_map;
+  if (!git::load_map(root, "commits", commits_map) ||
+      !git::load_map(root, "trees", trees_map) ||
+      !git::load_map(root, "blobs", blobs_map)) {
+    error_prefix();
+    std::cout << "corrupt git mapping table\n";
+    return 1;
+  }
+  const auto reverse_commits = reverse_git_map(commits_map);
+  const auto reverse_trees = reverse_git_map(trees_map);
+
+  Store store = Store::open_all(root);
+  auto view = current_view(root, store);
+  if (!view) {
+    error_prefix();
+    std::cout << "no operation state\n";
+    return 1;
+  }
+  auto tx = Txn::begin(root, store);
+  if (!tx) {
+    error_prefix();
+    std::cout << "cannot load repository state\n";
+    return 1;
+  }
+  MaterializeCtx ctx{root, store, tx->writer(), {}, {}, {}, {}, {}, 0, 0, 0,
+                     false};
+  const auto roots = view_roots(*view);
+  const auto ordered = ordered_commits(store, roots);
+  for (const auto &old_id : ordered) {
+    auto body = store.read_body(old_id, TYPE_COMMIT);
+    if (!body)
+      break;
+    auto commit = decode_commit(bytes_of(*body));
+    if (!commit)
+      break;
+    auto mapped_root = materialize_tree(ctx, commit->root_tree, 0);
+    if (!mapped_root)
+      break;
+    bool changed =
+        std::memcmp(mapped_root->data(), commit->root_tree.data(), ID_LEN) != 0;
+    std::vector<Id> parents;
+    parents.reserve(commit->parents.size());
+    bool parents_ok = true;
+    for (const auto &parent : commit->parents) {
+      auto it = ctx.commits.find(parent);
+      if (it == ctx.commits.end()) {
+        parents_ok = false;
+        break;
+      }
+      parents.push_back(it->second);
+      if (std::memcmp(it->second.data(), parent.data(), ID_LEN) != 0)
+        changed = true;
+    }
+    if (!parents_ok)
+      break;
+    if (!changed) {
+      ctx.commits[old_id] = old_id;
+      continue;
+    }
+    commit->root_tree = *mapped_root;
+    commit->parents = std::move(parents);
+    const Id new_id = ctx.writer.add(TYPE_COMMIT, encode_commit(*commit));
+    ctx.commits[old_id] = new_id;
+    ++ctx.new_commits;
+    ctx.changed = true;
+    if (auto raw = git::load_raw(root, old_id))
+      ctx.raw_saves.emplace_back(new_id, std::move(*raw));
+  }
+  if (ctx.commits.size() != ordered.size()) {
+    error_prefix();
+    std::cout << "git materialize failed (missing or corrupt object)\n";
+    return 1;
+  }
+
+  View &updated = tx->view();
+  auto remap = [&](const Id &id) -> Id {
+    auto it = ctx.commits.find(id);
+    return it == ctx.commits.end() ? id : it->second;
+  };
+  for (auto &head : updated.heads)
+    head = remap(head);
+  for (auto &bookmark : updated.bookmarks) {
+    for (auto &target : bookmark.targets.adds) {
+      if (target)
+        target = remap(*target);
+    }
+    for (auto &target : bookmark.targets.removes) {
+      if (target)
+        target = remap(*target);
+    }
+  }
+  for (auto &tag : updated.tags)
+    tag.target = remap(tag.target);
+  for (auto &ref : updated.remote_refs)
+    ref.target = remap(ref.target);
+  for (auto &workspace : updated.working_copies)
+    workspace.target = remap(workspace.target);
+  sort_ids(updated.heads);
+
+  if (!ctx.changed) {
+    info_prefix();
+    std::cout << "already materialized\n";
+    return 0;
+  }
+  auto status = tx->finish("git materialize");
+  if (!status) {
+    error_prefix();
+    std::cout << "failed to write object pack\n";
+    return 1;
+  }
+  for (const auto &raw : ctx.raw_saves)
+    (void)git::save_raw(root, raw.first,
+                        Bytes(raw.second.data(), raw.second.size()));
+  for (const auto &item : ctx.commits) {
+    if (std::memcmp(item.first.data(), item.second.data(), ID_LEN) == 0)
+      continue;
+    auto it = reverse_commits.find(item.first);
+    if (it != reverse_commits.end())
+      commits_map.put(it->second, item.second);
+  }
+  for (const auto &item : ctx.trees) {
+    if (std::memcmp(item.first.data(), item.second.data(), ID_LEN) == 0)
+      continue;
+    auto it = reverse_trees.find(item.first);
+    if (it != reverse_trees.end())
+      trees_map.put(it->second, item.second);
+  }
+  for (const auto &item : ctx.blobs) {
+    if (std::memcmp(item.first.data(), item.second.data(), ID_LEN) == 0)
+      continue;
+    if (auto oid = git::lazy_blob_oid(item.first))
+      blobs_map.put(*oid, item.second);
+  }
+  if (!git::save_map(root, "commits", commits_map) ||
+      !git::save_map(root, "trees", trees_map) ||
+      !git::save_map(root, "blobs", blobs_map)) {
+    error_prefix();
+    std::cout << "failed to write git mapping tables\n";
+  }
+  clear_stat_cache(root);
+  info_prefix();
+  std::cout << "materialized " << ctx.new_commits << " commits, "
+            << ctx.new_trees << " trees, " << ctx.new_blobs << " blobs\n";
+  return 0;
+}
+
 int git_export(const fs::path &root) {
   if (!git::ensure_mirror(root)) {
     error_prefix();
@@ -1042,6 +1367,26 @@ int git_export_cli(const std::vector<std::string> &args) {
   return git_export(*root);
 }
 
+int git_materialize_cli(const std::vector<std::string> &args) {
+  std::string repo_path = ".";
+  for (std::size_t i = 3; i < args.size(); ++i) {
+    const std::string &arg = args[i];
+    if (!arg.empty() && arg.front() == '-') {
+      error_prefix();
+      std::cout << "unknown flag: " << arg << "\n";
+      return 1;
+    }
+    repo_path = arg;
+  }
+  const auto root = discover_repo(path_from_bytes(repo_path));
+  if (!root) {
+    error_prefix();
+    std::cout << "not a veins repository: " << repo_path << "\n";
+    return 1;
+  }
+  return git_materialize(*root);
+}
+
 int git_fetch_cli(const std::vector<std::string> &args) {
   std::string remote = "origin";
   std::string repo_path = ".";
@@ -1159,7 +1504,8 @@ int git_remote_cli(const std::vector<std::string> &args) {
 int git_cli_run(const std::vector<std::string> &args) {
   if (args.size() < 3) {
     error_prefix();
-    std::cout << "expected a git subcommand (import)\n";
+    std::cout << "expected a git subcommand (import, export, materialize, "
+                 "fetch, push, remote)\n";
     return 1;
   }
   const std::string &sub = args[2];
@@ -1167,6 +1513,8 @@ int git_cli_run(const std::vector<std::string> &args) {
     return git_import_cli(args);
   if (sub == "export")
     return git_export_cli(args);
+  if (sub == "materialize")
+    return git_materialize_cli(args);
   if (sub == "fetch")
     return git_fetch_cli(args);
   if (sub == "push")

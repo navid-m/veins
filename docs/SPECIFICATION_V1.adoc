@@ -727,6 +727,8 @@ Reading a lazy blob reads the corresponding git object from the mirror. `vn chec
 
 Lazy IDs are deterministic for a given git blob. The `blobs` mapping table records them so that a later materialization pass can replace lazy references with canonical chunked veins blobs. Materialization is a separate operation and will rewrite the affected tree, commit, and view IDs. Deleting `.veins/git` while lazy references remain makes those blobs unavailable.
 
+`vn git materialize [path]` performs this pass. It reads every lazy blob reachable from the current view, chunks and stores it canonically, rewrites affected trees and conflict values, rewrites commits parents-first while preserving change IDs and metadata, updates view refs, and records one operation. Objects with no lazy descendants keep their existing IDs. The `commits`, `trees`, and `blobs` mapping tables are updated to the new veins IDs. If no lazy references remain, the command reports `already materialized` and creates no operation.
+
 Lazy import is an importer fast path. Repositories created by a native veins clone use canonical chunked blobs and do not depend on a git mirror.
 
 === Export (veins to git)
@@ -1093,7 +1095,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
 | `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers.
 | `vn fetch`, `vn push` | Native protocol.
-| `vn git import [-source:<gitdir>] [path]`, `vn git export`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
+| `vn git import [-source:<gitdir>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
 | `vn serve -stdio <repo>`, `vn serve -listen <addr:port> -root <dir> ...` | Run the native server over stdio or TLS.
 | `vn key generate\|list\|show\|import` | Manage client keys.
 | `vn access add\|list\|remove\|anonymous` | Manage a served repository's access file (server side, local only).

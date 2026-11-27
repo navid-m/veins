@@ -2233,6 +2233,9 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <p>Lazy IDs are deterministic for a given git blob. The <code>blobs</code> mapping table records them so that a later materialization pass can replace lazy references with canonical chunked veins blobs. Materialization is a separate operation and will rewrite the affected tree, commit, and view IDs. Deleting <code>.veins/git</code> while lazy references remain makes those blobs unavailable.</p>
 </div>
 <div class="paragraph">
+<p><code>vn git materialize [path]</code> performs this pass. It reads every lazy blob reachable from the current view, chunks and stores it canonically, rewrites affected trees and conflict values, rewrites commits parents-first while preserving change IDs and metadata, updates view refs, and records one operation. Objects with no lazy descendants keep their existing IDs. The <code>commits</code>, <code>trees</code>, and <code>blobs</code> mapping tables are updated to the new veins IDs. If no lazy references remain, the command reports <code>already materialized</code> and creates no operation.</p>
+</div>
+<div class="paragraph">
 <p>Lazy import is an importer fast path. Repositories created by a native veins clone use canonical chunked blobs and do not depend on a git mirror.</p>
 </div>
 </div>
@@ -3111,7 +3114,7 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Native protocol.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn git import [-source:&lt;gitdir&gt;] [path]</code>, <code>vn git export</code>, <code>vn git fetch</code>, <code>vn git push</code>, <code>vn git remote</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn git import [-source:&lt;gitdir&gt;] [path]</code>, <code>vn git export</code>, <code>vn git materialize [path]</code>, <code>vn git fetch</code>, <code>vn git push</code>, <code>vn git remote</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Git bridge.</p></td>
 </tr>
 <tr>

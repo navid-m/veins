@@ -11,6 +11,7 @@ namespace vn {
 
 int git_import(const fs::path &root);
 int git_export(const fs::path &root);
+int git_materialize(const fs::path &root);
 int git_fetch(const fs::path &root, std::string_view remote);
 int git_push(const fs::path &root, std::string_view remote,
              std::string_view bookmark);

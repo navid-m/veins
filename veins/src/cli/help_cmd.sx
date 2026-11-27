@@ -94,6 +94,7 @@ fn show_git() void = trust {
     stdio.puts("  import [-source:<gitdir>] [path]")
     stdio.puts("                            import reachable git commits and refs")
     stdio.puts("  export [path]             export commits into the git mirror")
+    stdio.puts("  materialize [path]        replace lazy git blobs with stored blobs")
     stdio.puts("  fetch [<remote>] [path]   git fetch into the mirror, then import")
     stdio.puts("  push [<remote>] <bookmark> [path]")
     stdio.puts("                            export and git push a bookmark")
@@ -377,6 +378,14 @@ fn show_git_export() void = trust {
     stdio.puts("export commits reachable from bookmarks and tags into .veins/git")
 }
 
+fn show_git_materialize() void = trust {
+    stdio.puts("usage: vn git materialize [path]")
+    stdio.puts("")
+    stdio.puts("replace lazy git-backed blobs with canonical stored blobs")
+    stdio.puts("")
+    stdio.puts("rewrites affected trees, commits, and refs and records one operation")
+}
+
 fn show_help() void = trust {
     stdio.puts("usage: vn help [command]")
     stdio.puts("")
@@ -601,6 +610,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                 }
                 if cmd_is(sub, c"export", 6) {
                     show_git_export()
+                    return 0
+                }
+                if cmd_is(sub, c"materialize", 11) {
+                    show_git_materialize()
                     return 0
                 }
                 if cmd_is(sub, c"fetch", 5) {
