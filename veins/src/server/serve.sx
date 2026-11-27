@@ -514,7 +514,10 @@ fn handle_auth(s: mut ref Session, f: wire.Frame) bool = trust {
                 wire.ERR_AUTH_FAILED,
                 bytes.bytes(c"authentication failed", 21)
             )
-            return false
+            if s.failed_auth >= 3 {
+                s.closing = true
+            }
+            return true
         }
     }
     val role: mut u8 = 255
@@ -547,7 +550,7 @@ fn handle_auth(s: mut ref Session, f: wire.Frame) bool = trust {
         if s.failed_auth >= 3 {
             s.closing = true
         }
-        return false
+        return true
     }
     val fp_opt = ed.fingerprint_bytes(a.public_key)
     val fp: mut bytes.Bytes = bytes.empty()

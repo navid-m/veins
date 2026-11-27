@@ -338,7 +338,9 @@ bool handle_auth(Session &session, const wire::Frame &frame) {
     ++session.failed_auth;
     wire::write_error(session.stream, frame.request_id, wire::ERR_AUTH_FAILED,
                       "authentication failed");
-    return false;
+    if (session.failed_auth >= 3)
+      session.closing = true;
+    return true;
   }
   PublicKey public_key{};
   const bool key_well_formed = auth->public_key.size() == public_key.size();
@@ -362,7 +364,7 @@ bool handle_auth(Session &session, const wire::Frame &frame) {
                       "authentication failed");
     if (session.failed_auth >= 3)
       session.closing = true;
-    return false;
+    return true;
   }
 
   session.authed = true;
