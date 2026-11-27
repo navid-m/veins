@@ -118,15 +118,11 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     if explicit_key.ptr != none {
         key = explicit_key
     } else {
-        match key_name {
-            some k => {
-                if credentials.local_key_exists(k) {
-                    key = k
-                } else {
-                    bytes.free_owned(k)
-                }
-            }
-            none => {
+        if key_name is some k {
+            if credentials.local_key_exists(k) {
+                key = k
+            } else {
+                bytes.free_owned(k)
             }
         }
         if key.ptr == none {
