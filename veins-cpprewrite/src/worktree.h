@@ -1,0 +1,18 @@
+#pragma once
+
+#include "store.h"
+
+#include <optional>
+#include <string>
+
+namespace vn {
+
+int snapshot_run(const fs::path &root);
+int snapshot_run(const fs::path &root, Store &store);
+
+int checkout_run(const fs::path &root, std::string_view rev);
+int checkout_materialize_commit(const fs::path &root, Store &store,
+                                std::optional<Id> old_root, const Id &new_root);
+void clear_stat_cache(const fs::path &root);
+
+} // namespace vn
