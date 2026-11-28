@@ -3,6 +3,7 @@
 #include "cli/cli.h"
 #include "core/common.h"
 #include "store/store.h"
+#include "version/version.h"
 
 #include <algorithm>
 #include <array>
@@ -381,16 +382,19 @@ void core_init_version_help(test::Context& t) {
     t.expect(fs::exists(f.repo / ".veins" / "format"));
     t.expect(fs::is_directory(f.repo / ".veins" / "op-heads"));
     const std::string version = f.vn({"version"}).out;
-    t.expect_contains(version, "veins v");
+    t.expect_contains(version, "veins v" + std::string(vn_version()));
     t.expect_contains(version, "(store v" + std::to_string(STORE_VERSION) + ")");
-#if defined(VN_COMMIT)
-    if (std::string_view(VN_COMMIT).size() > 0)
-        t.expect_contains(version, VN_COMMIT);
-#endif
+    t.expect_eq(f.vn({"-v"}).out, version);
+    t.expect_eq(f.vn({"-version"}).out, version);
+    const std::string commit = vn_commit();
+    if (!commit.empty())
+        t.expect_contains(version, commit);
     const std::string help_text = f.vn({"help"}).out;
-    t.expect_contains(help_text, "subcommands:");
+    t.expect_contains(help_text, "commands:");
+    t.expect_contains(help_text, "attr");
     t.expect_contains(f.vn({"help", "log"}).out, "vn log");
     t.expect_contains(f.vn({"help", "go"}).out, "aliases: commit");
+    t.expect_contains(f.vn({"help", "attr"}).out, "vn attr rm");
 }
 
 void core_outside_repository(test::Context& t) {
@@ -729,6 +733,76 @@ void worktree_attributes_command(test::Context& t) {
 
     VnFixture outside;
     outside.failed({"attr", "gen", "*.c"}, "not a veins repository");
+}
+
+void worktree_attributes_command_edges(test::Context& t) {
+    VnFixture f;
+    f.init();
+
+    t.expect_eq(f.vn({"attr", "ls"}).out, "");
+    t.expect_contains(f.vn({"attr", "rm", "gen", "*.c"}).out, "no matching attribute rules");
+    t.expect(!f.exists(".vnattribs"));
+
+    f.write(".vnattribs", "# leading comment\r\n\r\n*.c gen\r\n*.c txt\r\n*.cmd txt eol:crlf\r\n");
+    t.expect_eq(f.vn({"attr", "ls"}).out, "*.c gen\n*.c txt\n*.cmd txt eol:crlf\n");
+    f.vn({"attr", "bin", "*.c"});
+    t.expect_eq(f.read(".vnattribs"),
+                "# leading comment\r\n\r\n*.c gen\r\n*.c bin\r\n*.cmd txt eol:crlf\r\n");
+    f.vn({"attr", "rm", "gen", "*.c"});
+    t.expect_eq(f.read(".vnattribs"), "# leading comment\r\n\r\n*.c bin\r\n*.cmd txt eol:crlf\r\n");
+    f.vn({"attr", "rm", "bin", "*.c"});
+    t.expect_eq(f.read(".vnattribs"), "# leading comment\r\n\r\n*.cmd txt eol:crlf\r\n");
+
+    f.write(".vnattribs", "*.c future eol:cr -gen\n*.d -bin\n*.e -txt\n*.f txt -eol\n");
+    f.vn({"attr", "txt", "*.c"});
+    t.expect_eq(f.read(".vnattribs"),
+                "*.c future eol:cr -gen txt\n*.d -bin\n*.e -txt\n*.f txt -eol\n");
+    f.vn({"attr", "gen", "*.c"});
+    t.expect_eq(f.read(".vnattribs"),
+                "*.c future eol:cr txt gen\n*.d -bin\n*.e -txt\n*.f txt -eol\n");
+    f.vn({"attr", "crlf", "*.c"});
+    t.expect_eq(f.read(".vnattribs"),
+                "*.c future txt gen eol:crlf\n*.d -bin\n*.e -txt\n*.f txt -eol\n");
+    f.vn({"attr", "rm", "bin", "*.d"});
+    f.vn({"attr", "rm", "txt", "*.e"});
+    f.vn({"attr", "lf", "*.f"});
+    t.expect_eq(f.read(".vnattribs"), "*.c future txt gen eol:crlf\n*.f txt eol:lf\n");
+
+    f.write(".vnattribs", "*.c txt");
+    f.vn({"attr", "gen", "*.c"});
+    t.expect_eq(f.read(".vnattribs"), "*.c txt gen\n");
+    f.write(".vnattribs", "*.tmp gen");
+    f.vn({"attr", "gen", "*.new"});
+    t.expect_eq(f.read(".vnattribs"), "*.tmp gen\n*.new gen\n");
+
+    f.write(".vnattribs", "*.c txt\n");
+    const std::string unchanged = f.read(".vnattribs");
+    t.expect_contains(f.vn({"attr", "rm", "gen", "*.c"}).out, "no matching attribute rules");
+    t.expect_eq(f.read(".vnattribs"), unchanged);
+    t.expect_eq(f.vn({"attr", "ls", "--"}).out, "*.c txt\n");
+
+    f.failed({"attr", "gen", "bad pattern"}, "not a valid attribute pattern");
+    f.failed({"attr", "gen", "#comment"}, "not a valid attribute pattern");
+    f.failed({"attr", "gen", ""}, "not a valid attribute pattern");
+    t.expect_eq(f.read(".vnattribs"), unchanged);
+
+    f.failed({"attr"}, "requires a subcommand");
+    f.failed({"attr", "gen"}, "requires at least one glob");
+    f.failed({"attr", "rm"}, "usage: vn attr rm");
+    f.failed({"attr", "rm", "gen"}, "usage: vn attr rm");
+    f.failed({"attr", "wat", "*.c"}, "unknown attr subcommand");
+    f.failed({"attr", "rm", "eol", "*.c"}, "unknown attribute");
+    f.failed({"attr", "gen", "-x"}, "unknown flag");
+    f.failed({"attr", "ls", "extra"}, "usage: vn attr ls");
+
+    f.write(".vnattribs", "");
+    f.vn({"attr", "gen", "--", "*.c"});
+    t.expect_eq(f.read(".vnattribs"), "*.c gen\n");
+
+    VnFixture outside;
+    outside.failed({"attr", "ls"}, "not a veins repository");
+    outside.failed({"attr", "gen", "*.c"}, "not a veins repository");
+    outside.failed({"attr", "rm", "gen", "*.c"}, "not a veins repository");
 }
 
 void history_log_is_topological(test::Context& t) {
@@ -1407,6 +1481,7 @@ std::vector<test::Suite> suites() {
              {"attributes_eol", worktree_attributes_eol},
              {"inf_generated", worktree_inf_generated},
              {"attributes_command", worktree_attributes_command},
+             {"attributes_command_edges", worktree_attributes_command_edges},
              {"editor", worktree_editor},
          }},
         {"history",

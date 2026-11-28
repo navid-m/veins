@@ -21,9 +21,6 @@ include(CheckCXXCompilerFlag)
 
 set(BUILD_SHARED_LIBS OFF)
 
-option(VN_COMMIT_FROM_GIT
-    "Read VN_COMMIT from git at configure time (off for reproducible/offline builds)"
-    OFF)
 option(VN_STRIP_RELEASE
     "Strip symbols and debug information from Release binaries"
     ON)
@@ -175,22 +172,6 @@ set(VN_CORE_SOURCES
 
 check_cxx_compiler_flag(-Wconversion VN_HAS_WCONVERSION)
 set(VN_VERSION "${PROJECT_VERSION}" CACHE STRING "veins version")
-set(VN_COMMIT "" CACHE STRING "veins source commit hash (empty: leave unset)")
-
-set(_VN_COMMIT "${VN_COMMIT}")
-if(NOT _VN_COMMIT AND VN_COMMIT_FROM_GIT)
-    execute_process(
-        COMMAND git rev-parse --short=12 HEAD
-        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-        OUTPUT_VARIABLE _VN_COMMIT
-        OUTPUT_STRIP_TRAILING_WHITESPACE
-        ERROR_QUIET
-        RESULT_VARIABLE _VN_COMMIT_RESULT
-    )
-    if(NOT _VN_COMMIT_RESULT EQUAL 0)
-        set(_VN_COMMIT "")
-    endif()
-endif()
 
 function(vn_configure_target target)
     target_include_directories(${target} PRIVATE src)
@@ -205,10 +186,6 @@ function(vn_configure_target target)
     if(WIN32)
         target_link_libraries(${target} PRIVATE bcrypt ws2_32 crypt32)
     endif()
-    target_compile_definitions(${target} PRIVATE
-        VN_VERSION="${VN_VERSION}"
-        VN_COMMIT="${_VN_COMMIT}"
-    )
 
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
@@ -254,9 +231,38 @@ endfunction()
 add_library(vn_core STATIC ${VN_CORE_SOURCES})
 vn_configure_target(vn_core)
 
+set(VN_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+add_executable(vn-bootstrap src/main.cpp src/version/version_bootstrap.cpp)
+vn_configure_target(vn-bootstrap)
+target_link_libraries(vn-bootstrap PRIVATE vn_core)
+target_compile_definitions(vn-bootstrap PRIVATE VN_VERSION="${VN_VERSION}")
+set_target_properties(vn-bootstrap PROPERTIES
+    EXCLUDE_FROM_ALL TRUE
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bootstrap"
+    OUTPUT_NAME "vn-bootstrap"
+)
+
+add_custom_target(vn-commit
+    COMMAND ${CMAKE_COMMAND}
+        "-DVN_BOOTSTRAP=$<TARGET_FILE:vn-bootstrap>"
+        "-DVN_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+        "-DVN_OUTPUT_DIR=${VN_GENERATED_DIR}/$<CONFIG>"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/generate_vn_commit.cmake"
+    DEPENDS vn-bootstrap
+    COMMENT "Generating vn revision header"
+    VERBATIM
+)
+
+add_library(vn_version STATIC src/version/version.cpp)
+vn_configure_target(vn_version)
+target_include_directories(vn_version PRIVATE "${VN_GENERATED_DIR}/$<CONFIG>")
+target_compile_definitions(vn_version PRIVATE VN_VERSION="${VN_VERSION}")
+add_dependencies(vn_version vn-commit)
+
 add_executable(vn src/main.cpp)
 vn_configure_target(vn)
-target_link_libraries(vn PRIVATE vn_core)
+target_link_libraries(vn PRIVATE vn_core vn_version)
 
 set_target_properties(vn PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -267,12 +273,12 @@ include(CTest)
 if(BUILD_TESTING)
     add_executable(vn-unit-tests tests/unit_tests.cpp)
     vn_configure_target(vn-unit-tests)
-    target_link_libraries(vn-unit-tests PRIVATE vn_core)
+    target_link_libraries(vn-unit-tests PRIVATE vn_core vn_version)
     add_test(NAME vn-unit-tests COMMAND vn-unit-tests)
 
     add_executable(vn-integration-tests tests/integration_tests.cpp)
     vn_configure_target(vn-integration-tests)
-    target_link_libraries(vn-integration-tests PRIVATE vn_core)
+    target_link_libraries(vn-integration-tests PRIVATE vn_core vn_version)
 
     add_test(NAME vn-self-test COMMAND vn self-test)
 

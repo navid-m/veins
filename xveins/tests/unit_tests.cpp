@@ -441,13 +441,12 @@ void test_ignore_rules(test::Context& t) {
 
 void test_attributes(test::Context& t) {
     const TempDir temp;
-    const std::string rules_text =
-        "*.c txt eol:lf\n"
-        "*.cmd txt eol:crlf\n"
-        "*.ssa gen\n"
-        "**/generated/* gen\n"
-        "*.bin gen bin\n"
-        "special.bin -gen\n";
+    const std::string rules_text = "*.c txt eol:lf\n"
+                                   "*.cmd txt eol:crlf\n"
+                                   "*.ssa gen\n"
+                                   "**/generated/* gen\n"
+                                   "*.bin gen bin\n"
+                                   "special.bin -gen\n";
     t.expect(write_file(temp.path / ".vnattribs", bytes_of(rules_text)));
     const AttributeRules rules = AttributeRules::load(temp.path);
 
@@ -482,6 +481,39 @@ void test_attributes(test::Context& t) {
     t.expect_eq(to_string(bytes_of(crlf)), "a\r\nb\r\nc\r\n");
     const auto cr = normalize_eol(bytes_of("a\nb\r\nc\r"), AttributeEol::Cr);
     t.expect_eq(to_string(bytes_of(cr)), "a\rb\rc\r");
+}
+
+void test_attributes_edges(test::Context& t) {
+    const TempDir temp;
+    const std::string rules_text = "# leading comment\r\n"
+                                   "\r\n"
+                                   "*.c gen\r\n"
+                                   "*.c -gen\r\n"
+                                   "*.h txt\r\n"
+                                   "*.h -bin\r\n"
+                                   "*.log eol:crlf\r\n"
+                                   "*.log -eol\r\n"
+                                   "*.mac eol:cr\r\n"
+                                   "src/*.c gen\r\n"
+                                   "*.dat unknown-token bin\r\n";
+    t.expect(write_file(temp.path / ".vnattribs", bytes_of(rules_text)));
+    const AttributeRules rules = AttributeRules::load(temp.path);
+
+    t.expect(!rules.lookup("a.c").generated);
+    t.expect(rules.lookup("deep/a.c").generated == false);
+    t.expect(rules.lookup("a.h").text == AttributeText::Auto);
+    t.expect(rules.lookup("a.log").eol == AttributeEol::None);
+    t.expect(rules.lookup("a.mac").eol == AttributeEol::Cr);
+    t.expect(rules.lookup("src/main.c").generated);
+    t.expect(!rules.lookup("nested/src/main.c").generated);
+    t.expect(rules.lookup("assets/blob.dat").text == AttributeText::Binary);
+
+    const TempDir empty;
+    const AttributeRules none = AttributeRules::load(empty.path);
+    const auto plain = none.lookup("anything");
+    t.expect(!plain.generated);
+    t.expect(plain.text == AttributeText::Auto);
+    t.expect(plain.eol == AttributeEol::None);
 }
 
 void test_file_helpers(test::Context& t) {
@@ -528,6 +560,7 @@ int main() {
              {"pathspecs", test_pathspecs},
              {"ignore_rules", test_ignore_rules},
              {"attributes", test_attributes},
+             {"attributes_edges", test_attributes_edges},
              {"file_helpers", test_file_helpers},
          }},
     };

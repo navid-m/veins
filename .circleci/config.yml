@@ -54,8 +54,7 @@ commands:
             echo "export VERSION=$VERSION" >> "$BASH_ENV"
             cmake -S xveins -B build -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
-              -DVN_VERSION="$VERSION" \
-              -DVN_COMMIT="${CIRCLE_SHA1:0:12}"
+              -DVN_VERSION="$VERSION"
       - run:
           name: Build
           command: cmake --build build -j "$(nproc)"
@@ -99,6 +98,28 @@ jobs:
       - build-and-package-linux:
           arch: aarch64
 
+  build-linux-x86_64-asan:
+    executor: linux-x86_64
+    steps:
+      - install-linux-deps
+      - checkout
+      - run:
+          name: Configure with AddressSanitizer and UndefinedBehaviorSanitizer
+          command: |
+            cmake -S xveins -B build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+              -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+              -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
+      - run:
+          name: Build
+          command: cmake --build build -j "$(nproc)"
+      - run:
+          name: Test
+          command: |
+            ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 \
+              ctest --test-dir build --output-on-failure
+
   build-windows-x86_64:
     executor: windows-x86_64
     steps:
@@ -119,12 +140,10 @@ jobs:
           shell: powershell
           command: |
             $version = if ($env:CIRCLE_TAG) { $env:CIRCLE_TAG -replace '^v', '' } else { '0.0.0-dev' }
-            $commit = if ($env:CIRCLE_SHA1) { $env:CIRCLE_SHA1.Substring(0, 12) } else { '' }
             "VERSION=$version" | Out-File -FilePath $env:BASH_ENV -Append -Encoding ascii
             cmake -S xveins -B build -G Ninja `
               -DCMAKE_BUILD_TYPE=Release `
               -DVN_VERSION="$version" `
-              -DVN_COMMIT="$commit" `
               -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg-2026.10.16/scripts/buildsystems/vcpkg.cmake `
               -DVCPKG_TARGET_TRIPLET=x64-windows-static
       - run:
@@ -193,11 +212,13 @@ workflows:
     jobs:
       - build-linux-x86_64
       - build-linux-aarch64
+      - build-linux-x86_64-asan
       - build-windows-x86_64
       - release-report:
           requires:
             - build-linux-x86_64
             - build-linux-aarch64
+            - build-linux-x86_64-asan
             - build-windows-x86_64
           filters:
             branches:

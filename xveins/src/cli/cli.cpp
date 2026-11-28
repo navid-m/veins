@@ -5,6 +5,7 @@
 #include "merge/merge.h"
 #include "protocol/promisor.h"
 #include "store/store.h"
+#include "version/version.h"
 #include "worktree/attributes.h"
 #include "worktree/pathspec.h"
 #include "worktree/worktree.h"
@@ -19,10 +20,6 @@
 #include <sstream>
 #include <thread>
 #include <unordered_map>
-
-#if !defined(VN_COMMIT)
-#define VN_COMMIT ""
-#endif
 
 namespace vn {
 
@@ -2892,9 +2889,9 @@ int cli_run(const std::vector<std::string>& args) {
     if (cmd == "self-test")
         return run_self_test();
     if (cmd == "version" || cmd == "-version" || cmd == "-v") {
-        std::cout << "veins v" << VN_VERSION;
-        if (VN_COMMIT[0] != '\0')
-            std::cout << " " << VN_COMMIT;
+        std::cout << "veins v" << vn_version();
+        if (vn_commit()[0] != '\0')
+            std::cout << " " << vn_commit();
         std::cout << " (store v" << STORE_VERSION << ")\n";
         return 0;
     }

@@ -198,6 +198,8 @@ std::string serialize(const std::vector<Line>& lines, const std::vector<bool>& r
         else
             out += line.eol;
     }
+    if (!out.empty() && out.back() != '\n')
+        out.push_back('\n');
     return out;
 }
 
