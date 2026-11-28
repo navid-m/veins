@@ -13,14 +13,12 @@
 
 namespace vn {
 
-// Called when a promised chunk is missing. Returns true when the object was
-// fetched and written to a pack.
+/**
+ * Called when a promised chunk is missing. Returns true when the object was
+ * fetched and written to a pack.
+ */
 using PromisorFetcher = std::function<bool(const fs::path&, const Id&)>;
 void set_promisor_fetcher(PromisorFetcher fetcher);
-
-// ---------------------------------------------------------------------------
-// Repository layout
-// ---------------------------------------------------------------------------
 
 fs::path veins_dir(const fs::path& root);
 fs::path packs_dir(const fs::path& root);
@@ -36,10 +34,6 @@ std::uint64_t storage_usage(const fs::path& dir);
 
 std::optional<fs::path> discover_repo(const fs::path& start);
 Result<fs::path> init_repo(const fs::path& path);
-
-// ---------------------------------------------------------------------------
-// Pack and index files
-// ---------------------------------------------------------------------------
 
 struct PackRecord {
     Id id{};
@@ -95,10 +89,6 @@ std::vector<std::uint8_t> encode_index(const std::vector<RecordMeta>& records,
 int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std::uint64_t limit,
                int level = 3);
 int repack_repository(const fs::path& root, int level, bool verbose);
-
-// ---------------------------------------------------------------------------
-// Store
-// ---------------------------------------------------------------------------
 
 struct Loc {
     std::size_t pack_index = 0;
@@ -167,10 +157,6 @@ private:
     std::vector<StoreHandle> handles_;
     std::map<Id, bool> tree_conflict_cache_;
 };
-
-// ---------------------------------------------------------------------------
-// Writer and transactions
-// ---------------------------------------------------------------------------
 
 class Writer {
 public:
@@ -279,10 +265,6 @@ std::vector<std::string> tag_names(const View& view, const Id& id);
 bool mark_native(const fs::path& root, const Id& id);
 std::vector<Id> load_native(const fs::path& root);
 bool is_native(const std::vector<Id>& native, const Id& id);
-
-// ---------------------------------------------------------------------------
-// fsck
-// ---------------------------------------------------------------------------
 
 int fsck_repository(const fs::path& root, bool verbose);
 

@@ -731,10 +731,6 @@ RenameMap map_from(Store& store, const Id& base, const Id& side) {
     return map;
 }
 
-// ---------------------------------------------------------------------------
-// Tree merge
-// ---------------------------------------------------------------------------
-
 struct TreeTerm {
     bool positive = true;
     bool present = false;

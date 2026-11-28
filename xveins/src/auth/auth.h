@@ -15,10 +15,6 @@ constexpr std::uint8_t ROLE_READ = 1;
 constexpr std::uint8_t ROLE_WRITE = 2;
 constexpr std::uint8_t ROLE_UNKNOWN = 255;
 
-// ---------------------------------------------------------------------------
-// Client keys
-// ---------------------------------------------------------------------------
-
 struct Key {
     std::string name;
     std::vector<std::uint8_t> seed;

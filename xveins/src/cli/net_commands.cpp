@@ -303,6 +303,29 @@ std::vector<Id> objects_for_commits(Store& store, const std::vector<Id>& commits
     return std::move(walker.object_out);
 }
 
+/**
+ * Ask the server which objects it already has, so a push only transfers the difference.
+ * If a query fails, send everything to preserve correctness.
+ */
+std::vector<Id> missing_objects(proto::Client& client, const std::vector<Id>& objects) {
+    constexpr std::size_t BATCH = 100000;
+    std::vector<Id> missing;
+    missing.reserve(objects.size());
+    for (std::size_t offset = 0; offset < objects.size(); offset += BATCH) {
+        const std::size_t end = std::min(offset + BATCH, objects.size());
+        std::vector<Id> batch(objects.begin() + static_cast<std::ptrdiff_t>(offset),
+                              objects.begin() + static_cast<std::ptrdiff_t>(end));
+        std::vector<std::uint8_t> bits;
+        if (!client.have_query(batch, bits))
+            return objects;
+        for (std::size_t i = 0; i < batch.size(); ++i) {
+            if (i >= bits.size() || bits[i] == 0)
+                missing.push_back(batch[i]);
+        }
+    }
+    return missing;
+}
+
 bool send_chunks(proto::Client& client, const fs::path& root, const std::vector<Id>& chunks) {
     constexpr std::size_t BATCH = 4096;
     for (std::size_t offset = 0; offset < chunks.size(); offset += BATCH) {
@@ -400,10 +423,6 @@ std::optional<PublicKey> read_public_key(std::string_view arg) {
 }
 
 } // namespace
-
-// ---------------------------------------------------------------------------
-// remote
-// ---------------------------------------------------------------------------
 
 int remote_run(const std::vector<std::string>& args) {
     const std::string sub = arg_at(args, 2);
@@ -955,11 +974,16 @@ int push_run(const std::vector<std::string>& args) {
     }
     bool pushed = false;
     if (!objects.empty()) {
-        Progress progress("pushing objects", objects.size());
-        pushed =
-            client->push_objects(root, objects, [&](std::size_t done) { progress.update(done); });
-        if (pushed)
-            progress.finish();
+        const std::vector<Id> missing = missing_objects(*client, objects);
+        if (missing.empty()) {
+            pushed = true;
+        } else {
+            Progress progress("pushing objects", missing.size());
+            pushed = client->push_objects(root, missing,
+                                          [&](std::size_t done) { progress.update(done); });
+            if (pushed)
+                progress.finish();
+        }
     } else {
         pushed = client->push_objects(root, objects);
     }

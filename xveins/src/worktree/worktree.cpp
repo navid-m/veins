@@ -129,9 +129,8 @@ Cache load_cache(const fs::path& root) {
         const auto target = r.id();
         if (!size || !mtime || !inode || !kind || !executable || !target)
             break;
-        cache.entries.push_back(
-            CacheEntry{std::move(*path), *size, *mtime, *inode, *kind, *executable != 0, *target,
-                       trusted});
+        cache.entries.push_back(CacheEntry{std::move(*path), *size, *mtime, *inode, *kind,
+                                           *executable != 0, *target, trusted});
     }
     std::stable_sort(cache.entries.begin(), cache.entries.end(),
                      [](const CacheEntry& a, const CacheEntry& b) {
@@ -411,8 +410,8 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
                 entries.push_back(TreeEntry{plan.name, KIND_CONFLICT, *plan.target});
             break;
         case PlanKind::Directory: {
-            auto child = build_dir(txn, root, plan.rel, plan.child_old, local, attributes, cache_valid,
-                                   cache, new_cache, now_ms, state, depth + 1);
+            auto child = build_dir(txn, root, plan.rel, plan.child_old, local, attributes,
+                                   cache_valid, cache, new_cache, now_ms, state, depth + 1);
             if (state.failed)
                 return std::nullopt;
             if (child)
@@ -439,9 +438,8 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
             new_cache.push_back(CacheEntry{plan.rel, plan.info.size, plan.info.mtime_ns,
                                            plan.info.inode, plan.info.kind, plan.executable,
                                            *plan.target, plan.trusted});
-            entries.push_back(TreeEntry{plan.name,
-                                        plan.executable ? KIND_EXECUTABLE : KIND_FILE,
-                                        *plan.target});
+            entries.push_back(
+                TreeEntry{plan.name, plan.executable ? KIND_EXECUTABLE : KIND_FILE, *plan.target});
             break;
         }
         }
@@ -456,10 +454,6 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
     }
     return txn.add_object(TYPE_TREE, std::move(*body));
 }
-
-// ---------------------------------------------------------------------------
-// Checkout helpers
-// ---------------------------------------------------------------------------
 
 struct WalkEntry {
     std::string path;
@@ -758,14 +752,13 @@ void save_checkout_cache(const fs::path& root, const std::vector<FlatEntry>& ent
     cache.reserve(entries.size());
     const std::int64_t now_ms = unix_now_millis();
     for (const auto& entry : entries) {
-        if (entry.kind != KIND_FILE && entry.kind != KIND_EXECUTABLE &&
-            entry.kind != KIND_SYMLINK)
+        if (entry.kind != KIND_FILE && entry.kind != KIND_EXECUTABLE && entry.kind != KIND_SYMLINK)
             continue;
         const auto info = stat_path(root / path_from_bytes(entry.path));
         if (!info)
             continue;
-        cache.push_back(CacheEntry{entry.path, info->size, info->mtime_ns, info->inode,
-                                   info->kind, info->executable, entry.target, true});
+        cache.push_back(CacheEntry{entry.path, info->size, info->mtime_ns, info->inode, info->kind,
+                                   info->executable, entry.target, true});
     }
     std::stable_sort(cache.begin(), cache.end(), [](const CacheEntry& a, const CacheEntry& b) {
         return compare(bytes_of(a.path), bytes_of(b.path)) < 0;
@@ -919,10 +912,6 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Snapshot
-// ---------------------------------------------------------------------------
-
 int snapshot_run(const fs::path& root) {
     Store store = Store::open_all(root);
     const int status = snapshot_run(root, store);
@@ -977,8 +966,8 @@ int snapshot_run(const fs::path& root, Store& store) {
     std::vector<CacheEntry> new_cache;
     const std::int64_t now_ms = unix_now_millis();
     BuildState state;
-    auto built = build_dir(*tx, root, "", old_tree, rules, attributes, cache_valid, cache, new_cache,
-                           now_ms, state, 0);
+    auto built = build_dir(*tx, root, "", old_tree, rules, attributes, cache_valid, cache,
+                           new_cache, now_ms, state, 0);
 
     std::optional<Id> new_root;
     if (!state.failed && built) {
@@ -1071,10 +1060,6 @@ int snapshot_run(const fs::path& root, Store& store) {
     (void)save_cache(root, sorted, now_ms);
     return 0;
 }
-
-// ---------------------------------------------------------------------------
-// Checkout
-// ---------------------------------------------------------------------------
 
 int checkout_materialize_commit(const fs::path& root, Store& store, std::optional<Id> old_root,
                                 const Id& new_root, Progress* progress) {
