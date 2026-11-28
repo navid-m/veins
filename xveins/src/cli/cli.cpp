@@ -2809,7 +2809,7 @@ int cli_run(const std::vector<std::string>& args) {
         return run_repack(args);
     if (cmd == "self-test")
         return run_self_test();
-    if (cmd == "version" || cmd == "-version") {
+    if (cmd == "version" || cmd == "-version" || cmd == "-v") {
         std::cout << "veins v" << VN_VERSION << " (veins-store 1)\n";
         return 0;
     }
