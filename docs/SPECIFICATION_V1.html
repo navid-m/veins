@@ -670,7 +670,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <div class="sect2">
 <h3 id="_naming">1.4. Naming</h3>
 <div class="paragraph">
-<p>The product and file format are named <strong>veins</strong>. The command-line program is named <code>vn</code> (<code>vn.exe</code> on Windows). All command examples in this document use <code>vn</code>. The name <code>veins</code> is used for the repository directory (<code>.veins/</code>), configuration and attribute files (<code>.vnexclude</code>, <code>.veinsattributes</code>), the object-ID domain separator, and reserved header keys (<code>veins-change-id</code>, <code>veins-sig</code>). Conforming implementations of the format are not required to ship a program called <code>vn</code>.</p>
+<p>The product and file format are named <strong>veins</strong>. The command-line program is named <code>vn</code> (<code>vn.exe</code> on Windows). All command examples in this document use <code>vn</code>. The name <code>veins</code> is used for the repository directory (<code>.veins/</code>), configuration and attribute files (<code>.vnexclude</code>, <code>.vnattribs</code>, <code>.vnmergedata</code>), the object-ID domain separator, and reserved header keys (<code>veins-change-id</code>, <code>veins-sig</code>). Conforming implementations of the format are not required to ship a program called <code>vn</code>.</p>
 </div>
 </div>
 <div class="sect2">
@@ -1644,7 +1644,7 @@ record:
 <p>Ignore rules come from <code>.vnexclude</code> (gitignore syntax), which <code>vn ex</code> appends to. If <code>ignore.git = true</code> (default), <code>.gitignore</code> files are also honored.</p>
 </li>
 <li>
-<p>File modes: only the owner execute bit is tracked. Line endings are not translated; bytes on disk are bytes in the store.</p>
+<p>File modes: only the owner execute bit is tracked. Files assigned an <code>eol:*</code> attribute in <code>.vnattribs</code> are normalized to LF in the store and materialized with the requested ending on checkout.</p>
 </li>
 <li>
 <p>Exact renames (a deleted path and an added path with the same content ID) are recorded automatically in the snapshot commit&#8217;s <code>renames</code>. With <code>rename.autodetect = similar</code> (default), added/deleted pairs with similarity of at least 60% are also recorded. <code>rename.autodetect = off</code> records only renames made with <code>vn mv</code>.</p>
@@ -1969,7 +1969,7 @@ record:
 <div class="sect2">
 <h3 id="_path_policies">7.11. Path policies</h3>
 <div class="paragraph">
-<p>A tracked <code>.veinsattributes</code> file assigns attributes to paths, with one <code>glob attr=value</code> rule per line (later rules override earlier ones).</p>
+<p>A tracked <code>.vnmergedata</code> file assigns merge behavior to paths, with one <code>glob attr=value</code> rule per line (later rules override earlier ones). <code>.veinsattributes</code> is not read. A tracked <code>.vnattribs</code> file classifies paths for generation, binary detection, and line-ending normalization using <code>glob attr...</code> rules; generated paths are excluded from <code>vn inf</code> unless <code>-inc-gen</code> is passed.</p>
 </div>
 <table class="tableblock frame-all grid-all stretch">
 <colgroup>

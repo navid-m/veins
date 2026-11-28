@@ -1,6 +1,7 @@
 #include "worktree/worktree.h"
 
 #include "merge/merge.h"
+#include "worktree/attributes.h"
 
 #include <algorithm>
 #include <atomic>
@@ -187,8 +188,9 @@ std::optional<Id> empty_tree_id(Txn& txn) {
 
 std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view base,
                             std::optional<Id> old_tree_id, const IgnoreRules& base_rules,
-                            const Cache& cache, std::vector<CacheEntry>& new_cache,
-                            std::int64_t now_ms, BuildState& state, std::size_t depth) {
+                            const AttributeRules& attributes, bool cache_valid, const Cache& cache,
+                            std::vector<CacheEntry>& new_cache, std::int64_t now_ms,
+                            BuildState& state, std::size_t depth) {
     if (depth > 4096) {
         state.failed = true;
         return std::nullopt;
@@ -262,8 +264,8 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
                 if (old_entry.kind == KIND_SUBTREE)
                     child_old = old_entry.target;
             }
-            auto child = build_dir(txn, root, rel, child_old, local, cache, new_cache, now_ms,
-                                   state, depth + 1);
+            auto child = build_dir(txn, root, rel, child_old, local, attributes, cache_valid, cache,
+                                   new_cache, now_ms, state, depth + 1);
             if (state.failed)
                 return std::nullopt;
             if (child)
@@ -281,9 +283,11 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
         } else if (info->kind == 1) {
             const bool executable = info->executable;
             std::optional<Id> target;
-            if (const auto* cached = cache_lookup(cache, rel)) {
-                if (cache_matches(*cached, *info, executable, now_ms, cache.written_ms)) {
-                    target = cached->target;
+            if (cache_valid) {
+                if (const auto* cached = cache_lookup(cache, rel)) {
+                    if (cache_matches(*cached, *info, executable, now_ms, cache.written_ms)) {
+                        target = cached->target;
+                    }
                 }
             }
             if (!target) {
@@ -292,7 +296,14 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
                     state.failed = true;
                     return std::nullopt;
                 }
-                target = add_blob_data(txn, bytes_of(*data));
+                const auto path_attributes = attributes.lookup(rel);
+                if (path_attributes.eol != AttributeEol::None &&
+                    path_attributes.text != AttributeText::Binary) {
+                    const auto normalized = normalize_eol(bytes_of(*data), path_attributes.eol);
+                    target = add_blob_data(txn, bytes_of(normalized));
+                } else {
+                    target = add_blob_data(txn, bytes_of(*data));
+                }
             }
             new_cache.push_back(CacheEntry{rel, info->size, info->mtime_ns, info->inode, info->kind,
                                            executable, *target});
@@ -434,7 +445,7 @@ bool write_symlink_to_path(const fs::path& root, std::string_view rel, std::stri
 }
 
 bool write_entry(Store& store, const fs::path& root, const WalkEntry& entry,
-                 std::string& error_path) {
+                 const AttributeRules* attributes, std::string& error_path) {
     if (entry.kind == KIND_SYMLINK) {
         auto data = read_blob(store, entry.target);
         if (!data)
@@ -444,6 +455,15 @@ bool write_entry(Store& store, const fs::path& root, const WalkEntry& entry,
     auto data = read_blob(store, entry.target);
     if (!data)
         return false;
+    if (attributes) {
+        const auto path_attributes = attributes->lookup(entry.path);
+        if (path_attributes.eol != AttributeEol::None &&
+            path_attributes.text != AttributeText::Binary) {
+            const auto normalized = normalize_eol(bytes_of(*data), path_attributes.eol);
+            return write_bytes_to_path(root, entry.path, bytes_of(normalized),
+                                       entry.kind == KIND_EXECUTABLE, error_path);
+        }
+    }
     return write_bytes_to_path(root, entry.path, bytes_of(*data), entry.kind == KIND_EXECUTABLE,
                                error_path);
 }
@@ -523,7 +543,7 @@ std::optional<Conflict> load_conflict(Store& store, const Id& id) {
 }
 
 bool write_tree_side(Store& store, const fs::path& root, const Id& tree_id, std::string_view prefix,
-                     std::string& error_path) {
+                     const AttributeRules* attributes, std::string& error_path) {
     const auto entries = flatten_tree(store, tree_id);
     for (const auto& entry : entries) {
         if (entry.kind == KIND_CONFLICT)
@@ -534,14 +554,16 @@ bool write_tree_side(Store& store, const fs::path& root, const Id& tree_id, std:
         if (!path.empty())
             path.push_back('/');
         path += entry.path;
-        if (!write_entry(store, root, WalkEntry{path, entry.kind, entry.target}, error_path))
+        if (!write_entry(store, root, WalkEntry{path, entry.kind, entry.target}, attributes,
+                         error_path))
             return false;
     }
     return true;
 }
 
 bool materialize_value(Store& store, const fs::path& root, std::string_view path,
-                       const ConflictValue& value, std::string& error_path) {
+                       const ConflictValue& value, const AttributeRules* attributes,
+                       std::string& error_path) {
     error_path = std::string(path);
     if (value.kind == 0) {
         remove_tracked_path(root, path);
@@ -551,14 +573,15 @@ bool materialize_value(Store& store, const fs::path& root, std::string_view path
         return false;
     if (value.kind == KIND_SUBTREE) {
         remove_tracked_path(root, path);
-        return write_tree_side(store, root, *value.target, path, error_path);
+        return write_tree_side(store, root, *value.target, path, attributes, error_path);
     }
     return write_entry(store, root, WalkEntry{std::string(path), value.kind, *value.target},
-                       error_path);
+                       attributes, error_path);
 }
 
 bool materialize_conflict(Store& store, const fs::path& root, std::string_view path,
-                          const Id& target, std::string& error_path) {
+                          const Id& target, const AttributeRules* attributes,
+                          std::string& error_path) {
     auto conflict = load_conflict(store, target);
     if (!conflict) {
         error_path = std::string(path);
@@ -569,7 +592,7 @@ bool materialize_conflict(Store& store, const fs::path& root, std::string_view p
         std::string suffix = i == 0 ? ".base" : ".base" + std::to_string(i + 1);
         std::string full(path);
         full += suffix;
-        if (!materialize_value(store, root, full, conflict->removes[i], error_path))
+        if (!materialize_value(store, root, full, conflict->removes[i], attributes, error_path))
             ok = false;
     }
     for (std::size_t i = 0; i < conflict->adds.size(); ++i) {
@@ -582,11 +605,11 @@ bool materialize_conflict(Store& store, const fs::path& root, std::string_view p
             suffix = ".theirs" + std::to_string(i + 1);
         std::string full(path);
         full += suffix;
-        if (!materialize_value(store, root, full, conflict->adds[i], error_path))
+        if (!materialize_value(store, root, full, conflict->adds[i], attributes, error_path))
             ok = false;
     }
     if (!conflict->adds.empty()) {
-        if (!materialize_value(store, root, path, conflict->adds.front(), error_path))
+        if (!materialize_value(store, root, path, conflict->adds.front(), attributes, error_path))
             ok = false;
     } else {
         remove_tracked_path(root, path);
@@ -596,6 +619,7 @@ bool materialize_conflict(Store& store, const fs::path& root, std::string_view p
 
 int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatEntry>& old_entries,
                      const Id& new_root, Progress* progress) {
+    const AttributeRules attributes = AttributeRules::load(root);
     auto checked_entries = flatten_tree_checked(store, new_root);
     if (!checked_entries) {
         error_prefix();
@@ -695,7 +719,7 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
                         continue;
                     }
                     std::string local_error;
-                    if (!write_entry(store, root, entry, local_error)) {
+                    if (!write_entry(store, root, entry, &attributes, local_error)) {
                         std::lock_guard<std::mutex> lock(error_mutex);
                         if (!failed.exchange(true))
                             error_path = std::move(local_error);
@@ -717,7 +741,8 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
         }
     }
     for (const auto& conflict : conflicts) {
-        if (!materialize_conflict(store, root, conflict.path, conflict.target, error_path)) {
+        if (!materialize_conflict(store, root, conflict.path, conflict.target, &attributes,
+                                  error_path)) {
             if (progress)
                 progress->clear();
             error_prefix();
@@ -790,10 +815,13 @@ int snapshot_run(const fs::path& root, Store& store) {
     IgnoreRules rules = ignore_empty();
     ignore_load_root(rules, root);
     const Cache cache = load_cache(root);
+    const AttributeRules attributes = AttributeRules::load(root);
+    const bool cache_valid = !attributes.changed_since(cache.written_ms);
     std::vector<CacheEntry> new_cache;
     const std::int64_t now_ms = unix_now_millis();
     BuildState state;
-    auto built = build_dir(*tx, root, "", old_tree, rules, cache, new_cache, now_ms, state, 0);
+    auto built = build_dir(*tx, root, "", old_tree, rules, attributes, cache_valid, cache, new_cache,
+                           now_ms, state, 0);
 
     std::optional<Id> new_root;
     if (!state.failed && built) {

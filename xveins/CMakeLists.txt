@@ -129,6 +129,7 @@ set(VN_CORE_SOURCES
     src/store/store.cpp
     src/store/oplog.cpp
     src/worktree/worktree.cpp
+    src/worktree/attributes.cpp
     src/worktree/pathspec.cpp
     src/worktree/remove.cpp
     src/worktree/exclude.cpp

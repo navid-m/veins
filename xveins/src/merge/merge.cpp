@@ -871,7 +871,7 @@ int merge_mode(const Conflict& conflict) {
 }
 
 bool merge_binary(const fs::path& repo, std::string_view path) {
-    auto data = read_file_opt(repo / ".veinsattributes");
+    auto data = read_file_opt(repo / ".vnmergedata");
     if (!data)
         return false;
     const std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());

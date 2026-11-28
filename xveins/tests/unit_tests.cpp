@@ -2,8 +2,9 @@
 
 #include "core/common.h"
 #include "object/object.h"
-#include "worktree/pathspec.h"
 #include "store/store.h"
+#include "worktree/attributes.h"
+#include "worktree/pathspec.h"
 
 #include <algorithm>
 #include <cstring>
@@ -438,6 +439,51 @@ void test_ignore_rules(test::Context& t) {
     t.expect(!valid_path("a/../b"));
 }
 
+void test_attributes(test::Context& t) {
+    const TempDir temp;
+    const std::string rules_text =
+        "*.c txt eol:lf\n"
+        "*.cmd txt eol:crlf\n"
+        "*.ssa gen\n"
+        "**/generated/* gen\n"
+        "*.bin gen bin\n"
+        "special.bin -gen\n";
+    t.expect(write_file(temp.path / ".vnattribs", bytes_of(rules_text)));
+    const AttributeRules rules = AttributeRules::load(temp.path);
+
+    const auto source = rules.lookup("src/main.c");
+    t.expect(source.text == AttributeText::Text);
+    t.expect(source.eol == AttributeEol::Lf);
+    t.expect(!source.generated);
+
+    const auto script = rules.lookup("scripts/build.cmd");
+    t.expect(script.text == AttributeText::Text);
+    t.expect(script.eol == AttributeEol::Crlf);
+
+    t.expect(rules.lookup("build/out.ssa").generated);
+    t.expect(rules.lookup("pkg/generated/table.h").generated);
+
+    const auto binary = rules.lookup("assets/blob.bin");
+    t.expect(binary.generated);
+    t.expect(binary.text == AttributeText::Binary);
+
+    const auto overridden = rules.lookup("special.bin");
+    t.expect(!overridden.generated);
+    t.expect(overridden.text == AttributeText::Binary);
+
+    const auto plain = rules.lookup("notes.txt");
+    t.expect(plain.text == AttributeText::Auto);
+    t.expect(plain.eol == AttributeEol::None);
+    t.expect(!plain.generated);
+
+    const auto lf = normalize_eol(bytes_of("a\r\nb\rc\nd"), AttributeEol::Lf);
+    t.expect_eq(to_string(bytes_of(lf)), "a\nb\nc\nd");
+    const auto crlf = normalize_eol(bytes_of("a\nb\rc\r\n"), AttributeEol::Crlf);
+    t.expect_eq(to_string(bytes_of(crlf)), "a\r\nb\r\nc\r\n");
+    const auto cr = normalize_eol(bytes_of("a\nb\r\nc\r"), AttributeEol::Cr);
+    t.expect_eq(to_string(bytes_of(cr)), "a\rb\rc\r");
+}
+
 void test_file_helpers(test::Context& t) {
     const TempDir temp;
     const fs::path file = temp.path / "nested" / "file.txt";
@@ -481,6 +527,7 @@ int main() {
              {"order_log_nodes", test_order_log_nodes},
              {"pathspecs", test_pathspecs},
              {"ignore_rules", test_ignore_rules},
+             {"attributes", test_attributes},
              {"file_helpers", test_file_helpers},
          }},
     };

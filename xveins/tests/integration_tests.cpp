@@ -608,6 +608,41 @@ void worktree_editor(test::Context& t) {
 #endif
 }
 
+void worktree_attributes_eol(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write(".vnattribs", "*.txt txt eol:lf\n*.cmd txt eol:crlf\n");
+    f.write("a.txt", "a\r\nb\r\n");
+    f.write("b.cmd", "x\ny\n");
+    f.commit("base");
+    const std::string base = f.commit_for_message("base");
+
+    fs::remove(f.repo / "a.txt");
+    fs::remove(f.repo / "b.cmd");
+    f.vn({"co", base});
+    t.expect_eq(f.read("a.txt"), "a\nb\n");
+    t.expect_eq(f.read("b.cmd"), "x\r\ny\r\n");
+}
+
+void worktree_inf_generated(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write(".vnattribs", "*.ssa gen\n*.c txt eol:lf\n");
+    f.write("main.c", "one\ntwo\n");
+    f.write("out.ssa", "one\ntwo\nthree\n");
+    f.commit("base");
+
+    const std::string default_output = f.vn({"inf"}).out;
+    t.expect_contains(default_output, "Generated");
+    t.expect_contains(default_output, "1 files");
+    t.expect_contains(default_output, "excluded; use -inc-gen");
+    t.expect_not_contains(default_output, ".ssa");
+
+    const std::string included_output = f.vn({"inf", "-inc-gen"}).out;
+    t.expect_contains(included_output, ".ssa");
+    t.expect_not_contains(included_output, "excluded; use -inc-gen");
+}
+
 void history_log_is_topological(test::Context& t) {
     VnFixture f;
     f.init();
@@ -1266,6 +1301,8 @@ std::vector<test::Suite> suites() {
              {"exclude_and_remove", worktree_exclude_and_remove},
              {"ignore_rules", worktree_ignore_rules},
              {"checkout_removes_later_files", worktree_checkout_removes_later_files},
+             {"attributes_eol", worktree_attributes_eol},
+             {"inf_generated", worktree_inf_generated},
              {"editor", worktree_editor},
          }},
         {"history",

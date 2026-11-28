@@ -46,7 +46,7 @@ veins exists because git has three properties that are painful for the primary u
 
 === Naming
 
-The product and file format are named *veins*. The command-line program is named `vn` (`vn.exe` on Windows). All command examples in this document use `vn`. The name `veins` is used for the repository directory (`.veins/`), configuration and attribute files (`.vnexclude`, `.veinsattributes`), the object-ID domain separator, and reserved header keys (`veins-change-id`, `veins-sig`). Conforming implementations of the format are not required to ship a program called `vn`.
+The product and file format are named *veins*. The command-line program is named `vn` (`vn.exe` on Windows). All command examples in this document use `vn`. The name `veins` is used for the repository directory (`.veins/`), configuration and attribute files (`.vnexclude`, `.vnattribs`, `.vnmergedata`), the object-ID domain separator, and reserved header keys (`veins-change-id`, `veins-sig`). Conforming implementations of the format are not required to ship a program called `vn`.
 
 === Conventions
 
@@ -514,7 +514,7 @@ The working copy is represented by a commit (conventionally `@`) recorded in the
 * veins MUST keep a stat cache (path, size, mtime in nanoseconds, inode, content ID) in `.veins/working_copy/`. A file whose stat data is unchanged MUST NOT be re-read. A file whose mtime is within a "racy" window (less than 2 seconds old relative to the cache write) MUST be re-verified by content.
 * New or changed files are chunked and hashed in parallel. Files are only read once.
 * Ignore rules come from `.vnexclude` (gitignore syntax), which `vn ex` appends to. If `ignore.git = true` (default), `.gitignore` files are also honored.
-* File modes: only the owner execute bit is tracked. Line endings are not translated; bytes on disk are bytes in the store.
+* File modes: only the owner execute bit is tracked. Files assigned an `eol:*` attribute in `.vnattribs` are normalized to LF in the store and materialized with the requested ending on checkout.
 * Exact renames (a deleted path and an added path with the same content ID) are recorded automatically in the snapshot commit's `renames`. With `rename.autodetect = similar` (default), added/deleted pairs with similarity of at least 60% are also recorded. `rename.autodetect = off` records only renames made with `vn mv`.
 
 === Untracking paths
@@ -663,7 +663,7 @@ When `merge.rerere = true` (default), veins records resolutions: the key is the 
 
 === Path policies
 
-A tracked `.veinsattributes` file assigns attributes to paths, with one `glob attr=value` rule per line (later rules override earlier ones).
+A tracked `.vnmergedata` file assigns merge behavior to paths, with one `glob attr=value` rule per line (later rules override earlier ones). `.veinsattributes` is not read.
 
 [cols="2,3",options="header"]
 |===
@@ -672,8 +672,31 @@ A tracked `.veinsattributes` file assigns attributes to paths, with one `glob at
 | `merge=text` | Default for non-binary files.
 | `merge=binary` | Never merge content. Conflicts resolve only through the algebra.
 | `merge=regenerate` | On conflict, take `ours`, record no conflict, and mark the path as *needing regeneration*.
-| `generated=true` | Informational (hides from review diffs by default).
 |===
+
+A tracked `.vnattribs` file classifies paths for generation, binary detection, and line-ending normalization. Rules use `glob attr...` syntax; later matching rules override individual attributes.
+
+[cols="2,3",options="header"]
+|===
+| Attribute | Meaning
+
+| `gen` / `-gen` | Mark or unmark a path as generated. Generated files are excluded from `vn inf` totals unless `-inc-gen` is passed.
+| `txt` / `bin` | Force text or binary classification.
+| `eol:lf`, `eol:crlf`, `eol:cr` | Normalize a text file to LF in the store and write the requested ending on checkout.
+| `-eol` | Clear an inherited EOL policy.
+|===
+
+Example:
+
+[source]
+----
+*.c txt eol:lf
+*.cmd txt eol:crlf
+*.ssa gen
+**/generated/* gen
+*.bin bin
+*.exe bin
+----
 
 For `merge=regenerate`, `vn status` lists paths that need regeneration. If the local config defines `regenerate.<glob> = <command>`, `vn regenerate` runs that command and snapshots the result. A commit that contains a path still marked as needing regeneration triggers a warning. Commands are only read from local config (`.veins/config`), never from tracked files.
 
@@ -1082,6 +1105,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol.
 | `vn status` | Working-copy changes, conflicts, files needing regeneration.
 | `vn log [-rev <revset>] [-lN \| -fN] [-no-col-titles]` | Show history, newest first, flagging conflicted and divergent changes.
+| `vn inf [-inc-gen]` | Show repository, language and author statistics; generated paths are excluded unless `-inc-gen` is passed.
 | `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
 | `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
 | `vn mv` | Move tracked files, recording renames.

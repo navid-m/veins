@@ -6,14 +6,17 @@
 #include "worktree/pathspec.h"
 #include "protocol/promisor.h"
 #include "store/store.h"
+#include "worktree/attributes.h"
 #include "worktree/worktree.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <iostream>
 #include <map>
 #include <set>
 #include <sstream>
+#include <thread>
 #include <unordered_map>
 
 namespace vn {
@@ -1917,20 +1920,6 @@ std::uint64_t count_nonblank(Bytes data) {
     return count;
 }
 
-void add_ext_stat(std::vector<ExtStat>& stats, std::string_view path, std::uint64_t lines,
-                  std::uint64_t size) {
-    const std::string ext = ext_of(path);
-    for (auto& stat : stats) {
-        if (stat.ext == ext) {
-            ++stat.files;
-            stat.lines += lines;
-            stat.bytes += size;
-            return;
-        }
-    }
-    stats.push_back(ExtStat{ext, 1, lines, size});
-}
-
 std::uint64_t dir_size(const fs::path& path, std::size_t depth) {
     if (depth > 64)
         return 0;
@@ -1949,16 +1938,20 @@ std::uint64_t dir_size(const fs::path& path, std::size_t depth) {
     return total;
 }
 
+std::string size_text(std::uint64_t n) {
+    if (n >= 1073741824)
+        return std::to_string(n / 1073741824) + "." +
+               std::to_string(((n % 1073741824) * 10) / 1073741824) + " GiB";
+    if (n >= 1048576)
+        return std::to_string(n / 1048576) + "." + std::to_string(((n % 1048576) * 10) / 1048576) +
+               " MiB";
+    if (n >= 1024)
+        return std::to_string(n / 1024) + "." + std::to_string(((n % 1024) * 10) / 1024) + " KiB";
+    return std::to_string(n) + " B";
+}
+
 void print_size(std::uint64_t n) {
-    if (n >= 1073741824) {
-        std::cout << n / 1073741824 << "." << ((n % 1073741824) * 10) / 1073741824 << " GiB\n";
-    } else if (n >= 1048576) {
-        std::cout << n / 1048576 << "." << ((n % 1048576) * 10) / 1048576 << " MiB\n";
-    } else if (n >= 1024) {
-        std::cout << n / 1024 << "." << ((n % 1024) * 10) / 1024 << " KiB\n";
-    } else {
-        std::cout << n << " B\n";
-    }
+    std::cout << size_text(n) << "\n";
 }
 
 void show_date(std::string_view label, std::int64_t seconds) {
@@ -1967,7 +1960,23 @@ void show_date(std::string_view label, std::int64_t seconds) {
     std::cout << stamp.substr(0, 10) << "\n";
 }
 
-int run_inf() {
+int run_inf(const std::vector<std::string>& args) {
+    bool include_generated = false;
+    bool end_flags = false;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (!end_flags && arg == "--")
+            end_flags = true;
+        else if (!end_flags && (arg == "-inc-gen" || arg == "-include-generated" ||
+                                arg == "--include-generated"))
+            include_generated = true;
+        else if (!end_flags && is_flag(arg)) {
+            error_prefix();
+            std::cout << "unknown flag: " << arg << "\n";
+            return 1;
+        }
+    }
+
     const auto root = open_repo();
     if (!root)
         return 1;
@@ -1982,26 +1991,93 @@ int run_inf() {
             wc_tree = loaded->commit.root_tree;
     }
 
+    struct FileJob {
+        const FlatEntry* entry = nullptr;
+        PathAttributes attributes;
+    };
+    struct FileResult {
+        std::string ext;
+        std::uint64_t lines = 0;
+        std::uint64_t bytes = 0;
+    };
+
     std::vector<ExtStat> exts;
     std::vector<AuthorStat> authors;
     std::uint64_t total_files = 0;
     std::uint64_t total_lines = 0;
+    std::uint64_t generated_files = 0;
+    std::uint64_t generated_lines = 0;
+    std::uint64_t generated_bytes = 0;
     if (wc_tree) {
-        for (const auto& entry : flatten_tree(store, *wc_tree)) {
+        const AttributeRules attributes = AttributeRules::load(*root);
+        const auto entries = flatten_tree(store, *wc_tree);
+        std::vector<FileJob> jobs;
+        jobs.reserve(entries.size());
+        for (const auto& entry : entries) {
             if (entry.kind != KIND_FILE && entry.kind != KIND_EXECUTABLE)
                 continue;
-            ++total_files;
-            auto data = read_blob(store, entry.target);
-            if (!data) {
-                add_ext_stat(exts, entry.path, 0, 0);
-                continue;
+            jobs.push_back(FileJob{&entry, attributes.lookup(entry.path)});
+        }
+
+        std::vector<FileResult> results(jobs.size());
+        std::atomic<std::size_t> next{0};
+        const auto worker = [&]() {
+            for (;;) {
+                const std::size_t index = next.fetch_add(1);
+                if (index >= jobs.size())
+                    return;
+                const auto& job = jobs[index];
+                FileResult result;
+                result.ext = ext_of(job.entry->path);
+                if (auto data = read_blob(store, job.entry->target)) {
+                    result.bytes = data->size();
+                    const bool binary =
+                        job.attributes.text == AttributeText::Binary ||
+                        (job.attributes.text == AttributeText::Auto &&
+                         looks_binary(bytes_of(*data)));
+                    if (!binary)
+                        result.lines = count_nonblank(bytes_of(*data));
+                }
+                results[index] = std::move(result);
             }
-            const std::uint64_t size = data->size();
-            std::uint64_t lines = 0;
-            if (!looks_binary(bytes_of(*data)))
-                lines = count_nonblank(bytes_of(*data));
-            total_lines += lines;
-            add_ext_stat(exts, entry.path, lines, size);
+        };
+
+        std::size_t workers = std::min<std::size_t>(available_cpu_count(), jobs.size());
+        workers = std::min<std::size_t>(workers, 16);
+        if (workers <= 1) {
+            worker();
+        } else {
+            store.preload();
+            std::vector<std::thread> threads;
+            threads.reserve(workers);
+            for (std::size_t w = 0; w < workers; ++w)
+                threads.emplace_back(worker);
+            for (auto& thread : threads)
+                thread.join();
+        }
+
+        std::map<std::string, ExtStat> by_ext;
+        for (std::size_t i = 0; i < jobs.size(); ++i) {
+            const auto& job = jobs[i];
+            const auto& result = results[i];
+            if (job.attributes.generated) {
+                ++generated_files;
+                generated_lines += result.lines;
+                generated_bytes += result.bytes;
+                if (!include_generated)
+                    continue;
+            }
+            ++total_files;
+            total_lines += result.lines;
+            auto& stat = by_ext[result.ext];
+            stat.ext = result.ext;
+            ++stat.files;
+            stat.lines += result.lines;
+            stat.bytes += result.bytes;
+        }
+        for (auto& [ext, stat] : by_ext) {
+            (void)ext;
+            exts.push_back(std::move(stat));
         }
     }
 
@@ -2060,6 +2136,14 @@ int run_inf() {
     }
     print_left("Size", 14, Color::Default, true);
     print_size(dir_size(veins_dir(*root), 0));
+    if (generated_files > 0) {
+        print_left("Generated", 14, Color::Default, true);
+        std::cout << generated_files << " files  " << generated_lines << " lines  "
+                  << size_text(generated_bytes);
+        if (!include_generated)
+            std::cout << "  (excluded; use -inc-gen)";
+        std::cout << "\n";
+    }
     std::cout << "\n";
 
     print_bold("Languages", Color::BrightCyan, false);
@@ -2199,10 +2283,12 @@ void show_ls() {
 }
 
 void show_inf() {
-    std::cout << "usage: vn inf\n\n";
+    std::cout << "usage: vn inf [-inc-gen]\n\n";
     std::cout << "show a repository overview with a language breakdown by file "
                  "extension,\n";
-    std::cout << "line-of-code shares, author commit shares, and repository metadata\n";
+    std::cout << "line-of-code shares, author commit shares, and repository metadata\n\n";
+    std::cout << "options:\n";
+    std::cout << "  -inc-gen                  include files marked generated in .vnattribs\n";
 }
 
 void show_log() {
@@ -2591,7 +2677,7 @@ int cli_run(const std::vector<std::string>& args) {
     if (cmd == "ls")
         return run_ls(args);
     if (cmd == "inf")
-        return run_inf();
+        return run_inf(args);
     if (cmd == "log")
         return run_log(args);
     if (cmd == "show")
