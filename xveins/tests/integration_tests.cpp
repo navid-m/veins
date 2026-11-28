@@ -754,7 +754,10 @@ void history_show_and_diff(test::Context& t) {
     const std::string diff = f.vn({"diff", one, "@"}).out;
     t.expect_contains(diff, "-one");
     t.expect_contains(diff, "+two");
-    t.expect_contains(f.vn({"show", one}).out, "one");
+    const std::string shown = f.vn({"show", one}).out;
+    t.expect_contains(shown, "one");
+    t.expect_contains(f.vn({"show", "-a", one}).out, "--- /dev/null");
+    t.expect_contains(f.vn({"help", "show"}).out, "-a, -all");
 }
 
 void refs_bookmarks(test::Context& t) {
