@@ -13,133 +13,136 @@ namespace vn {
 
 // Called when a promised chunk is missing. Returns true when the object was
 // fetched and written to a pack.
-using PromisorFetcher = std::function<bool(const fs::path &, const Id &)>;
+using PromisorFetcher = std::function<bool(const fs::path&, const Id&)>;
 void set_promisor_fetcher(PromisorFetcher fetcher);
 
 // ---------------------------------------------------------------------------
 // Repository layout
 // ---------------------------------------------------------------------------
 
-fs::path veins_dir(const fs::path &root);
-fs::path packs_dir(const fs::path &root);
-fs::path tmp_dir(const fs::path &root);
-fs::path op_heads_dir(const fs::path &root);
-fs::path git_dir(const fs::path &root);
-fs::path git_map_dir(const fs::path &root);
-fs::path working_copy_dir(const fs::path &root);
-fs::path resolutions_dir(const fs::path &root);
-fs::path config_path(const fs::path &root);
-fs::path format_path(const fs::path &root);
-std::uint64_t storage_usage(const fs::path &dir);
+fs::path veins_dir(const fs::path& root);
+fs::path packs_dir(const fs::path& root);
+fs::path tmp_dir(const fs::path& root);
+fs::path op_heads_dir(const fs::path& root);
+fs::path git_dir(const fs::path& root);
+fs::path git_map_dir(const fs::path& root);
+fs::path working_copy_dir(const fs::path& root);
+fs::path resolutions_dir(const fs::path& root);
+fs::path config_path(const fs::path& root);
+fs::path format_path(const fs::path& root);
+std::uint64_t storage_usage(const fs::path& dir);
 
-std::optional<fs::path> discover_repo(const fs::path &start);
-Result<fs::path> init_repo(const fs::path &path);
+std::optional<fs::path> discover_repo(const fs::path& start);
+Result<fs::path> init_repo(const fs::path& path);
 
 // ---------------------------------------------------------------------------
 // Pack and index files
 // ---------------------------------------------------------------------------
 
 struct PackRecord {
-  Id id{};
-  std::uint8_t type = 0;
-  std::uint8_t compression = 0;
-  std::uint64_t raw_len = 0;
-  std::uint64_t stored_len = 0;
-  std::uint64_t data_off = 0;
-  std::uint64_t record_off = 0;
+    Id id{};
+    std::uint8_t type = 0;
+    std::uint8_t compression = 0;
+    std::uint64_t raw_len = 0;
+    std::uint64_t stored_len = 0;
+    std::uint64_t data_off = 0;
+    std::uint64_t record_off = 0;
 };
 
 struct Pack {
-  std::vector<std::uint8_t> data;
-  std::vector<PackRecord> records;
-  std::array<std::uint8_t, 32> trailer{};
+    std::vector<std::uint8_t> data;
+    std::vector<PackRecord> records;
+    std::array<std::uint8_t, 32> trailer{};
 
-  std::optional<std::size_t> find_by_offset(std::uint64_t offset) const;
-  Result<std::vector<std::uint8_t>> get(std::size_t record_index) const;
+    std::optional<std::size_t> find_by_offset(std::uint64_t offset) const;
+    Result<std::vector<std::uint8_t>> get(std::size_t record_index) const;
 };
 
 Result<Pack> decode_pack(std::vector<std::uint8_t> data);
 
 struct Index {
-  std::vector<Id> ids;
-  std::vector<std::uint64_t> offsets;
-  std::array<std::uint8_t, 32> pack_trailer{};
+    std::vector<Id> ids;
+    std::vector<std::uint64_t> offsets;
+    std::array<std::uint8_t, 32> pack_trailer{};
 
-  std::optional<std::size_t> find(const Id &id) const;
+    std::optional<std::size_t> find(const Id& id) const;
 };
 
-Result<Index> decode_index(std::vector<std::uint8_t> data,
-                           const std::optional<std::array<std::uint8_t, 32>>
-                               &expected_pack_trailer = std::nullopt);
+Result<Index> decode_index(
+    std::vector<std::uint8_t> data,
+    const std::optional<std::array<std::uint8_t, 32>>& expected_pack_trailer = std::nullopt);
 
 struct RecordMeta {
-  Id id{};
-  std::uint64_t offset = 0;
-  std::uint8_t type = 0;
-  std::uint64_t raw_len = 0;
+    Id id{};
+    std::uint64_t offset = 0;
+    std::uint8_t type = 0;
+    std::uint64_t raw_len = 0;
 };
 
 struct PackOutput {
-  std::vector<std::uint8_t> pack;
-  std::vector<std::uint8_t> index;
-  std::string name;
-  std::size_t count = 0;
+    std::vector<std::uint8_t> pack;
+    std::vector<std::uint8_t> index;
+    std::string name;
+    std::size_t count = 0;
 };
 
-PackOutput encode_pack(const std::vector<RawObject> &objects);
-std::vector<std::uint8_t>
-encode_index(const std::vector<RecordMeta> &records,
-             const std::array<std::uint8_t, 32> &trailer);
+PackOutput encode_pack(const std::vector<RawObject>& objects);
+std::vector<std::uint8_t> encode_index(const std::vector<RecordMeta>& records,
+                                       const std::array<std::uint8_t, 32>& trailer);
 
-int write_pack(const fs::path &root, const std::vector<RawObject> &objects,
-               std::uint64_t limit);
+int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std::uint64_t limit);
 
 // ---------------------------------------------------------------------------
 // Store
 // ---------------------------------------------------------------------------
 
 struct Loc {
-  std::size_t pack_index = 0;
-  std::size_t record_index = 0;
-  std::uint8_t kind = 0;
+    std::size_t pack_index = 0;
+    std::size_t record_index = 0;
+    std::uint8_t kind = 0;
 };
 
 struct StoreHandle {
-  fs::path path;
-  std::uint64_t mtime_ns = 0;
-  std::optional<Index> index;
-  std::optional<Pack> pack;
+    fs::path path;
+    std::uint64_t mtime_ns = 0;
+    std::optional<Index> index;
+    std::optional<Pack> pack;
 };
 
 class Store {
 public:
-  Store() = default;
-  Store(Store &&) noexcept = default;
-  Store &operator=(Store &&) noexcept = default;
-  Store(const Store &) = delete;
-  Store &operator=(const Store &) = delete;
+    Store() = default;
+    Store(Store&&) noexcept = default;
+    Store& operator=(Store&&) noexcept = default;
+    Store(const Store&) = delete;
+    Store& operator=(const Store&) = delete;
 
-  static Store open_all(const fs::path &root);
-  void refresh(const fs::path &root);
+    static Store open_all(const fs::path& root);
+    void refresh(const fs::path& root);
 
-  std::optional<Loc> find(const Id &id);
-  Result<std::vector<std::uint8_t>> get(const Loc &loc);
-  std::optional<std::vector<std::uint8_t>> read_body(const Id &id,
-                                                     std::uint8_t expected);
-  std::optional<View> read_view(const Id &id);
-  std::optional<Operation> read_operation(const Id &id);
-  bool has_promisor(const fs::path &root) const;
+    std::optional<Loc> find(const Id& id);
+    Result<std::vector<std::uint8_t>> get(const Loc& loc);
+    std::optional<std::vector<std::uint8_t>> read_body(const Id& id, std::uint8_t expected);
+    std::optional<View> read_view(const Id& id);
+    std::optional<Operation> read_operation(const Id& id);
+    bool has_promisor(const fs::path& root) const;
 
-  std::vector<StoreHandle> &handles() { return handles_; }
-  const std::vector<StoreHandle> &handles() const { return handles_; }
-  const fs::path &root() const { return root_; }
-  void preload();
+    std::vector<StoreHandle>& handles() {
+        return handles_;
+    }
+    const std::vector<StoreHandle>& handles() const {
+        return handles_;
+    }
+    const fs::path& root() const {
+        return root_;
+    }
+    void preload();
 
 private:
-  bool ensure_index(StoreHandle &handle);
-  bool ensure_pack(StoreHandle &handle);
-  fs::path root_;
-  std::vector<StoreHandle> handles_;
+    bool ensure_index(StoreHandle& handle);
+    bool ensure_pack(StoreHandle& handle);
+    fs::path root_;
+    std::vector<StoreHandle> handles_;
 };
 
 // ---------------------------------------------------------------------------
@@ -148,102 +151,110 @@ private:
 
 class Writer {
 public:
-  Writer() = default;
+    Writer() = default;
 
-  Id add(std::uint8_t type, const std::vector<std::uint8_t> &body);
-  Id add(std::uint8_t type, std::vector<std::uint8_t> &&body);
-  Id add_known(std::uint8_t type, const Id &id,
-               const std::vector<std::uint8_t> &body);
-  Id add_known(std::uint8_t type, const Id &id,
-               std::vector<std::uint8_t> &&body);
-  void enable_chunk_cache() { cache_chunks_ = true; }
-  void set_limit(std::uint64_t limit) { limit_ = limit; }
-  bool quota_hit() const { return quota_hit_; }
-  std::optional<std::vector<std::uint8_t>> find_cached(std::uint8_t type,
-                                                       const Id &id) const;
+    Id add(std::uint8_t type, const std::vector<std::uint8_t>& body);
+    Id add(std::uint8_t type, std::vector<std::uint8_t>&& body);
+    Id add_known(std::uint8_t type, const Id& id, const std::vector<std::uint8_t>& body);
+    Id add_known(std::uint8_t type, const Id& id, std::vector<std::uint8_t>&& body);
+    void enable_chunk_cache() {
+        cache_chunks_ = true;
+    }
+    void set_limit(std::uint64_t limit) {
+        limit_ = limit;
+    }
+    bool quota_hit() const {
+        return quota_hit_;
+    }
+    std::optional<std::vector<std::uint8_t>> find_cached(std::uint8_t type, const Id& id) const;
 
-  int finish(const fs::path &root);
-  std::vector<RawObject> &objects() { return objects_; }
+    int finish(const fs::path& root);
+    std::vector<RawObject>& objects() {
+        return objects_;
+    }
 
 private:
-  std::vector<RawObject> objects_;
-  std::vector<RawObject> cache_;
-  std::set<Id> seen_;
-  bool cache_chunks_ = false;
-  std::uint64_t limit_ = 0;
-  std::uint64_t raw_bytes_ = 0;
-  bool quota_hit_ = false;
+    std::vector<RawObject> objects_;
+    std::vector<RawObject> cache_;
+    std::set<Id> seen_;
+    bool cache_chunks_ = false;
+    std::uint64_t limit_ = 0;
+    std::uint64_t raw_bytes_ = 0;
+    bool quota_hit_ = false;
 };
 
 class Txn {
 public:
-  static Result<Txn> begin(const fs::path &root, Store &store);
-  ~Txn() = default;
+    static Result<Txn> begin(const fs::path& root, Store& store);
+    ~Txn() = default;
 
-  View &view() { return view_; }
-  Writer &writer() { return writer_; }
-  Store &store() { return *store_; }
+    View& view() {
+        return view_;
+    }
+    Writer& writer() {
+        return writer_;
+    }
+    Store& store() {
+        return *store_;
+    }
 
-  Id add_object(std::uint8_t type, const std::vector<std::uint8_t> &body) {
-    return writer_.add(type, body);
-  }
-  Id add_object(std::uint8_t type, std::vector<std::uint8_t> &&body) {
-    return writer_.add(type, std::move(body));
-  }
-  Id add_known(std::uint8_t type, const Id &id,
-               const std::vector<std::uint8_t> &body) {
-    return writer_.add_known(type, id, body);
-  }
-  Id add_known(std::uint8_t type, const Id &id,
-               std::vector<std::uint8_t> &&body) {
-    return writer_.add_known(type, id, std::move(body));
-  }
+    Id add_object(std::uint8_t type, const std::vector<std::uint8_t>& body) {
+        return writer_.add(type, body);
+    }
+    Id add_object(std::uint8_t type, std::vector<std::uint8_t>&& body) {
+        return writer_.add(type, std::move(body));
+    }
+    Id add_known(std::uint8_t type, const Id& id, const std::vector<std::uint8_t>& body) {
+        return writer_.add_known(type, id, body);
+    }
+    Id add_known(std::uint8_t type, const Id& id, std::vector<std::uint8_t>&& body) {
+        return writer_.add_known(type, id, std::move(body));
+    }
 
-  Status finish(std::string_view description);
+    Status finish(std::string_view description);
 
 private:
-  Txn() = default;
-  fs::path root_;
-  Store *store_ = nullptr;
-  View view_;
-  std::vector<Id> parents_;
-  std::int64_t start_ms_ = 0;
-  Writer writer_;
+    Txn() = default;
+    fs::path root_;
+    Store* store_ = nullptr;
+    View view_;
+    std::vector<Id> parents_;
+    std::int64_t start_ms_ = 0;
+    Writer writer_;
 };
 
 // ---------------------------------------------------------------------------
 // Operation state and view mutations
 // ---------------------------------------------------------------------------
 
-std::vector<Id> read_heads(const fs::path &root);
-bool write_head(const fs::path &root, const Id &id);
-bool delete_head(const fs::path &root, const Id &id);
+std::vector<Id> read_heads(const fs::path& root);
+bool write_head(const fs::path& root, const Id& id);
+bool delete_head(const fs::path& root, const Id& id);
 View empty_view();
-std::optional<View> current_view(const fs::path &root, Store &store);
+std::optional<View> current_view(const fs::path& root, Store& store);
 
-void sort_view(View &view);
-void sort_ids(std::vector<Id> &ids);
-void rebuild_heads(View &view);
-void set_workspace(View &view, const Id &id);
-void remove_head(View &view, const Id &id);
-void move_bookmarks(View &view, const Id &old_id, const Id &new_id);
-void set_bookmark_target(View &view, std::string_view name, const Id &id);
-void add_unique_head(View &view, const Id &id);
+void sort_view(View& view);
+void sort_ids(std::vector<Id>& ids);
+void rebuild_heads(View& view);
+void set_workspace(View& view, const Id& id);
+void remove_head(View& view, const Id& id);
+void move_bookmarks(View& view, const Id& old_id, const Id& new_id);
+void set_bookmark_target(View& view, std::string_view name, const Id& id);
+void add_unique_head(View& view, const Id& id);
 
-std::optional<std::size_t> find_bookmark(const View &view,
-                                         std::string_view name);
-std::optional<std::size_t> find_tag(const View &view, std::string_view name);
-std::vector<std::string> bookmark_names(const View &view, const Id &id);
-std::vector<std::string> tag_names(const View &view, const Id &id);
+std::optional<std::size_t> find_bookmark(const View& view, std::string_view name);
+std::optional<std::size_t> find_tag(const View& view, std::string_view name);
+std::vector<std::string> bookmark_names(const View& view, const Id& id);
+std::vector<std::string> tag_names(const View& view, const Id& id);
 
-bool mark_native(const fs::path &root, const Id &id);
-std::vector<Id> load_native(const fs::path &root);
-bool is_native(const std::vector<Id> &native, const Id &id);
+bool mark_native(const fs::path& root, const Id& id);
+std::vector<Id> load_native(const fs::path& root);
+bool is_native(const std::vector<Id>& native, const Id& id);
 
 // ---------------------------------------------------------------------------
 // fsck
 // ---------------------------------------------------------------------------
 
-int fsck_repository(const fs::path &root, bool verbose);
+int fsck_repository(const fs::path& root, bool verbose);
 
 } // namespace vn

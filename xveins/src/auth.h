@@ -20,10 +20,10 @@ constexpr std::uint8_t ROLE_UNKNOWN = 255;
 // ---------------------------------------------------------------------------
 
 struct Key {
-  std::string name;
-  std::vector<std::uint8_t> seed;
-  PublicKey public_key{};
-  std::string fingerprint;
+    std::string name;
+    std::vector<std::uint8_t> seed;
+    PublicKey public_key{};
+    std::string fingerprint;
 };
 
 fs::path key_dir();
@@ -49,27 +49,26 @@ std::optional<std::string> key_for_url(std::string_view url);
 // ---------------------------------------------------------------------------
 
 struct AccessEntry {
-  PublicKey public_key{};
-  std::string name;
-  std::uint8_t role = ROLE_READ;
+    PublicKey public_key{};
+    std::string name;
+    std::uint8_t role = ROLE_READ;
 };
 
 struct Access {
-  bool valid = true;
-  std::int64_t error_line = 0;
-  bool anonymous_read = false;
-  std::vector<AccessEntry> entries;
+    bool valid = true;
+    std::int64_t error_line = 0;
+    bool anonymous_read = false;
+    std::vector<AccessEntry> entries;
 };
 
 Access empty_access();
-fs::path access_path(const fs::path &repo_root);
-Access load_access(const fs::path &repo_root);
-bool write_access(const fs::path &repo_root, const Access &access);
-bool add_access(const fs::path &repo_root, std::uint8_t role,
-                const PublicKey &public_key, std::string_view name);
-bool remove_access(const fs::path &repo_root, std::string_view fingerprint,
-                   std::string_view name);
-bool set_anonymous(const fs::path &repo_root, bool enabled);
-std::uint8_t role_for(const Access &access, const PublicKey *public_key);
+fs::path access_path(const fs::path& repo_root);
+Access load_access(const fs::path& repo_root);
+bool write_access(const fs::path& repo_root, const Access& access);
+bool add_access(const fs::path& repo_root, std::uint8_t role, const PublicKey& public_key,
+                std::string_view name);
+bool remove_access(const fs::path& repo_root, std::string_view fingerprint, std::string_view name);
+bool set_anonymous(const fs::path& repo_root, bool enabled);
+std::uint8_t role_for(const Access& access, const PublicKey* public_key);
 
 } // namespace vn::auth

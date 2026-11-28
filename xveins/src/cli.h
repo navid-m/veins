@@ -5,6 +5,6 @@
 
 namespace vn {
 
-int cli_run(const std::vector<std::string> &args);
+int cli_run(const std::vector<std::string>& args);
 
 } // namespace vn
