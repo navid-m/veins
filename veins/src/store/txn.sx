@@ -551,7 +551,7 @@ pub fn finish(tx: mut ref Txn, description: bytes.Bytes) i32 = trust {
     val op_id: objid.Id = writer.add(tx.writer, types.OPERATION, op_body)
     operation.free_operation(op)
 
-    val wrote: bool = writer.finish(tx.writer)
+    val wrote: bool = writer.finish(tx.writer) == 0
     if !wrote {
         msg.error_prefix()
         stdio.eprint("failed to write object pack\n", {})

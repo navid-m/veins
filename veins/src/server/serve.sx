@@ -37,8 +37,12 @@ val tls        = use("../crypto/tls.sx")
 val access     = use("../auth/access.sx")
 val handshake  = use("../auth/handshake.sx")
 val b3         = use("../crypto/blake3.sx")
+val quota      = use("quota.sx")
 
 val MAX_CHUNKS_PER_REQUEST: usize = 4096
+val MAX_PUSH_RECORDS: usize = 100000
+val QUOTA_RESERVE: u64 = 1048576
+val DRAIN_BYTES: usize = 67108864
 
 type Session = {
     s: mut stream.Stream
@@ -57,6 +61,8 @@ type Session = {
     public_key: mut bytes.Bytes
     fingerprint: mut bytes.Bytes
     haves: mut list[bytes.Bytes]
+    quota_bytes: mut u64
+    quota_dir: mut str.StringView
     failed_auth: mut i32
     closing: mut bool
 }
@@ -215,6 +221,10 @@ fn select_repo(s: mut ref Session, root: option[layout.Repo]) void = trust {
         if found is some repo {
             s.repo = repo
             s.repo_present = true
+            if s.quota_bytes > 0 {
+                files.free_path(s.quota_dir)
+                s.quota_dir = quota.namespace_path(layout.root_view(r), s.hello_repo)
+            }
         }
     }
 }
@@ -1007,11 +1017,59 @@ fn check_closure(handles: list[ref store.Handle], id: objid.Id, kind: u8) bool =
     return fine
 }
 
+fn drain_push(s: ref Session, max_bytes: usize) bool = trust {
+    val seen: mut usize = 0
+    for seen <= max_bytes {
+        val nf = wire.read_frame(s.s)
+        val fr: mut wire.Frame = wire.Frame{
+            kind: 0,
+            request_id: 0,
+            payload: bytes.empty(),
+            base: bytes.empty()
+        }
+        match nf {
+            some x => {
+                fr = x
+            }
+            none => {
+                return false
+            }
+        }
+        val kind: u8 = fr.kind
+        val size: usize = fr.payload.len
+        wire.free_frame(fr)
+        if kind == wire.END {
+            return true
+        }
+        if kind != wire.RECORDS {
+            return false
+        }
+        seen = seen + size
+    }
+    return false
+}
+
 fn handle_put_records(s: mut ref Session, f: wire.Frame) bool = trust {
     if deny(s, f.request_id, true) {
         return true
     }
-    val w_opt = writer.open(s.repo)
+    val limit: mut u64 = 0
+    if s.quota_bytes > 0 {
+        val used: u64 = quota.used(s.quota_dir)
+        if used + QUOTA_RESERVE >= s.quota_bytes {
+            if !drain_push(s, DRAIN_BYTES) {
+                s.closing = true
+            }
+            return wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_QUOTA,
+                bytes.bytes(c"storage quota exceeded", 23)
+            )
+        }
+        limit = s.quota_bytes - used - QUOTA_RESERVE
+    }
+    val w_opt = writer.open_limited(s.repo, limit)
     val w: mut ref writer.Writer = none
     match w_opt {
         some x => {
@@ -1025,6 +1083,9 @@ fn handle_put_records(s: mut ref Session, f: wire.Frame) bool = trust {
     val hash: ref void = @alloc(b3.hasher_state_size()) as ref void
     b3.hasher_init(hash)
     val failed: mut bool = false
+    val too_large: mut bool = false
+    val quota_hit: mut bool = false
+    val records: mut usize = 0
     val accepted: mut list[objid.Id] = lists.new[objid.Id]()
     for {
         val nf = wire.read_frame(s.s)
@@ -1059,6 +1120,13 @@ fn handle_put_records(s: mut ref Session, f: wire.Frame) bool = trust {
             failed = true
             break
         }
+        records++
+        if records > MAX_PUSH_RECORDS {
+            too_large = true
+            failed = true
+            wire.free_frame(fr)
+            break
+        }
         b3.hasher_update(hash, fr.payload.ptr, fr.payload.len)
         val pr = parse_record(fr.payload)
         if pr is some rec {
@@ -1068,6 +1136,10 @@ fn handle_put_records(s: mut ref Session, f: wire.Frame) bool = trust {
             } else {
                 writer.add_known(w, rec.kind, objid.id(rec.id.ptr), rec.body)
                 @append(accepted, copy_id(objid.id(rec.id.ptr)))
+                if w.failed {
+                    quota_hit = w.quota_hit
+                    failed = true
+                }
             }
             bytes.free_ptr(computed.ptr)
             bytes.free_ptr(rec.id.ptr)
@@ -1081,24 +1153,62 @@ fn handle_put_records(s: mut ref Session, f: wire.Frame) bool = trust {
     }
     @free(hash as ref void)
     if failed {
+        val was_quota: bool = quota_hit
         writer.abort(w)
-        wire.write_error(
+        if !drain_push(s, DRAIN_BYTES) {
+            s.closing = true
+        }
+        for id in accepted {
+            if id.ptr != none {
+                bytes.free_ptr(id.ptr)
+            }
+        }
+        @listfree(accepted)
+        if too_large {
+            return wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_TOO_LARGE,
+                bytes.bytes(c"too many objects in one push", 29)
+            )
+        }
+        if was_quota {
+            return wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_QUOTA,
+                bytes.bytes(c"storage quota exceeded", 23)
+            )
+        }
+        return wire.write_error(
             s.s,
             f.request_id,
             wire.ERR_HASH_MISMATCH,
             bytes.bytes(c"record rejected", 15)
         )
-        return true
     }
-    val passed: bool = writer.finish(w)
-    if !passed {
-        wire.write_error(
+    val status: i32 = writer.finish(w)
+    if status != 0 {
+        for id in accepted {
+            if id.ptr != none {
+                bytes.free_ptr(id.ptr)
+            }
+        }
+        @listfree(accepted)
+        if status == 2 {
+            return wire.write_error(
+                s.s,
+                f.request_id,
+                wire.ERR_QUOTA,
+                bytes.bytes(c"storage quota exceeded", 23)
+            )
+        }
+        return wire.write_error(
             s.s,
             f.request_id,
             wire.ERR_INTERNAL,
             bytes.bytes(c"pack write failed", 17)
         )
-        return true
     }
     open_session_store(s)
     val closure_ok: mut bool = true
@@ -1248,6 +1358,14 @@ fn handle_update_refs(s: mut ref Session, f: wire.Frame) bool = trust {
     if deny(s, f.request_id, true) {
         return true
     }
+    if s.quota_bytes > 0 && quota.used(s.quota_dir) + QUOTA_RESERVE >= s.quota_bytes {
+        return wire.write_error(
+            s.s,
+            f.request_id,
+            wire.ERR_QUOTA,
+            bytes.bytes(c"storage quota exceeded", 23)
+        )
+    }
     val dec = msg.decode_update_refs(f.payload)
     val updates: mut list[msg.UpdateRef] = lists.new[msg.UpdateRef]()
     match dec {
@@ -1380,6 +1498,7 @@ fn free_session(s: mut ref Session) void = trust {
         layout.free_repo(s.repo)
     }
     free_bytes_list(s.haves)
+    files.free_path(s.quota_dir)
     if s.hello_repo.ptr != none {
         bytes.free_ptr(s.hello_repo.ptr)
     }
@@ -1406,7 +1525,8 @@ pub fn session(
     st: stream.Stream,
     fixed: option[layout.Repo],
     root: option[layout.Repo],
-    binding: bytes.Bytes
+    binding: bytes.Bytes,
+    quota_bytes: u64
 ) void = trust {
     val s: mut ref Session = @alloc(@sizeof(Session)) as ref Session
     s.s = st
@@ -1425,11 +1545,14 @@ pub fn session(
     s.public_key = bytes.empty()
     s.fingerprint = bytes.empty()
     s.haves = lists.new[bytes.Bytes]()
+    s.quota_bytes = quota_bytes
+    s.quota_dir = str.view(none, 0)
     s.failed_auth = 0
     s.closing = false
     if fixed is some repo {
         s.repo = repo
         s.repo_present = true
+        s.quota_dir = files.join(layout.root_view(repo), str.from_cstr(c""))
         s.access = access.load(repo)
         if s.access.valid {
             open_session_store(s)
@@ -1462,9 +1585,9 @@ pub fn session(
     free_session(s)
 }
 
-pub fn serve_stdio(repo: layout.Repo) i32 = trust {
+pub fn serve_stdio(repo: layout.Repo, quota_bytes: u64) i32 = trust {
     val st: stream.Stream = stream.stdio_stream()
-    session(st, some repo, none, bytes.empty())
+    session(st, some repo, none, bytes.empty(), quota_bytes)
     return 0
 }
 
@@ -1497,7 +1620,8 @@ pub fn serve_listen(
     addr: bytes.Bytes,
     root: layout.Repo,
     cert: bytes.Bytes,
-    key: bytes.Bytes
+    key: bytes.Bytes,
+    quota_bytes: u64
 ) i32 = trust {
     when linux {
         val _ = runtime.signal(13, ignore_sigpipe)
@@ -1555,7 +1679,7 @@ pub fn serve_listen(
             bind = bytes.bytes(binding, 32)
         }
         val no_repo: option[layout.Repo] = none
-        session(st, no_repo, some root, bind)
+        session(st, no_repo, some root, bind, quota_bytes)
         @free(binding as ref void)
     }
     net.TcpServer.close[allocators.HeapAllocator](ac, server)

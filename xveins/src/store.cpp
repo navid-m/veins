@@ -52,6 +52,33 @@ fs::path format_path(const fs::path &root) {
   return veins_dir(root) / "format";
 }
 
+static std::uint64_t repo_storage_usage(const fs::path &root) {
+  std::uint64_t total = 0;
+  for (const auto &name : list_directory(packs_dir(root))) {
+    const auto info = stat_path(packs_dir(root) / path_from_bytes(name));
+    if (info && info->kind == 1)
+      total += info->size;
+  }
+  return total;
+}
+
+std::uint64_t storage_usage(const fs::path &dir) {
+  if (!stat_path(dir)) {
+    return 0;
+  }
+  if (stat_path(format_path(dir))) {
+    return repo_storage_usage(dir);
+  }
+  std::uint64_t total = 0;
+  for (const auto &name : list_directory(dir)) {
+    const fs::path child = dir / path_from_bytes(name);
+    const auto info = stat_path(child);
+    if (info && info->kind == 2)
+      total += repo_storage_usage(child);
+  }
+  return total;
+}
+
 std::optional<fs::path> discover_repo(const fs::path &start) {
   std::error_code ec;
   fs::path current = fs::absolute(start, ec);
@@ -501,21 +528,24 @@ PackOutput encode_pack(const std::vector<RawObject> &objects) {
   return output;
 }
 
-bool write_pack(const fs::path &root, const std::vector<RawObject> &objects) {
+int write_pack(const fs::path &root, const std::vector<RawObject> &objects,
+               std::uint64_t limit) {
   PackOutput output = encode_pack(objects);
   if (output.count == 0)
-    return true;
+    return 0;
+  if (limit > 0 && output.pack.size() + output.index.size() > limit)
+    return 2;
   const fs::path pfinal = packs_dir(root) / (output.name + ".vpack");
   const fs::path ifinal = packs_dir(root) / (output.name + ".vidx");
   const fs::path ptmp = tmp_dir(root) / (output.name + ".vpack.tmp");
   const fs::path itmp = tmp_dir(root) / (output.name + ".vidx.tmp");
   if (!write_atomic(ptmp, pfinal, bytes_of(output.pack)))
-    return false;
+    return 1;
   if (!write_atomic(itmp, ifinal, bytes_of(output.index))) {
     (void)remove_file(pfinal);
-    return false;
+    return 1;
   }
-  return true;
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -704,8 +734,13 @@ bool Store::has_promisor(const fs::path &root) const {
 
 Id Writer::add(std::uint8_t type, const std::vector<std::uint8_t> &body) {
   const Id id = object_id(type, bytes_of(body));
-  if (!seen_.insert(id).second)
+  if (quota_hit_ || !seen_.insert(id).second)
     return id;
+  if (limit_ > 0 && raw_bytes_ + body.size() > limit_) {
+    quota_hit_ = true;
+    return id;
+  }
+  raw_bytes_ += body.size();
   objects_.push_back(RawObject{type, body, id});
   if (type != TYPE_CHUNK || cache_chunks_)
     cache_.push_back(RawObject{type, body, id});
@@ -714,8 +749,13 @@ Id Writer::add(std::uint8_t type, const std::vector<std::uint8_t> &body) {
 
 Id Writer::add(std::uint8_t type, std::vector<std::uint8_t> &&body) {
   const Id id = object_id(type, bytes_of(body));
-  if (!seen_.insert(id).second)
+  if (quota_hit_ || !seen_.insert(id).second)
     return id;
+  if (limit_ > 0 && raw_bytes_ + body.size() > limit_) {
+    quota_hit_ = true;
+    return id;
+  }
+  raw_bytes_ += body.size();
   if (type != TYPE_CHUNK || cache_chunks_)
     cache_.push_back(RawObject{type, body, id});
   objects_.push_back(RawObject{type, std::move(body), id});
@@ -724,8 +764,13 @@ Id Writer::add(std::uint8_t type, std::vector<std::uint8_t> &&body) {
 
 Id Writer::add_known(std::uint8_t type, const Id &id,
                      const std::vector<std::uint8_t> &body) {
-  if (!seen_.insert(id).second)
+  if (quota_hit_ || !seen_.insert(id).second)
     return id;
+  if (limit_ > 0 && raw_bytes_ + body.size() > limit_) {
+    quota_hit_ = true;
+    return id;
+  }
+  raw_bytes_ += body.size();
   objects_.push_back(RawObject{type, body, id});
   if (type != TYPE_CHUNK || cache_chunks_)
     cache_.push_back(RawObject{type, body, id});
@@ -734,8 +779,13 @@ Id Writer::add_known(std::uint8_t type, const Id &id,
 
 Id Writer::add_known(std::uint8_t type, const Id &id,
                      std::vector<std::uint8_t> &&body) {
-  if (!seen_.insert(id).second)
+  if (quota_hit_ || !seen_.insert(id).second)
     return id;
+  if (limit_ > 0 && raw_bytes_ + body.size() > limit_) {
+    quota_hit_ = true;
+    return id;
+  }
+  raw_bytes_ += body.size();
   if (type != TYPE_CHUNK || cache_chunks_)
     cache_.push_back(RawObject{type, body, id});
   objects_.push_back(RawObject{type, std::move(body), id});
@@ -754,7 +804,11 @@ Writer::find_cached(std::uint8_t type, const Id &id) const {
   return std::nullopt;
 }
 
-bool Writer::finish(const fs::path &root) { return write_pack(root, objects_); }
+int Writer::finish(const fs::path &root) {
+  if (quota_hit_)
+    return 2;
+  return write_pack(root, objects_, limit_);
+}
 
 // ---------------------------------------------------------------------------
 // View helpers
@@ -1100,7 +1154,7 @@ Status Txn::finish(std::string_view description) {
   const auto op_body = encode_operation(op);
   const Id op_id = writer_.add(TYPE_OPERATION, op_body);
 
-  if (!writer_.finish(root_)) {
+  if (writer_.finish(root_) != 0) {
     error_prefix();
     std::cout << "failed to write object pack\n";
     return fail_io("failed to write object pack");

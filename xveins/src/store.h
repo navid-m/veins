@@ -30,6 +30,7 @@ fs::path working_copy_dir(const fs::path &root);
 fs::path resolutions_dir(const fs::path &root);
 fs::path config_path(const fs::path &root);
 fs::path format_path(const fs::path &root);
+std::uint64_t storage_usage(const fs::path &dir);
 
 std::optional<fs::path> discover_repo(const fs::path &start);
 Result<fs::path> init_repo(const fs::path &path);
@@ -90,7 +91,8 @@ std::vector<std::uint8_t>
 encode_index(const std::vector<RecordMeta> &records,
              const std::array<std::uint8_t, 32> &trailer);
 
-bool write_pack(const fs::path &root, const std::vector<RawObject> &objects);
+int write_pack(const fs::path &root, const std::vector<RawObject> &objects,
+               std::uint64_t limit);
 
 // ---------------------------------------------------------------------------
 // Store
@@ -155,10 +157,12 @@ public:
   Id add_known(std::uint8_t type, const Id &id,
                std::vector<std::uint8_t> &&body);
   void enable_chunk_cache() { cache_chunks_ = true; }
+  void set_limit(std::uint64_t limit) { limit_ = limit; }
+  bool quota_hit() const { return quota_hit_; }
   std::optional<std::vector<std::uint8_t>> find_cached(std::uint8_t type,
                                                        const Id &id) const;
 
-  bool finish(const fs::path &root);
+  int finish(const fs::path &root);
   std::vector<RawObject> &objects() { return objects_; }
 
 private:
@@ -166,6 +170,9 @@ private:
   std::vector<RawObject> cache_;
   std::set<Id> seen_;
   bool cache_chunks_ = false;
+  std::uint64_t limit_ = 0;
+  std::uint64_t raw_bytes_ = 0;
+  bool quota_hit_ = false;
 };
 
 class Txn {

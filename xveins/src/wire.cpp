@@ -120,6 +120,10 @@ std::string_view error_code_name(std::uint8_t code) {
     return "permission denied";
   case ERR_AUTH_FAILED:
     return "authentication failed";
+  case ERR_QUOTA:
+    return "storage quota exceeded";
+  case ERR_TOO_LARGE:
+    return "push too large";
   default:
     return "unknown server error";
   }

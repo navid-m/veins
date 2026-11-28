@@ -542,6 +542,12 @@ fn error_code_name(code: u8) bytes.Bytes = {
     if code == wire.ERR_AUTH_FAILED {
         return bytes.bytes(c"authentication failed", 21)
     }
+    if code == wire.ERR_QUOTA {
+        return bytes.bytes(c"storage quota exceeded", 23)
+    }
+    if code == wire.ERR_TOO_LARGE {
+        return bytes.bytes(c"push too large", 14)
+    }
     return bytes.bytes(c"unknown server error", 20)
 }
 
@@ -789,7 +795,7 @@ pub fn fetch_skeleton(c: mut ref Client, repo: layout.Repo, wants: list[bytes.By
         writer.abort(w)
         return false
     }
-    return writer.finish(w)
+    return writer.finish(w) == 0
 }
 
 pub fn get_chunks(c: mut ref Client, repo: layout.Repo, ids: list[bytes.Bytes]) bool = trust {
@@ -818,7 +824,7 @@ pub fn get_chunks(c: mut ref Client, repo: layout.Repo, ids: list[bytes.Bytes]) 
         writer.abort(w)
         return false
     }
-    return writer.finish(w)
+    return writer.finish(w) == 0
 }
 
 pub fn have_query(c: mut ref Client, ids: list[bytes.Bytes]) option[list[u64]] = trust {

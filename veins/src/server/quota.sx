@@ -1,0 +1,113 @@
+/// Per-namespace storage accounting for `vn serve -quota`.
+
+val fs    = use("std/fs")
+val str   = use("std/string")
+val time  = use("std/time")
+val bytes = use("../core/bytes.sx")
+val files = use("../io/files.sx")
+
+fn first_component(name: bytes.Bytes) bytes.Bytes = trust {
+    val i: mut usize = 0
+    for i < name.len {
+        if bytes.Bytes.at(name, i) == 47 {
+            return bytes.Bytes.slice(name, 0, i)
+        }
+        i++
+    }
+    return name
+}
+
+/// `root/<first path component of the repository name>`.
+pub fn namespace_path(root: str.StringView, repo_name: bytes.Bytes) str.StringView = trust {
+    val ns: bytes.Bytes = first_component(repo_name)
+    return files.join(root, str.view(ns.ptr, ns.len as i64))
+}
+
+fn tree_size(dir: str.StringView) u64 = trust {
+    val total: mut u64 = 0
+    val names: list[ref u8] = files.list_dir(dir)
+    for n in names {
+        val child: str.StringView = files.join(dir, str.from_cstr(n))
+        if files.exists_dir(child) {
+            total = total + tree_size(child)
+        } else {
+            val size = fs.file_size(child)
+            if size is some nbytes {
+                if nbytes > 0 {
+                    total = total + nbytes as u64
+                }
+            }
+        }
+        files.free_path(child)
+    }
+    files.free_names(names)
+    return total
+}
+
+fn repo_size(dir: str.StringView) u64 = trust {
+    val packs: str.StringView = files.join(dir, str.from_cstr(c".veins/store/packs"))
+    val total: mut u64 = 0
+    if files.exists_dir(packs) {
+        total = tree_size(packs)
+    }
+    files.free_path(packs)
+    return total
+}
+
+/// Sum the persistent pack and index bytes for a repository or for every
+/// immediate repository under a namespace directory.
+pub fn used(dir: str.StringView) u64 = trust {
+    if !files.exists_dir(dir) {
+        return 0
+    }
+    val own: u64 = repo_size(dir)
+    if own > 0 {
+        return own
+    }
+    val total: mut u64 = 0
+    val names: list[ref u8] = files.list_dir(dir)
+    for n in names {
+        val child: str.StringView = files.join(dir, str.from_cstr(n))
+        if files.exists_dir(child) {
+            total = total + repo_size(child)
+        }
+        files.free_path(child)
+    }
+    files.free_names(names)
+    return total
+}
+
+test "storage usage sums namespace repositories" {
+    trust {
+        val base: str.StringView = str.from_cstr(fs.temp_dir_cstr())
+        val name_c: ref u8 = @fmtalloc("veins-quota-{d}", {time.now_ns()})
+        val name: str.StringView = str.from_cstr(name_c)
+        val root: str.StringView = files.join(base, name)
+        @free(name_c as ref void)
+        assert files.mkdir_all(root)
+        val owner: str.StringView = files.join(root, str.from_cstr(c"alice"))
+        assert files.mkdir_all(owner)
+        val repo: str.StringView = files.join(owner, str.from_cstr(c"repo"))
+        assert files.mkdir_all(repo)
+        val veins: str.StringView = files.join(repo, str.from_cstr(c".veins"))
+        assert files.mkdir_all(veins)
+        val store: str.StringView = files.join(veins, str.from_cstr(c"store"))
+        assert files.mkdir_all(store)
+        val packs: str.StringView = files.join(store, str.from_cstr(c"packs"))
+        assert files.mkdir_all(packs)
+        val pack: str.StringView = files.join(packs, str.from_cstr(c"a.vpack"))
+        val index: str.StringView = files.join(packs, str.from_cstr(c"a.vidx"))
+        assert files.write_all(pack, bytes.bytes(c"abc", 3))
+        assert files.write_all(index, bytes.bytes(c"defgh", 5))
+        assert used(owner) == 8
+        files.free_path(index)
+        files.free_path(pack)
+        files.free_path(packs)
+        files.free_path(store)
+        files.free_path(veins)
+        files.free_path(repo)
+        files.free_path(owner)
+        val _ = fs.remove_dir_all(root)
+        files.free_path(root)
+    }
+}

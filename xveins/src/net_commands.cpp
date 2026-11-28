@@ -9,6 +9,7 @@
 #include "worktree.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstring>
 #include <iostream>
@@ -901,6 +902,7 @@ int serve_run(const std::vector<std::string> &args) {
   std::string cert;
   std::string key;
   std::string repo_path = ".";
+  std::uint64_t quota_bytes = 0;
   for (std::size_t i = 2; i < args.size(); ++i) {
     const std::string &arg = args[i];
     if (arg == "-stdio") {
@@ -919,6 +921,23 @@ int serve_run(const std::vector<std::string> &args) {
     } else if (arg == "-tls-key") {
       if (i + 1 < args.size())
         key = args[++i];
+    } else if (arg == "-quota") {
+      if (i + 1 >= args.size()) {
+        error_prefix();
+        std::cout << "-quota requires a byte count\n";
+        return 1;
+      }
+      const std::string &value = args[++i];
+      std::uint64_t parsed = 0;
+      const auto result =
+          std::from_chars(value.data(), value.data() + value.size(), parsed);
+      if (result.ec != std::errc() ||
+          result.ptr != value.data() + value.size()) {
+        error_prefix();
+        std::cout << "-quota requires a byte count\n";
+        return 1;
+      }
+      quota_bytes = parsed;
     } else {
       error_prefix();
       std::cout << "unknown serve option: " << arg << "\n";
@@ -932,7 +951,7 @@ int serve_run(const std::vector<std::string> &args) {
       std::cout << "not a veins repository\n";
       return 1;
     }
-    return server::serve_stdio(*repo);
+    return server::serve_stdio(*repo, quota_bytes);
   }
   if (listen.empty()) {
     error_prefix();
@@ -944,7 +963,8 @@ int serve_run(const std::vector<std::string> &args) {
     std::cout << "TLS requires -tls-cert and -tls-key\n";
     return 1;
   }
-  return server::serve_listen(listen, path_from_bytes(root), cert, key);
+  return server::serve_listen(listen, path_from_bytes(root), cert, key,
+                              quota_bytes);
 }
 
 // ---------------------------------------------------------------------------
@@ -1289,10 +1309,12 @@ bool net_help(std::string_view command) {
     return true;
   }
   if (command == "serve") {
-    std::cout << "usage: vn serve -stdio <repo>\n";
+    std::cout << "usage: vn serve -stdio <repo> [-quota <bytes>]\n";
     std::cout << "       vn serve -listen <addr:port> -root <dir> -tls-cert "
-                 "<file> -tls-key <file>\n\n";
+                 "<file> -tls-key <file> [-quota <bytes>]\n\n";
     std::cout << "run the native server over standard input/output or TLS 1.3\n";
+    std::cout << "-quota limits stored pack and index bytes per top-level "
+                 "namespace\n";
     return true;
   }
   if (command == "key") {

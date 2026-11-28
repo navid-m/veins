@@ -22,6 +22,9 @@ namespace vn::server {
 namespace {
 
 constexpr std::size_t MAX_CHUNKS_PER_REQUEST = 4096;
+constexpr std::size_t MAX_PUSH_RECORDS = 100000;
+constexpr std::uint64_t QUOTA_RESERVE = 1u << 20;
+constexpr std::size_t DRAIN_BYTES = 64u << 20;
 
 struct Session {
   net::Stream stream;
@@ -41,10 +44,23 @@ struct Session {
   bool has_public_key = false;
   std::string fingerprint;
   std::vector<Id> haves;
+  std::uint64_t quota_bytes = 0;
   int failed_auth = 0;
   bool closing = false;
   fs::path root;
 };
+
+fs::path quota_dir(const Session &session) {
+  if (session.root.empty())
+    return session.repo_root;
+  std::string_view repo = session.hello_repo;
+  const auto slash = repo.find('/');
+  if (slash != std::string_view::npos)
+    repo = repo.substr(0, slash);
+  if (repo.empty())
+    return session.root;
+  return session.root / path_from_bytes(repo);
+}
 
 std::uint8_t effective_role(const Session &session) {
   if (session.authed)
@@ -619,13 +635,44 @@ bool check_closure(Session &session, const Id &id, std::uint8_t kind) {
   return fine;
 }
 
+bool drain_push(Session &session, std::size_t max_bytes) {
+  std::size_t seen = 0;
+  while (seen <= max_bytes) {
+    auto frame = wire::read_frame(session.stream);
+    if (!frame)
+      return false;
+    if (frame->kind == wire::END)
+      return true;
+    if (frame->kind != wire::RECORDS)
+      return false;
+    seen += frame->payload.size();
+  }
+  return false;
+}
+
 bool handle_put_records(Session &session, const wire::Frame &frame) {
   if (deny(session, frame.request_id, true))
     return true;
+  std::uint64_t limit = 0;
+  if (session.quota_bytes > 0) {
+    const std::uint64_t used = storage_usage(quota_dir(session));
+    if (used + QUOTA_RESERVE >= session.quota_bytes) {
+      if (!drain_push(session, DRAIN_BYTES))
+        session.closing = true;
+      wire::write_error(session.stream, frame.request_id, wire::ERR_QUOTA,
+                        "storage quota exceeded");
+      return true;
+    }
+    limit = session.quota_bytes - used - QUOTA_RESERVE;
+  }
   Writer writer;
+  writer.set_limit(limit);
   blake3_hasher hasher;
   blake3_hasher_init(&hasher);
   bool failed = false;
+  bool too_large = false;
+  bool quota_hit = false;
+  std::size_t records = 0;
   std::vector<Id> accepted;
 
   for (;;) {
@@ -649,6 +696,11 @@ bool handle_put_records(Session &session, const wire::Frame &frame) {
       failed = true;
       break;
     }
+    if (++records > MAX_PUSH_RECORDS) {
+      too_large = true;
+      failed = true;
+      break;
+    }
     blake3_hasher_update(&hasher, incoming.payload.data(),
                          incoming.payload.size());
     auto record = wire::parse_record(bytes_of(incoming.payload));
@@ -663,16 +715,33 @@ bool handle_put_records(Session &session, const wire::Frame &frame) {
     }
     writer.add_known(record->kind, record->id, std::move(record->body));
     accepted.push_back(record->id);
+    if (writer.quota_hit()) {
+      quota_hit = true;
+      failed = true;
+      break;
+    }
   }
 
   if (failed) {
-    wire::write_error(session.stream, frame.request_id,
-                      wire::ERR_HASH_MISMATCH, "record rejected");
+    if (!drain_push(session, DRAIN_BYTES))
+      session.closing = true;
+    if (too_large) {
+      wire::write_error(session.stream, frame.request_id, wire::ERR_TOO_LARGE,
+                        "too many objects in one push");
+    } else if (quota_hit) {
+      wire::write_error(session.stream, frame.request_id, wire::ERR_QUOTA,
+                        "storage quota exceeded");
+    } else {
+      wire::write_error(session.stream, frame.request_id,
+                        wire::ERR_HASH_MISMATCH, "record rejected");
+    }
     return true;
   }
-  if (!writer.finish(session.repo_root)) {
-    wire::write_error(session.stream, frame.request_id, wire::ERR_INTERNAL,
-                      "pack write failed");
+  const int status = writer.finish(session.repo_root);
+  if (status != 0) {
+    wire::write_error(session.stream, frame.request_id,
+                      status == 2 ? wire::ERR_QUOTA : wire::ERR_INTERNAL,
+                      status == 2 ? "storage quota exceeded" : "pack write failed");
     return true;
   }
   open_session_store(session);
@@ -748,6 +817,13 @@ void apply_ref(View &view, std::string_view name,
 bool handle_update_refs(Session &session, const wire::Frame &frame) {
   if (deny(session, frame.request_id, true))
     return true;
+  if (session.quota_bytes > 0 &&
+      storage_usage(quota_dir(session)) + QUOTA_RESERVE >=
+          session.quota_bytes) {
+    wire::write_error(session.stream, frame.request_id, wire::ERR_QUOTA,
+                      "storage quota exceeded");
+    return true;
+  }
   auto updates = proto::decode_update_refs(bytes_of(frame.payload));
   if (!updates) {
     wire::write_error(session.stream, frame.request_id, wire::ERR_BAD_FRAME,
@@ -817,10 +893,12 @@ bool dispatch(Session &session, const wire::Frame &frame) {
 }
 
 void run_session(net::Stream stream, std::optional<fs::path> fixed,
-                 std::optional<fs::path> root, std::string binding) {
+                 std::optional<fs::path> root, std::string binding,
+                 std::uint64_t quota_bytes) {
   Session session;
   session.stream = std::move(stream);
   session.binding = std::move(binding);
+  session.quota_bytes = quota_bytes;
   if (root)
     session.root = *root;
   if (fixed) {
@@ -859,13 +937,14 @@ std::optional<int> parse_port(std::string_view address) {
 
 } // namespace
 
-int serve_stdio(const fs::path &repo) {
-  run_session(net::Stream::stdio_stream(), repo, std::nullopt, {});
+int serve_stdio(const fs::path &repo, std::uint64_t quota_bytes) {
+  run_session(net::Stream::stdio_stream(), repo, std::nullopt, {}, quota_bytes);
   return 0;
 }
 
 int serve_listen(std::string_view address, const fs::path &root,
-                 std::string_view cert_path, std::string_view key_path) {
+                 std::string_view cert_path, std::string_view key_path,
+                 std::uint64_t quota_bytes) {
   net::ignore_sigpipe();
   auto port = parse_port(address);
   if (!port) {
@@ -904,7 +983,7 @@ int serve_listen(std::string_view address, const fs::path &root,
                      exported.size());
     }
     run_session(net::Stream::tls_stream(*accepted, ssl), std::nullopt, root,
-                std::move(binding));
+                std::move(binding), quota_bytes);
   }
   net::close_socket(listener);
   net::tls_ctx_free(ctx);

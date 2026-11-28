@@ -42,6 +42,8 @@ pub val ERR_INTERNAL: u8 = 9
 pub val ERR_UNAUTHENTICATED: u8 = 10
 pub val ERR_FORBIDDEN: u8 = 11
 pub val ERR_AUTH_FAILED: u8 = 12
+pub val ERR_QUOTA: u8 = 13
+pub val ERR_TOO_LARGE: u8 = 14
 
 pub type Frame = {
     kind: mut u8

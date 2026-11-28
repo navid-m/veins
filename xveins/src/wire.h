@@ -47,6 +47,8 @@ enum ErrorCode : std::uint8_t {
   ERR_UNAUTHENTICATED = 10,
   ERR_FORBIDDEN = 11,
   ERR_AUTH_FAILED = 12,
+  ERR_QUOTA = 13,
+  ERR_TOO_LARGE = 14,
 };
 
 struct Frame {

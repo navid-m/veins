@@ -7,6 +7,23 @@ val layout = use("../store/layout.sx")
 val server = use("../server/serve.sx")
 val cmsg   = use("../core/msg.sx")
 
+fn parse_u64(text: bytes.Bytes) option[u64] = trust {
+    if text.len == 0 {
+        return none
+    }
+    val value: mut u64 = 0
+    val i: mut usize = 0
+    for i < text.len {
+        val c: u8 = bytes.Bytes.at(text, i)
+        if c < 48 || c > 57 {
+            return none
+        }
+        value = value * 10 + (c - 48) as u64
+        i++
+    }
+    return some value
+}
+
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val stdio_mode: mut bool = false
     val listen: mut bytes.Bytes = bytes.empty()
@@ -14,6 +31,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val cert: mut bytes.Bytes = bytes.empty()
     val key: mut bytes.Bytes = bytes.empty()
     val repo_path: mut str.StringView = str.from_cstr(c".")
+    val quota_bytes: mut u64 = 0
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
@@ -60,6 +78,29 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                         i++
                     }
                 }
+            } elif bytes.Bytes.eql(av, bytes.bytes(c"-quota", 6)) {
+                val v = @get(args, i + 1)
+                if v is some r {
+                    val parsed = parse_u64(bytes.from_cstr(r))
+                    if parsed is none {
+                        cmsg.error_prefix()
+                        stdio.eprint("-quota requires a byte count\n", {})
+                        return 1
+                    }
+                    match parsed {
+                        some n => {
+                            quota_bytes = n
+                        }
+                        none => {
+                            return 1
+                        }
+                    }
+                    i++
+                } else {
+                    cmsg.error_prefix()
+                    stdio.eprint("-quota requires a byte count\n", {})
+                    return 1
+                }
             } else {
                 cmsg.error_prefix()
                 stdio.eprint("unknown serve option: {s}\n", {str.from_cstr(a)})
@@ -84,7 +125,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                 return 1
             }
         }
-        return server.serve_stdio(repo)
+        return server.serve_stdio(repo, quota_bytes)
     }
     if listen.ptr == none {
         cmsg.error_prefix()
@@ -99,7 +140,7 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val root_repo: layout.Repo = layout.Repo{
         root: bytes.Bytes.dup(bytes.bytes(root.ptr, root.len))
     }
-    val code: i32 = server.serve_listen(listen, root_repo, cert, key)
+    val code: i32 = server.serve_listen(listen, root_repo, cert, key, quota_bytes)
     layout.free_repo(root_repo)
     bytes.free_owned(listen)
     bytes.free_owned(cert)

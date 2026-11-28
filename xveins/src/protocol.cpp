@@ -762,7 +762,7 @@ bool Client::receive_stream(const fs::path &repo) {
       return false;
   }
 
-  if (!writer.finish(repo)) {
+  if (writer.finish(repo) != 0) {
     set_error("cannot write incoming objects to the store");
     return false;
   }

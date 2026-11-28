@@ -440,10 +440,11 @@ fn show_push() void = trust {
 }
 
 fn show_serve() void = trust {
-    stdio.puts("usage: vn serve -stdio <repo>")
-    stdio.puts("       vn serve -listen <addr:port> -root <dir> -tls-cert <file> -tls-key <file>")
+    stdio.puts("usage: vn serve -stdio <repo> [-quota <bytes>]")
+    stdio.puts("       vn serve -listen <addr:port> -root <dir> -tls-cert <file> -tls-key <file> [-quota <bytes>]")
     stdio.puts("")
     stdio.puts("run the native server over standard input/output or TLS 1.3")
+    stdio.puts("-quota limits stored pack and index bytes per top-level namespace")
 }
 
 fn show_key() void = trust {

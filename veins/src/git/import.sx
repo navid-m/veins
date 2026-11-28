@@ -1437,7 +1437,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
         @free(up)
     }
 
-    val wrote: bool = writer.finish(ctx.writer)
+    val wrote: bool = writer.finish(ctx.writer) == 0
     if !wrote {
         msg.error_prefix()
         stdio.eprint("failed to write object pack\n", {})
