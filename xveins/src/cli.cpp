@@ -2565,7 +2565,7 @@ int cli_run(const std::vector<std::string>& args) {
     const std::string& cmd = args[1];
     if (cmd == "init")
         return run_init(args);
-    if (cmd == "stat" || cmd == "status")
+    if (cmd == "stat" || cmd == "status" || cmd == "s")
         return run_status();
     if (cmd == "ls")
         return run_ls(args);
