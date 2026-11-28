@@ -3,6 +3,7 @@
 #include "object.h"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -100,6 +101,11 @@ struct Loc {
     std::size_t pack_index = 0;
     std::size_t record_index = 0;
     std::uint8_t kind = 0;
+    std::uint64_t record_offset = 0;
+    std::uint64_t data_offset = 0;
+    std::uint64_t raw_len = 0;
+    std::uint64_t stored_len = 0;
+    std::uint8_t compression = 0;
 };
 
 struct StoreHandle {
@@ -137,12 +143,16 @@ public:
         return root_;
     }
     void preload();
+    std::map<Id, bool>& tree_conflict_cache() {
+        return tree_conflict_cache_;
+    }
 
 private:
     bool ensure_index(StoreHandle& handle);
     bool ensure_pack(StoreHandle& handle);
     fs::path root_;
     std::vector<StoreHandle> handles_;
+    std::map<Id, bool> tree_conflict_cache_;
 };
 
 // ---------------------------------------------------------------------------
@@ -183,6 +193,11 @@ private:
     bool quota_hit_ = false;
 };
 
+struct ChainedOperation {
+    View view;
+    std::string description;
+};
+
 class Txn {
 public:
     static Result<Txn> begin(const fs::path& root, Store& store);
@@ -212,6 +227,7 @@ public:
     }
 
     Status finish(std::string_view description);
+    Status finish_chain(std::vector<ChainedOperation> operations);
 
 private:
     Txn() = default;

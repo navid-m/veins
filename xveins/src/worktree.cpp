@@ -145,8 +145,7 @@ bool save_cache(const fs::path& root, const std::vector<CacheEntry>& entries,
         w.id(entry.target);
     }
     const fs::path final_path = working_copy_dir(root) / "stat-cache";
-    const fs::path tmp_path = tmp_dir(root) / "stat-cache.tmp";
-    return write_atomic(tmp_path, final_path, w.view());
+    return write_file(final_path, w.view());
 }
 
 const CacheEntry* cache_lookup(const Cache& cache, std::string_view path) {
@@ -685,8 +684,13 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
                     const std::size_t index = next.fetch_add(1);
                     if (index >= files.size() || failed.load(std::memory_order_relaxed))
                         return;
+                    const auto& entry = files[index];
+                    const FlatEntry* old_entry = find_flat(old_entries, entry.path);
+                    if (old_entry && old_entry->kind == entry.kind &&
+                        std::memcmp(old_entry->target.data(), entry.target.data(), ID_LEN) == 0)
+                        continue;
                     std::string local_error;
-                    if (!write_entry(store, root, files[index], local_error)) {
+                    if (!write_entry(store, root, entry, local_error)) {
                         std::lock_guard<std::mutex> lock(error_mutex);
                         if (!failed.exchange(true))
                             error_path = std::move(local_error);
@@ -877,10 +881,7 @@ int checkout_materialize_commit(const fs::path& root, Store& store, std::optiona
     if (old_root && std::memcmp(old_root->data(), new_root.data(), ID_LEN) == 0)
         return 0;
     const auto old_entries = flatten_or_empty(store, old_root);
-    const int status = materialize_tree(store, root, old_entries, new_root);
-    if (status == 0)
-        clear_stat_cache(root);
-    return status;
+    return materialize_tree(store, root, old_entries, new_root);
 }
 
 void clear_stat_cache(const fs::path& root) {
@@ -921,11 +922,11 @@ std::optional<Id> create_working_copy_commit(Txn& tx, const Id& parent) {
 }
 
 int checkout_run(const fs::path& root, std::string_view rev) {
-    const int snap = snapshot_run(root);
+    Store store = Store::open_all(root);
+    const int snap = snapshot_run(root, store);
     if (snap != 0)
         return snap;
 
-    Store store = Store::open_all(root);
     auto view = current_view(root, store);
     if (!view) {
         error_prefix();

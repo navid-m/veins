@@ -832,6 +832,22 @@ std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p) {
 #endif
 }
 
+std::optional<std::vector<std::uint8_t>> read_file_range(const fs::path& p, std::uint64_t offset,
+                                                         std::size_t length) {
+    std::ifstream in(p, std::ios::binary);
+    if (!in)
+        return std::nullopt;
+    in.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+    if (!in)
+        return std::nullopt;
+    std::vector<std::uint8_t> data(length);
+    if (length > 0) {
+        in.read(reinterpret_cast<char*>(data.data()), static_cast<std::streamsize>(length));
+        data.resize(static_cast<std::size_t>(in.gcount()));
+    }
+    return data;
+}
+
 Result<std::vector<std::uint8_t>> read_file(const fs::path& p) {
     auto data = read_file_opt(p);
     if (!data)
@@ -1312,7 +1328,16 @@ static std::optional<std::string> unquote_toml(std::string_view raw) {
     return std::string(raw);
 }
 
-static std::optional<std::string> user_config_value(bool want_name) {
+static std::string user_config_full_key(std::string_view section, std::string_view key) {
+    if (section.empty())
+        return std::string(key);
+    std::string out(section);
+    out.push_back('.');
+    out.append(key);
+    return out;
+}
+
+static std::optional<std::string> read_user_config_value(std::string_view wanted) {
     const fs::path path = user_config_path();
     if (path.empty())
         return std::nullopt;
@@ -1320,7 +1345,7 @@ static std::optional<std::string> user_config_value(bool want_name) {
     if (!data)
         return std::nullopt;
     std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
-    bool in_user = false;
+    std::string section;
     std::size_t start = 0;
     while (start <= text.size()) {
         std::size_t end = text.find('\n', start);
@@ -1330,17 +1355,13 @@ static std::optional<std::string> user_config_value(bool want_name) {
         if (!line.empty() && line.front() != '#') {
             if (line.front() == '[') {
                 const std::size_t close = line.find(']');
-                if (close != std::string_view::npos) {
-                    in_user = trim_view(line.substr(1, close - 1)) == "user";
-                }
+                if (close != std::string_view::npos)
+                    section = trim_copy(line.substr(1, close - 1));
             } else {
                 const std::size_t eq = line.find('=');
                 if (eq != std::string_view::npos) {
                     const std::string_view key = trim_view(line.substr(0, eq));
-                    const bool matches =
-                        (in_user && key == (want_name ? "name" : "email")) ||
-                        (!in_user && key == (want_name ? "user.name" : "user.email"));
-                    if (matches) {
+                    if (user_config_full_key(section, key) == wanted) {
                         std::string_view value = line.substr(eq + 1);
                         std::string value_copy = strip_comment(value);
                         auto decoded = unquote_toml(value_copy);
@@ -1357,11 +1378,54 @@ static std::optional<std::string> user_config_value(bool want_name) {
     return std::nullopt;
 }
 
+std::optional<std::string> user_config_value(std::string_view key) {
+    return read_user_config_value(key);
+}
+
+std::map<std::string, std::string> user_config_entries() {
+    std::map<std::string, std::string> out;
+    const fs::path path = user_config_path();
+    if (path.empty())
+        return out;
+    const auto data = read_file_opt(path);
+    if (!data)
+        return out;
+    std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
+    std::string section;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos)
+            end = text.size();
+        const std::string_view line = trim_view(text.substr(start, end - start));
+        if (!line.empty() && line.front() != '#') {
+            if (line.front() == '[') {
+                const std::size_t close = line.find(']');
+                if (close != std::string_view::npos)
+                    section = trim_copy(line.substr(1, close - 1));
+            } else {
+                const std::size_t eq = line.find('=');
+                if (eq != std::string_view::npos) {
+                    const std::string_view key = trim_view(line.substr(0, eq));
+                    std::string value_copy = strip_comment(line.substr(eq + 1));
+                    auto decoded = unquote_toml(value_copy);
+                    if (decoded)
+                        out[user_config_full_key(section, key)] = *decoded;
+                }
+            }
+        }
+        if (end == text.size())
+            break;
+        start = end + 1;
+    }
+    return out;
+}
+
 std::optional<std::string> user_config_author_name() {
-    return user_config_value(true);
+    return user_config_value("user.name");
 }
 std::optional<std::string> user_config_author_email() {
-    return user_config_value(false);
+    return user_config_value("user.email");
 }
 
 static std::string toml_quote(std::string_view value) {
@@ -1394,9 +1458,7 @@ static std::string toml_quote(std::string_view value) {
 }
 
 static bool update_user_config(std::string_view key, const std::optional<std::string>& value) {
-    const bool want_name = key == "user.name";
-    const bool want_email = key == "user.email";
-    if (!want_name && !want_email)
+    if (key.empty())
         return false;
     const fs::path path = user_config_path();
     if (path.empty())
@@ -1419,13 +1481,12 @@ static bool update_user_config(std::string_view key, const std::optional<std::st
 
     std::vector<std::string> out;
     out.reserve(lines.size() + 1);
-    bool in_user = false;
+    std::string section;
     for (const auto& line : lines) {
         const std::string_view t = trim_view(line);
         if (!t.empty() && t.front() == '[') {
             const std::size_t close = t.find(']');
-            in_user =
-                close != std::string_view::npos && trim_view(t.substr(1, close - 1)) == "user";
+            section = close != std::string_view::npos ? trim_copy(t.substr(1, close - 1)) : "";
             out.push_back(line);
             continue;
         }
@@ -1435,16 +1496,13 @@ static bool update_user_config(std::string_view key, const std::optional<std::st
             continue;
         }
         const std::string_view k = trim_view(t.substr(0, eq));
-        const bool remove_name =
-            (in_user && want_name && k == "name") || (!in_user && want_name && k == "user.name");
-        const bool remove_email = (in_user && want_email && k == "email") ||
-                                  (!in_user && want_email && k == "user.email");
-        if (!remove_name && !remove_email)
+        if (user_config_full_key(section, k) != key)
             out.push_back(line);
     }
 
     if (value) {
-        std::string entry = want_name ? "user.name = " : "user.email = ";
+        std::string entry(key);
+        entry += " = ";
         entry += toml_quote(*value);
         out.insert(out.begin(), std::move(entry));
     } else {
@@ -1469,6 +1527,83 @@ bool user_config_set(std::string_view key, std::string_view value) {
 
 bool user_config_remove(std::string_view key) {
     return update_user_config(key, std::nullopt);
+}
+
+static std::string shell_quote_arg(std::string_view value) {
+#if defined(_WIN32)
+    std::string out = "\"";
+    for (char c : value) {
+        if (c == '"')
+            out.push_back('\\');
+        out.push_back(c);
+    }
+    out.push_back('"');
+    return out;
+#else
+    std::string out = "'";
+    for (char c : value) {
+        if (c == '\'')
+            out += "'\\''";
+        else
+            out.push_back(c);
+    }
+    out.push_back('\'');
+    return out;
+#endif
+}
+
+std::string editor_command(const fs::path& repo_root) {
+    if (auto value = user_config_value("editor")) {
+        if (!value->empty())
+            return *value;
+    }
+    if (auto value = user_config_value("core.editor")) {
+        if (!value->empty())
+            return *value;
+    }
+    if (auto value = repo_config_value(repo_root, "editor")) {
+        if (!value->empty())
+            return *value;
+    }
+    if (const char* value = std::getenv("VN_EDITOR")) {
+        if (value[0] != '\0')
+            return value;
+    }
+    if (const char* value = std::getenv("VISUAL")) {
+        if (value[0] != '\0')
+            return value;
+    }
+    if (const char* value = std::getenv("EDITOR")) {
+        if (value[0] != '\0')
+            return value;
+    }
+#if defined(_WIN32)
+    return "notepad";
+#else
+    return "vi";
+#endif
+}
+
+bool run_editor(const fs::path& repo_root, const std::vector<std::string>& paths,
+                const std::optional<fs::path>& message_file) {
+    std::string command = editor_command(repo_root);
+    for (const auto& path : paths) {
+        command.push_back(' ');
+        command += shell_quote_arg(path);
+    }
+    if (message_file) {
+        command.push_back(' ');
+        command += shell_quote_arg(path_to_bytes(*message_file));
+    }
+    return std::system(command.c_str()) == 0;
+}
+
+bool stdin_is_terminal() {
+#if defined(_WIN32)
+    return _isatty(_fileno(stdin)) != 0;
+#else
+    return ::isatty(STDIN_FILENO) != 0;
+#endif
 }
 
 std::optional<std::string> current_bookmark_name(const fs::path& repo_root) {

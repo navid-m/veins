@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <thread>
 #include <unordered_set>
 
@@ -608,10 +609,8 @@ Store Store::open_all(const fs::path& root) {
 }
 
 void Store::preload() {
-    for (auto& handle : handles_) {
+    for (auto& handle : handles_)
         (void)ensure_index(handle);
-        (void)ensure_pack(handle);
-    }
 }
 
 void Store::refresh(const fs::path& root) {
@@ -640,6 +639,38 @@ void Store::refresh(const fs::path& root) {
         [](const StoreHandle& a, const StoreHandle& b) { return a.mtime_ns >= b.mtime_ns; });
 }
 
+static std::optional<Loc> read_record_loc(StoreHandle& handle, std::size_t pack_index,
+                                          std::uint64_t offset, const Id& expected) {
+    auto header = read_file_range(handle.path, offset, 96);
+    if (!header || header->size() < 34)
+        return std::nullopt;
+    Reader r(bytes_of(*header));
+    const auto id = r.id();
+    const auto type = r.u8();
+    const auto compression = r.u8();
+    const auto raw_len = r.varint();
+    const auto stored_len = r.varint();
+    if (!id || !type || !compression || !raw_len || !stored_len)
+        return std::nullopt;
+    if (std::memcmp(id->data(), expected.data(), ID_LEN) != 0)
+        return std::nullopt;
+    if (!type_valid(*type) || *compression > 1 || *raw_len == 0)
+        return std::nullopt;
+    if (*raw_len > pack_type_limit(*type))
+        return std::nullopt;
+    if (*compression == 0 && *raw_len != *stored_len)
+        return std::nullopt;
+    Loc loc;
+    loc.pack_index = pack_index;
+    loc.kind = *type;
+    loc.record_offset = offset;
+    loc.data_offset = offset + r.offset();
+    loc.raw_len = *raw_len;
+    loc.stored_len = *stored_len;
+    loc.compression = *compression;
+    return loc;
+}
+
 std::optional<Loc> Store::find(const Id& id) {
     for (std::size_t i = 0; i < handles_.size(); ++i) {
         auto& handle = handles_[i];
@@ -649,12 +680,8 @@ std::optional<Loc> Store::find(const Id& id) {
         if (!pos)
             continue;
         const std::uint64_t offset = handle.index->offsets[*pos];
-        if (!ensure_pack(handle))
-            continue;
-        const auto rec = handle.pack->find_by_offset(offset);
-        if (!rec)
-            continue;
-        return Loc{i, *rec, handle.pack->records[*rec].type};
+        if (auto loc = read_record_loc(handle, i, offset, id))
+            return loc;
     }
     return std::nullopt;
 }
@@ -663,9 +690,20 @@ Result<std::vector<std::uint8_t>> Store::get(const Loc& loc) {
     if (loc.pack_index >= handles_.size())
         return fail(ErrorKind::Corrupt, 0);
     auto& handle = handles_[loc.pack_index];
-    if (!ensure_pack(handle))
-        return fail(ErrorKind::Corrupt, 0);
-    return handle.pack->get(loc.record_index);
+    if (loc.stored_len > std::numeric_limits<std::size_t>::max())
+        return fail(ErrorKind::LimitExceeded, loc.data_offset);
+    auto stored =
+        read_file_range(handle.path, loc.data_offset, static_cast<std::size_t>(loc.stored_len));
+    if (!stored || static_cast<std::uint64_t>(stored->size()) != loc.stored_len)
+        return fail(ErrorKind::Io, 0);
+    if (loc.compression == 0)
+        return std::move(*stored);
+    auto raw_len = static_cast<std::size_t>(loc.raw_len);
+    std::vector<std::uint8_t> out(raw_len);
+    const std::size_t n = ZSTD_decompress(out.data(), raw_len, stored->data(), stored->size());
+    if (ZSTD_isError(n) || n != raw_len)
+        return fail(ErrorKind::Corrupt, loc.data_offset);
+    return out;
 }
 
 std::optional<std::vector<std::uint8_t>> Store::read_body(const Id& id, std::uint8_t expected) {
@@ -1112,29 +1150,42 @@ static std::string user_name() {
 }
 
 Status Txn::finish(std::string_view description) {
-    sort_view(view_);
-    const auto view_body = encode_view(view_);
-    const Id view_id = writer_.add(TYPE_VIEW, view_body);
-    const std::int64_t now = unix_now_millis();
+    std::vector<ChainedOperation> operations;
+    operations.push_back(ChainedOperation{view_, std::string(description)});
+    return finish_chain(std::move(operations));
+}
 
-    Operation op;
-    op.parents = parents_;
-    op.view = view_id;
-    op.start = Reader::TimeMs{start_ms_, 0};
-    op.end = Reader::TimeMs{now, 0};
-    op.hostname = host_name();
-    op.username = user_name();
-    op.description = std::string(description);
-    op.tags.push_back(KeyValue{"command", std::string(description)});
-    const auto op_body = encode_operation(op);
-    const Id op_id = writer_.add(TYPE_OPERATION, op_body);
+Status Txn::finish_chain(std::vector<ChainedOperation> operations) {
+    if (operations.empty())
+        return fail_io("no operations to write");
+    std::vector<Id> op_parents = parents_;
+    Id last_op{};
+    for (auto& item : operations) {
+        sort_view(item.view);
+        const auto view_body = encode_view(item.view);
+        const Id view_id = writer_.add(TYPE_VIEW, view_body);
+        const std::int64_t now = unix_now_millis();
+
+        Operation op;
+        op.parents = op_parents;
+        op.view = view_id;
+        op.start = Reader::TimeMs{start_ms_, 0};
+        op.end = Reader::TimeMs{now, 0};
+        op.hostname = host_name();
+        op.username = user_name();
+        op.description = item.description;
+        op.tags.push_back(KeyValue{"command", item.description});
+        const auto op_body = encode_operation(op);
+        last_op = writer_.add(TYPE_OPERATION, op_body);
+        op_parents.assign(1, last_op);
+    }
 
     if (writer_.finish(root_) != 0) {
         error_prefix();
         std::cout << "failed to write object pack\n";
         return fail_io("failed to write object pack");
     }
-    if (!write_head(root_, op_id))
+    if (!write_head(root_, last_op))
         return fail_io("failed to write operation head");
     for (const auto& parent : parents_)
         (void)delete_head(root_, parent);
@@ -1428,6 +1479,10 @@ int find_tree_name(const Tree& tree, std::string_view name) {
 }
 
 static bool conflicted_into(Store& store, const Id& tree_id, std::size_t depth) {
+    auto& cache = store.tree_conflict_cache();
+    const auto cached = cache.find(tree_id);
+    if (cached != cache.end())
+        return cached->second;
     if (depth > 4096)
         return true;
     auto body = store.read_body(tree_id, TYPE_TREE);
@@ -1436,13 +1491,19 @@ static bool conflicted_into(Store& store, const Id& tree_id, std::size_t depth) 
     auto tree = decode_tree(bytes_of(*body));
     if (!tree)
         return true;
+    bool found = false;
     for (const auto& entry : tree->entries) {
-        if (entry.kind == KIND_CONFLICT)
-            return true;
-        if (entry.kind == KIND_SUBTREE && conflicted_into(store, entry.target, depth + 1))
-            return true;
+        if (entry.kind == KIND_CONFLICT) {
+            found = true;
+            break;
+        }
+        if (entry.kind == KIND_SUBTREE && conflicted_into(store, entry.target, depth + 1)) {
+            found = true;
+            break;
+        }
     }
-    return false;
+    cache.emplace(tree_id, found);
+    return found;
 }
 
 bool tree_conflicted(Store& store, const Id& tree_id) {

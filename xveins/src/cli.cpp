@@ -79,6 +79,60 @@ Result<std::vector<std::string>> parse_message(const std::vector<std::string>& a
     return parts;
 }
 
+std::optional<std::string> edit_commit_message(const fs::path& root, std::string_view initial) {
+    const fs::path file = tmp_dir(root) / "commit-message.txt";
+    std::string body(initial);
+    if (!body.empty() && body.back() != '\n')
+        body.push_back('\n');
+    body += "\n# Enter a commit message. Lines starting with '#' are ignored.\n";
+    if (!write_file(file, bytes_of(body))) {
+        error_prefix();
+        std::cout << "cannot write message file\n";
+        return std::nullopt;
+    }
+    if (!run_editor(root, {}, file)) {
+        (void)remove_file(file);
+        error_prefix();
+        std::cout << "editor exited with an error\n";
+        return std::nullopt;
+    }
+    auto data = read_file_opt(file);
+    (void)remove_file(file);
+    if (!data)
+        return std::nullopt;
+    std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
+    std::vector<std::string> lines;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos)
+            end = text.size();
+        std::string line(text.substr(start, end - start));
+        const auto first = line.find_first_not_of(" \t\r");
+        if (first != std::string::npos && line[first] == '#')
+            line.clear();
+        else if (first == std::string::npos)
+            line.clear();
+        else
+            line.erase(0, first);
+        lines.push_back(std::move(line));
+        if (end == text.size())
+            break;
+        start = end + 1;
+    }
+    while (!lines.empty() && lines.back().empty())
+        lines.pop_back();
+    while (!lines.empty() && lines.front().empty())
+        lines.erase(lines.begin());
+    std::string out;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (i != 0)
+            out.push_back('\n');
+        out += lines[i];
+    }
+    return out;
+}
+
 void print_cell(std::string_view text, std::size_t width, Color color, bool dim) {
     if (dim) {
         print_styled(text, color, true, false);
@@ -490,10 +544,10 @@ int run_status() {
     const auto root = open_repo();
     if (!root)
         return 1;
-    const int snap = snapshot_run(*root);
+    Store store = Store::open_all(*root);
+    const int snap = snapshot_run(*root, store);
     if (snap != 0)
         return snap;
-    Store store = Store::open_all(*root);
     auto view = current_view(*root, store);
     if (!view) {
         error_prefix();
@@ -529,7 +583,10 @@ int run_status() {
                 old_tree = parent_commit->root_tree;
         }
     }
-    const auto changes = compare_trees(store, old_tree, new_tree);
+    const bool trees_equal =
+        old_tree && new_tree && std::memcmp(old_tree->data(), new_tree->data(), ID_LEN) == 0;
+    const auto changes =
+        trees_equal ? std::vector<TreeChange>{} : compare_trees(store, old_tree, new_tree);
     std::size_t conflicts = 0;
     for (const auto& change : changes) {
         if (change.old_kind == KIND_MISSING) {
@@ -643,10 +700,10 @@ int run_log(const std::vector<std::string>& args) {
     const auto root = open_repo();
     if (!root)
         return 1;
-    const int snap = snapshot_run(*root);
+    Store store = Store::open_all(*root);
+    const int snap = snapshot_run(*root, store);
     if (snap != 0)
         return snap;
-    Store store = Store::open_all(*root);
     auto view = current_view(*root, store);
     if (!view) {
         error_prefix();
@@ -654,14 +711,13 @@ int run_log(const std::vector<std::string>& args) {
         return 1;
     }
     const auto wc = working_copy_id(*view);
-    std::vector<Id> ids;
+    std::vector<Id> stack;
     if (rev.empty() || rev == "all()") {
-        const auto roots = view_roots(*view);
-        ids = collect_commits(store, roots);
+        stack = view_roots(*view);
     } else if (auto one = resolve_revision(store, *view, rev)) {
-        const std::vector<Id> start{*one};
-        ids = collect_commits(store, start);
+        stack.push_back(*one);
     }
+    std::set<Id> seen(stack.begin(), stack.end());
 
     struct Rec {
         Id id{};
@@ -673,7 +729,9 @@ int run_log(const std::vector<std::string>& args) {
         bool has_changes = false;
     };
     std::vector<Rec> recs;
-    for (const auto& id : ids) {
+    while (!stack.empty()) {
+        const Id id = stack.back();
+        stack.pop_back();
         auto loaded = load_commit(store, id);
         if (!loaded)
             continue;
@@ -687,6 +745,10 @@ int run_log(const std::vector<std::string>& args) {
         if (wc && std::memcmp(wc->data(), id.data(), ID_LEN) == 0)
             rec.has_changes = has_changes(store, *loaded);
         recs.push_back(std::move(rec));
+        for (const auto& parent : loaded->commit.parents) {
+            if (seen.insert(parent).second)
+                stack.push_back(parent);
+        }
     }
     std::stable_sort(recs.begin(), recs.end(),
                      [](const Rec& a, const Rec& b) { return a.seconds > b.seconds; });
@@ -1202,7 +1264,7 @@ int run_new(const std::vector<std::string>& args) {
 }
 
 int describe_impl(const fs::path& root, Store& store, const std::vector<std::string>& parts,
-                  bool require_changes) {
+                  bool require_changes, bool start_new = false) {
     const int snap = snapshot_run(root, store);
     if (snap != 0)
         return snap;
@@ -1251,6 +1313,32 @@ int describe_impl(const fs::path& root, Store& store, const std::vector<std::str
     }
     set_workspace(tx->view(), new_id);
     rebuild_heads(tx->view());
+    if (start_new) {
+        std::vector<ChainedOperation> operations;
+        operations.push_back(ChainedOperation{tx->view(), "describe"});
+        Commit next;
+        next.version = 1;
+        next.parents = {new_id};
+        next.root_tree = commit.root_tree;
+        next.change_id = random_change_id();
+        next.author = sig;
+        next.committer = sig;
+        next.message = "";
+        next.renames_state = RENAMES_RECORDED;
+        const auto next_encoded = encode_commit(next);
+        const Id next_id = tx->add_object(TYPE_COMMIT, next_encoded);
+        remove_head(tx->view(), new_id);
+        set_workspace(tx->view(), next_id);
+        rebuild_heads(tx->view());
+        operations.push_back(ChainedOperation{tx->view(), "new"});
+        const auto status = tx->finish_chain(std::move(operations));
+        if (!status)
+            return 1;
+        store.refresh(root);
+        (void)mark_native(root, new_id);
+        (void)mark_native(root, next_id);
+        return 0;
+    }
     const auto status = tx->finish("describe");
     if (!status)
         return 1;
@@ -1274,59 +1362,28 @@ int run_commit(const std::vector<std::string>& args) {
     auto parsed = parse_message(args, 2);
     if (!parsed)
         return 1;
+    const auto root = open_repo();
+    if (!root)
+        return 1;
+    if (message_is_blank(*parsed) && stdin_is_terminal()) {
+        auto edited = edit_commit_message(*root, join_args(*parsed));
+        if (!edited || edited->empty()) {
+            error_prefix();
+            std::cout << "commit requires a non-empty message (-message)\n";
+            return 1;
+        }
+        *parsed = {*edited};
+    }
     if (message_is_blank(*parsed)) {
         error_prefix();
         std::cout << "commit requires a non-empty message (-message)\n";
         return 1;
     }
-    const auto root = open_repo();
-    if (!root)
-        return 1;
     Store store = Store::open_all(*root);
-    const int described = describe_impl(*root, store, *parsed, true);
+    const int described = describe_impl(*root, store, *parsed, true, true);
     if (described == 2)
         return 0;
-    if (described != 0)
-        return described;
-
-    auto tx = Txn::begin(*root, store);
-    if (!tx) {
-        error_prefix();
-        std::cout << "cannot load repository state\n";
-        return 1;
-    }
-    const auto wc = working_copy_id(tx->view());
-    if (!wc) {
-        error_prefix();
-        std::cout << "no working-copy commit\n";
-        return 1;
-    }
-    auto loaded = load_commit(store, *wc);
-    if (!loaded) {
-        error_prefix();
-        std::cout << "cannot read working-copy commit\n";
-        return 1;
-    }
-    const Sig sig = identity_signature(*root);
-    Commit commit;
-    commit.version = 1;
-    commit.parents = {*wc};
-    commit.root_tree = loaded->commit.root_tree;
-    commit.change_id = random_change_id();
-    commit.author = sig;
-    commit.committer = sig;
-    commit.message = "";
-    commit.renames_state = RENAMES_RECORDED;
-    const auto encoded = encode_commit(commit);
-    const Id new_id = tx->add_object(TYPE_COMMIT, encoded);
-    remove_head(tx->view(), *wc);
-    set_workspace(tx->view(), new_id);
-    rebuild_heads(tx->view());
-    const auto status = tx->finish("new");
-    if (!status)
-        return 1;
-    (void)mark_native(*root, new_id);
-    return 0;
+    return described;
 }
 
 std::optional<Id> mapped_id(const std::vector<Id>& old_ids, const std::vector<Id>& new_ids,
@@ -1525,6 +1582,30 @@ int run_checkout(const std::vector<std::string>& args) {
     if (!root)
         return 1;
     return checkout_run(*root, rev);
+}
+
+int run_edit(const std::vector<std::string>& args) {
+    std::vector<std::string> paths;
+    bool end_flags = false;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (!end_flags && arg == "--") {
+            end_flags = true;
+        } else if (!end_flags && is_flag(arg)) {
+            error_prefix();
+            std::cout << "unknown flag: " << arg << "\n";
+            return 1;
+        } else {
+            paths.push_back(arg);
+        }
+    }
+    if (paths.empty())
+        paths.push_back(".");
+    std::optional<fs::path> root = discover_repo(".");
+    fs::path config_root = root ? *root : fs::current_path();
+    if (!run_editor(config_root, paths))
+        return 1;
+    return 0;
 }
 
 int run_fsck(const std::vector<std::string>& args) {
@@ -1937,6 +2018,7 @@ void usage() {
     std::cout << "  remote       manage native remotes\n";
     std::cout << "  clone        clone a repository over the native protocol\n";
     std::cout << "  fetch        fetch from a native remote\n";
+    std::cout << "  gg           fetch the active remote, or clone a URL\n";
     std::cout << "  push         push a bookmark to a native remote\n";
     std::cout << "  serve        run the native server over stdio or TLS\n";
     std::cout << "  key          manage local Ed25519 keys\n";
@@ -1960,6 +2042,7 @@ void usage() {
     std::cout << "  bmk          manage named branch pointers\n";
     std::cout << "  tag          manage named tags\n";
     std::cout << "  cfg          read and write configuration\n";
+    std::cout << "  edit         open paths in the configured text editor\n";
     std::cout << "  rm           untrack paths, keeping files on disk by default\n";
     std::cout << "  mv           move a tracked file and record the rename\n";
     std::cout << "  ex           add paths or globs to .vnexclude\n";
@@ -2145,7 +2228,16 @@ void show_cfg() {
     std::cout << "  vn cfg <key>                print a value\n";
     std::cout << "  vn cfg <key> <value>        set a value\n";
     std::cout << "  vn cfg -unset <key>         remove a key\n";
-    std::cout << "  vn cfg -global ...          use the user config instead\n";
+    std::cout << "  vn cfg -global ...          use the user config instead\n\n";
+    std::cout << "the global editor command is read from 'editor' or 'core.editor'\n";
+    std::cout << "  vn cfg -global editor \"code --wait\"\n";
+}
+
+void show_edit() {
+    std::cout << "usage: vn edit [<path>...]\n\n";
+    std::cout << "open paths in the configured text editor\n\n";
+    std::cout << "the editor is read from the global 'editor' or 'core.editor' key,\n";
+    std::cout << "then $VN_EDITOR, $VISUAL, and $EDITOR. With no paths, opens '.'.\n";
 }
 
 void show_rm() {
@@ -2305,6 +2397,8 @@ int run_help(const std::vector<std::string>& args) {
         show_tag();
     else if (cmd == "cfg")
         show_cfg();
+    else if (cmd == "edit")
+        show_edit();
     else if (cmd == "rm")
         show_rm();
     else if (cmd == "mv")
@@ -2405,6 +2499,8 @@ int cli_run(const std::vector<std::string>& args) {
         return tag_run(args);
     if (cmd == "cfg" || cmd == "config")
         return cfg_run(args);
+    if (cmd == "edit")
+        return run_edit(args);
     if (cmd == "rm")
         return rm_run(args);
     if (cmd == "mv")
@@ -2440,6 +2536,8 @@ int cli_run(const std::vector<std::string>& args) {
         return clone_run(args);
     if (cmd == "fetch")
         return fetch_run(args);
+    if (cmd == "gg")
+        return gg_run(args);
     if (cmd == "push")
         return push_run(args);
     if (cmd == "serve")

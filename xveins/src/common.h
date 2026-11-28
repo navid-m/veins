@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -385,6 +386,8 @@ std::string path_display(const fs::path& p);
 
 Result<std::vector<std::uint8_t>> read_file(const fs::path& p);
 std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p);
+std::optional<std::vector<std::uint8_t>> read_file_range(const fs::path& p, std::uint64_t offset,
+                                                         std::size_t length);
 bool write_file(const fs::path& p, Bytes data);
 bool append_file(const fs::path& p, Bytes data);
 bool write_atomic(const fs::path& final_path, Bytes data);
@@ -433,8 +436,15 @@ struct Sig {
 Sig identity_signature(const fs::path& repo_root);
 std::optional<std::string> user_config_author_name();
 std::optional<std::string> user_config_author_email();
+std::optional<std::string> user_config_value(std::string_view key);
+std::map<std::string, std::string> user_config_entries();
 bool user_config_set(std::string_view key, std::string_view value);
 bool user_config_remove(std::string_view key);
+
+std::string editor_command(const fs::path& repo_root);
+bool run_editor(const fs::path& repo_root, const std::vector<std::string>& paths,
+                const std::optional<fs::path>& message_file = std::nullopt);
+bool stdin_is_terminal();
 
 std::optional<std::string> current_bookmark_name(const fs::path& repo_root);
 bool set_current_bookmark(const fs::path& repo_root, std::string_view name);

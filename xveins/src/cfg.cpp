@@ -67,15 +67,14 @@ void cfg_usage() {
     std::cout << "  vn cfg <key> <value>        set a value\n";
     std::cout << "  vn cfg -unset <key>         remove a key\n";
     std::cout << "  vn cfg -global ...          use the user config instead\n";
+    std::cout << "\nthe global editor command is read from 'editor' or 'core.editor'\n";
+    std::cout << "  vn cfg -global editor \"code --wait\"\n";
 }
 
 int cfg_list(const fs::path* root, bool global) {
     std::map<std::string, std::string> entries;
     if (global) {
-        if (auto name = user_config_author_name())
-            entries["user.name"] = *name;
-        if (auto email = user_config_author_email())
-            entries["user.email"] = *email;
+        entries = user_config_entries();
     } else {
         entries = repo_config_entries(*root);
     }
@@ -87,10 +86,7 @@ int cfg_list(const fs::path* root, bool global) {
 int cfg_get(const fs::path* root, bool global, const std::string& key) {
     std::optional<std::string> value;
     if (global) {
-        if (key == "user.name")
-            value = user_config_author_name();
-        else if (key == "user.email")
-            value = user_config_author_email();
+        value = user_config_value(key);
     } else {
         value = repo_config_value(*root, key);
     }

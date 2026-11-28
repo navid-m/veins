@@ -346,6 +346,21 @@ std::vector<std::string> list_remote_names(const fs::path& root) {
     return out;
 }
 
+std::string active_remote(const fs::path& root) {
+    for (const char* key : {"remote.current", "remote.default"}) {
+        if (auto name = config_value(root, key)) {
+            if (!name->empty() && config_value(root, remote_key(*name, "url")))
+                return *name;
+        }
+    }
+    if (config_value(root, remote_key("origin", "url")))
+        return "origin";
+    const auto names = list_remote_names(root);
+    if (!names.empty())
+        return names.front();
+    return "origin";
+}
+
 std::string role_text(std::uint8_t role) {
     if (role == 2)
         return "write";
@@ -750,6 +765,45 @@ int fetch_run(const std::vector<std::string>& args) {
     info_prefix();
     std::cout << "fetched from " << remote_name << "\n";
     return 0;
+}
+
+// ---------------------------------------------------------------------------
+// gg: fetch the active remote, or clone a URL
+// ---------------------------------------------------------------------------
+
+int gg_run(const std::vector<std::string>& args) {
+    std::string first;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        if (!is_flag(args[i])) {
+            first = args[i];
+            break;
+        }
+    }
+    const bool is_url = first.find("://") != std::string::npos;
+    if (!first.empty() && is_url)
+        return clone_run(args);
+
+    auto repo = discover_repo(".");
+    if (!repo) {
+        if (!first.empty())
+            return clone_run(args);
+        error_prefix();
+        std::cout << "not a veins repository\n";
+        return 1;
+    }
+
+    std::vector<std::string> forwarded = args;
+    if (first.empty()) {
+        forwarded.push_back(active_remote(*repo));
+    } else {
+        const auto names = list_remote_names(*repo);
+        if (std::find(names.begin(), names.end(), first) == names.end()) {
+            error_prefix();
+            std::cout << "unknown remote: " << first << "\n";
+            return 1;
+        }
+    }
+    return fetch_run(forwarded);
 }
 
 // ---------------------------------------------------------------------------
@@ -1282,6 +1336,14 @@ bool net_help(std::string_view command) {
         std::cout << "fetch new history and chunks from a configured native "
                      "remote\n\n";
         std::cout << "auth falls back to remote.<name>.key, then 'vn auth use'\n";
+        return true;
+    }
+    if (command == "gg") {
+        std::cout << "usage: vn gg [<remote>] [path]\n";
+        std::cout << "       vn gg <url> [path]\n\n";
+        std::cout << "fetch the active remote, or clone when given a URL\n\n";
+        std::cout << "the active remote is remote.current, then remote.default,\n";
+        std::cout << "then origin, then the first configured remote\n";
         return true;
     }
     if (command == "push") {
