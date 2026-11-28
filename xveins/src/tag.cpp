@@ -1,5 +1,4 @@
 #include "local_commands.h"
-
 #include "store.h"
 #include "worktree.h"
 

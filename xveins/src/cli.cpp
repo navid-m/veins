@@ -1,5 +1,4 @@
 #include "cli.h"
-
 #include "git.h"
 #include "local_commands.h"
 #include "merge.h"
