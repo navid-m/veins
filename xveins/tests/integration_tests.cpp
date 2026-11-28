@@ -673,6 +673,64 @@ void worktree_inf_generated(test::Context& t) {
     t.expect_not_contains(included_output, "excluded; use -inc-gen");
 }
 
+void worktree_attributes_command(test::Context& t) {
+    VnFixture f;
+    f.init();
+
+    t.expect_contains(f.vn({"attr", "gen", "*.ssa", "*.bin"}).out, "updated 2");
+    t.expect_contains(f.read(".vnattribs"), "*.ssa gen\n*.bin gen\n");
+
+    f.vn({"attr", "bin", "*.exe"});
+    f.vn({"attr", "lf", "*.c"});
+    f.vn({"attr", "crlf", "*.cmd"});
+    const std::string rules = f.read(".vnattribs");
+    t.expect_contains(rules, "*.exe bin\n");
+    t.expect_contains(rules, "*.c eol:lf\n");
+    t.expect_contains(rules, "*.cmd eol:crlf\n");
+
+    f.vn({"attr", "txt", "*.c"});
+    t.expect_contains(f.read(".vnattribs"), "*.c eol:lf txt\n");
+    f.vn({"attr", "crlf", "*.c"});
+    t.expect_contains(f.read(".vnattribs"), "*.c txt eol:crlf\n");
+    t.expect_not_contains(f.read(".vnattribs"), "eol:lf");
+    t.expect_contains(f.vn({"attr", "crlf", "*.c"}).out, "no new attribute rules");
+
+    f.vn({"attr", "gen", "*.c"});
+    t.expect_contains(f.read(".vnattribs"), "*.c txt eol:crlf gen\n");
+    f.vn({"attr", "rm", "gen", "*.c"});
+    t.expect_not_contains(f.read(".vnattribs"), "*.c txt eol:crlf gen");
+    f.vn({"attr", "rm", "crlf", "*.c"});
+    t.expect_contains(f.read(".vnattribs"), "*.c txt\n");
+    f.vn({"attr", "rm", "txt", "*.c"});
+    t.expect_not_contains(f.read(".vnattribs"), "*.c txt");
+    t.expect_not_contains(f.read(".vnattribs"), "*.c eol");
+    f.vn({"attr", "rm", "gen", "*.ssa"});
+    t.expect_not_contains(f.read(".vnattribs"), "*.ssa");
+    t.expect_contains(f.vn({"attr", "rm", "lf", "*.missing"}).out, "no matching attribute rules");
+
+    fs::create_directories(f.repo / "src");
+    f.vn({"attr", "gen", "*.ssa"}, f.repo / "src");
+    t.expect_contains(f.read(".vnattribs"), "src/*.ssa gen\n");
+
+    f.write(".vnattribs", "# keep this comment\n*.c gen\n\n*.c eol:lf\n*.tmp -gen\n");
+    const std::string listed = f.vn({"attr", "ls"}).out;
+    t.expect_contains(listed, "*.c gen\n");
+    t.expect_contains(listed, "*.c eol:lf\n");
+    t.expect_not_contains(listed, "# keep this comment");
+    t.expect_contains(listed, "*.tmp -gen\n");
+
+    f.vn({"attr", "rm", "gen", "*.c"});
+    const std::string after_remove = f.read(".vnattribs");
+    t.expect_contains(after_remove, "# keep this comment\n");
+    t.expect_contains(after_remove, "*.c eol:lf\n");
+    t.expect_not_contains(after_remove, "*.c gen");
+    f.vn({"attr", "rm", "gen", "*.tmp"});
+    t.expect_not_contains(f.read(".vnattribs"), "-gen");
+
+    VnFixture outside;
+    outside.failed({"attr", "gen", "*.c"}, "not a veins repository");
+}
+
 void history_log_is_topological(test::Context& t) {
     VnFixture f;
     f.init();
@@ -1348,6 +1406,7 @@ std::vector<test::Suite> suites() {
              {"checkout_removes_later_files", worktree_checkout_removes_later_files},
              {"attributes_eol", worktree_attributes_eol},
              {"inf_generated", worktree_inf_generated},
+             {"attributes_command", worktree_attributes_command},
              {"editor", worktree_editor},
          }},
         {"history",

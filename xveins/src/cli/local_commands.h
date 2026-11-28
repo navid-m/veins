@@ -13,6 +13,7 @@ int cfg_run(const std::vector<std::string>& args);
 int rm_run(const std::vector<std::string>& args);
 int mv_run(const std::vector<std::string>& args);
 int ex_run(const std::vector<std::string>& args);
+int attr_run(const std::vector<std::string>& args);
 int op_run(const std::vector<std::string>& args);
 int undo_run(const std::vector<std::string>& args);
 

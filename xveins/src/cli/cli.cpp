@@ -2362,6 +2362,7 @@ void usage() {
     std::cout << "  rm           untrack paths, keeping files on disk by default\n";
     std::cout << "  mv           move a tracked file and record the rename\n";
     std::cout << "  ex           add paths or globs to .vnexclude\n";
+    std::cout << "  attr         add or remove .vnattribs rules\n";
     std::cout << "  desc         set the working-copy commit message; alias: "
                  "describe\n";
     std::cout << "  go           describe and start a new change; alias: commit\n";
@@ -2606,6 +2607,28 @@ void show_ex() {
     std::cout << "  vn ex '*.dSYM'\n";
 }
 
+void show_attr() {
+    std::cout << "usage: vn attr <gen|txt|bin|lf|crlf|cr> <glob>...\n";
+    std::cout << "       vn attr rm <gen|txt|bin|lf|crlf|cr> <glob>...\n";
+    std::cout << "       vn attr ls\n\n";
+    std::cout << "set or remove .vnattribs rules for generated files, text/binary\n";
+    std::cout << "classification, and line endings\n\n";
+    std::cout << "subcommands:\n";
+    std::cout << "  gen <glob>...             mark paths as generated\n";
+    std::cout << "  txt <glob>...             force text classification\n";
+    std::cout << "  bin <glob>...             force binary classification\n";
+    std::cout << "  lf|crlf|cr <glob>...      set the checkout line ending\n";
+    std::cout << "  rm <attr> <glob>...       remove an attribute from matching rules\n";
+    std::cout << "  ls                        list parsed rules\n\n";
+    std::cout << "an existing rule for the same glob is updated in place; otherwise "
+                 "a new\n";
+    std::cout << "rule is appended. Quote globs so the shell does not expand them:\n";
+    std::cout << "  vn attr gen '*.ssa' '*.bin'\n";
+    std::cout << "  vn attr bin '*.exe'\n";
+    std::cout << "  vn attr lf '*.c'\n";
+    std::cout << "  vn attr rm lf '*.c'\n";
+}
+
 void show_undo() {
     std::cout << "usage: vn undo\n\n";
     std::cout << "record an operation that restores the previous operation view\n";
@@ -2744,6 +2767,8 @@ int run_help(const std::vector<std::string>& args) {
         show_mv();
     else if (cmd == "ex")
         show_ex();
+    else if (cmd == "attr")
+        show_attr();
     else if (cmd == "undo")
         show_undo();
     else if (cmd == "op")
@@ -2846,6 +2871,8 @@ int cli_run(const std::vector<std::string>& args) {
         return mv_run(args);
     if (cmd == "ex")
         return ex_run(args);
+    if (cmd == "attr")
+        return attr_run(args);
     if (cmd == "op")
         return op_run(args);
     if (cmd == "undo")
