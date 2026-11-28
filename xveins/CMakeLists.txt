@@ -152,6 +152,22 @@ set(VN_CORE_SOURCES
 
 check_cxx_compiler_flag(-Wconversion VN_HAS_WCONVERSION)
 set(VN_VERSION "${PROJECT_VERSION}" CACHE STRING "veins version")
+set(VN_COMMIT "" CACHE STRING "veins source commit hash (empty: detect from git)")
+
+set(_VN_COMMIT "${VN_COMMIT}")
+if(NOT _VN_COMMIT)
+    execute_process(
+        COMMAND git rev-parse --short=12 HEAD
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE _VN_COMMIT
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET
+        RESULT_VARIABLE _VN_COMMIT_RESULT
+    )
+    if(NOT _VN_COMMIT_RESULT EQUAL 0)
+        set(_VN_COMMIT "")
+    endif()
+endif()
 
 function(vn_configure_target target)
     target_include_directories(${target} PRIVATE src)
@@ -166,7 +182,10 @@ function(vn_configure_target target)
     if(WIN32)
         target_link_libraries(${target} PRIVATE bcrypt ws2_32 crypt32)
     endif()
-    target_compile_definitions(${target} PRIVATE VN_VERSION="${VN_VERSION}")
+    target_compile_definitions(${target} PRIVATE
+        VN_VERSION="${VN_VERSION}"
+        VN_COMMIT="${_VN_COMMIT}"
+    )
 
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)

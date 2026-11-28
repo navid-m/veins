@@ -20,6 +20,10 @@
 #include <thread>
 #include <unordered_map>
 
+#if !defined(VN_COMMIT)
+#define VN_COMMIT ""
+#endif
+
 namespace vn {
 
 namespace {
@@ -2810,7 +2814,10 @@ int cli_run(const std::vector<std::string>& args) {
     if (cmd == "self-test")
         return run_self_test();
     if (cmd == "version" || cmd == "-version" || cmd == "-v") {
-        std::cout << "veins v" << VN_VERSION << " (veins-store 1)\n";
+        std::cout << "veins v" << VN_VERSION;
+        if (VN_COMMIT[0] != '\0')
+            std::cout << " " << VN_COMMIT;
+        std::cout << " (store v" << STORE_VERSION << ")\n";
         return 0;
     }
     if (cmd == "help" || cmd == "-help" || cmd == "-h")

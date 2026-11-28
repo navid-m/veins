@@ -13,6 +13,8 @@
 
 namespace vn {
 
+constexpr std::uint32_t STORE_VERSION = 1;
+
 /**
  * Called when a promised chunk is missing. Returns true when the object was
  * fetched and written to a pack.

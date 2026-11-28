@@ -139,6 +139,10 @@ static bool ensure_layout(const fs::path& root) {
     return true;
 }
 
+static std::string store_format_text() {
+    return "store v" + std::to_string(STORE_VERSION);
+}
+
 Result<fs::path> init_repo(const fs::path& path) {
     fs::path root = path.lexically_normal();
     if (root.empty())
@@ -148,7 +152,7 @@ Result<fs::path> init_repo(const fs::path& path) {
             return unexpected(Error{ErrorKind::Io, 4, "init failed"});
     }
     const fs::path format = format_path(root);
-    const std::string_view expected = "veins-store 1";
+    const std::string expected = store_format_text();
     if (path_exists(format)) {
         auto data = read_file(format);
         if (!data)
@@ -197,8 +201,7 @@ ZSTD_DCtx* thread_decompress_context() {
 
 } // namespace
 
-static Result<std::vector<std::uint8_t>> pack_get(const Pack& pack,
-                                                  std::size_t record_index,
+static Result<std::vector<std::uint8_t>> pack_get(const Pack& pack, std::size_t record_index,
                                                   int depth) {
     if (record_index >= pack.records.size())
         return fail(ErrorKind::Corrupt, 0);
@@ -213,9 +216,9 @@ static Result<std::vector<std::uint8_t>> pack_get(const Pack& pack,
     if (off > pack.data.size() || stored_len > pack.data.size() - off)
         return fail(ErrorKind::Corrupt, off);
     if (rec.compression == 0) {
-        return std::vector<std::uint8_t>(
-            pack.data.begin() + static_cast<std::ptrdiff_t>(off),
-            pack.data.begin() + static_cast<std::ptrdiff_t>(off + stored_len));
+        return std::vector<std::uint8_t>(pack.data.begin() + static_cast<std::ptrdiff_t>(off),
+                                         pack.data.begin() +
+                                             static_cast<std::ptrdiff_t>(off + stored_len));
     }
     if (rec.compression == 1) {
         std::vector<std::uint8_t> out(raw_len);
@@ -245,9 +248,9 @@ static Result<std::vector<std::uint8_t>> pack_get(const Pack& pack,
     if (!base_body)
         return unexpected(base_body.error());
     std::vector<std::uint8_t> out(raw_len);
-    const std::size_t n = ZSTD_decompress_usingDict(
-        thread_decompress_context(), out.data(), raw_len, frame->data(), frame->size(),
-        base_body->data(), base_body->size());
+    const std::size_t n =
+        ZSTD_decompress_usingDict(thread_decompress_context(), out.data(), raw_len, frame->data(),
+                                  frame->size(), base_body->data(), base_body->size());
     if (ZSTD_isError(n) || n != raw_len)
         return fail(ErrorKind::Corrupt, off);
     return out;
@@ -330,8 +333,7 @@ Result<Pack> decode_pack(std::vector<std::uint8_t> data) {
         rec.stored_len = *stored_len;
         rec.data_off = r.offset();
         if (rec.compression == 2) {
-            Reader delta(
-                Bytes(data.data() + rec.data_off, static_cast<std::size_t>(*stored_len)));
+            Reader delta(Bytes(data.data() + rec.data_off, static_cast<std::size_t>(*stored_len)));
             const auto base_off = delta.varint();
             if (!base_off || *base_off >= rec.record_off || delta.remaining() == 0)
                 return fail(ErrorKind::InvalidValue, rec.data_off);
@@ -513,8 +515,7 @@ bool zstd_compress_dict(Bytes data, Bytes dict, int level, std::vector<std::uint
     if (ZSTD_isError(ZSTD_CCtx_loadDictionary(ctx, dict.data(), dict.size())))
         return false;
     out.resize(ZSTD_compressBound(data.size()));
-    const std::size_t n =
-        ZSTD_compress2(ctx, out.data(), out.size(), data.data(), data.size());
+    const std::size_t n = ZSTD_compress2(ctx, out.data(), out.size(), data.data(), data.size());
     if (ZSTD_isError(n) || n >= data.size())
         return false;
     out.resize(n);
@@ -579,7 +580,7 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
         root.pending_index = i;
         bool ok = true;
         std::function<bool(const Id&, std::size_t)> flatten = [&](const Id& id,
-                                                                 std::size_t depth) -> bool {
+                                                                  std::size_t depth) -> bool {
             if (depth > 64)
                 return false;
             auto it = blob_index.find(id);
@@ -625,8 +626,8 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
         std::unordered_map<Id, std::size_t, PackIdHash, PackIdEq> last_root;
         std::unordered_map<std::uint64_t, std::vector<std::size_t>> last_bucket;
 
-        auto score = [&](std::size_t target, std::size_t base)
-            -> std::pair<std::size_t, std::size_t> {
+        auto score = [&](std::size_t target,
+                         std::size_t base) -> std::pair<std::size_t, std::size_t> {
             const BlobRoot& tr = roots[target];
             const BlobRoot& br = roots[base];
             const std::size_t count = tr.entries.size();
@@ -652,27 +653,23 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
                 ++sampled;
                 solo_sum += solo;
                 std::size_t best = solo;
-                const auto lower = std::lower_bound(br.offsets.begin(), br.offsets.end(),
-                                                    tr.offsets[k]);
-                const std::size_t near =
-                    static_cast<std::size_t>(lower - br.offsets.begin());
+                const auto lower =
+                    std::lower_bound(br.offsets.begin(), br.offsets.end(), tr.offsets[k]);
+                const std::size_t near = static_cast<std::size_t>(lower - br.offsets.begin());
                 for (int d = -1; d <= 1; ++d) {
-                    const std::ptrdiff_t candidate =
-                        static_cast<std::ptrdiff_t>(near) + d;
+                    const std::ptrdiff_t candidate = static_cast<std::ptrdiff_t>(near) + d;
                     if (candidate < 0 ||
                         candidate >= static_cast<std::ptrdiff_t>(br.entries.size()))
                         continue;
-                    auto bit =
-                        chunk_index.find(br.entries[static_cast<std::size_t>(candidate)].id);
+                    auto bit = chunk_index.find(br.entries[static_cast<std::size_t>(candidate)].id);
                     if (bit == chunk_index.end())
                         continue;
                     const std::size_t base_index = bit->second;
                     if (base_index >= index)
                         continue;
                     std::vector<std::uint8_t> frame;
-                    if (!zstd_compress_dict(body,
-                                            bytes_of(pending[base_index].object->body),
-                                            level, frame))
+                    if (!zstd_compress_dict(body, bytes_of(pending[base_index].object->body), level,
+                                            frame))
                         continue;
                     best = std::min(best, frame.size() + 10);
                 }
@@ -694,8 +691,8 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
                 const auto& candidate = roots[it->second];
                 if (candidate.length == 0 || roots[r].length == 0)
                     continue;
-                const double ratio = static_cast<double>(candidate.length) /
-                                     static_cast<double>(roots[r].length);
+                const double ratio =
+                    static_cast<double>(candidate.length) / static_cast<double>(roots[r].length);
                 if (ratio < 0.4 || ratio > 2.5)
                     continue;
                 ++votes[it->second];
@@ -722,8 +719,8 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
                     const auto& other = roots[candidate];
                     if (other.length == 0 || roots[r].length == 0)
                         continue;
-                    const double ratio = static_cast<double>(other.length) /
-                                         static_cast<double>(roots[r].length);
+                    const double ratio =
+                        static_cast<double>(other.length) / static_cast<double>(roots[r].length);
                     if (ratio < 0.9 || ratio > 1.1)
                         continue;
                     const std::uint64_t diff = other.length > roots[r].length
@@ -747,8 +744,8 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
             std::vector<std::size_t> unique_candidates;
             unique_candidates.reserve(candidates.size());
             for (std::size_t candidate : candidates) {
-                if (std::find(unique_candidates.begin(), unique_candidates.end(),
-                              candidate) == unique_candidates.end())
+                if (std::find(unique_candidates.begin(), unique_candidates.end(), candidate) ==
+                    unique_candidates.end())
                     unique_candidates.push_back(candidate);
             }
             candidates = std::move(unique_candidates);
@@ -795,27 +792,24 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
             if (target.base || target.object->type != TYPE_CHUNK)
                 continue;
             const Bytes target_body = bytes_of(target.object->body);
-            const std::size_t solo = target.compression == 1
-                                         ? target.compressed.size()
-                                         : target.object->body.size();
+            const std::size_t solo =
+                target.compression == 1 ? target.compressed.size() : target.object->body.size();
             if (solo == 0)
                 continue;
             const std::uint64_t target_offset = roots[r].offsets[k];
-            const auto lower = std::lower_bound(base_root.offsets.begin(),
-                                                base_root.offsets.end(), target_offset);
-            std::size_t nearest =
-                static_cast<std::size_t>(lower - base_root.offsets.begin());
+            const auto lower =
+                std::lower_bound(base_root.offsets.begin(), base_root.offsets.end(), target_offset);
+            std::size_t nearest = static_cast<std::size_t>(lower - base_root.offsets.begin());
             std::size_t best_size = solo;
             std::size_t best_base = SIZE_MAX;
             std::vector<std::uint8_t> best_frame;
             for (int delta = -2; delta <= 2; ++delta) {
-                const std::ptrdiff_t candidate =
-                    static_cast<std::ptrdiff_t>(nearest) + delta;
+                const std::ptrdiff_t candidate = static_cast<std::ptrdiff_t>(nearest) + delta;
                 if (candidate < 0 ||
                     candidate >= static_cast<std::ptrdiff_t>(base_root.entries.size()))
                     continue;
-                auto base_it = chunk_index.find(
-                    base_root.entries[static_cast<std::size_t>(candidate)].id);
+                auto base_it =
+                    chunk_index.find(base_root.entries[static_cast<std::size_t>(candidate)].id);
                 if (base_it == chunk_index.end())
                     continue;
                 const std::size_t base_index = base_it->second;
@@ -829,8 +823,7 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
                 if (ratio < 0.3 || ratio > 3.0)
                     continue;
                 std::vector<std::uint8_t> frame;
-                if (!zstd_compress_dict(target_body, bytes_of(base.object->body), level,
-                                        frame))
+                if (!zstd_compress_dict(target_body, bytes_of(base.object->body), level, frame))
                     continue;
                 const std::size_t framed = frame.size() + 10;
                 if (framed < best_size) {
@@ -961,8 +954,8 @@ PackOutput encode_pack(const std::vector<RawObject>& objects, int level) {
             rec.varint(stored.size());
             rec.raw(stored.view());
         } else {
-            const Bytes stored = item.compression == 1 ? bytes_of(item.compressed)
-                                                       : bytes_of(object.body);
+            const Bytes stored =
+                item.compression == 1 ? bytes_of(item.compressed) : bytes_of(object.body);
             rec.u8(item.compression);
             rec.varint(object.body.size());
             rec.varint(stored.size());
@@ -989,8 +982,7 @@ PackOutput encode_pack(const std::vector<RawObject>& objects, int level) {
     return output;
 }
 
-static int write_pack_output(const fs::path& root, const PackOutput& output,
-                             std::uint64_t limit) {
+static int write_pack_output(const fs::path& root, const PackOutput& output, std::uint64_t limit) {
     if (output.count == 0)
         return 0;
     if (limit > 0 && output.pack.size() + output.index.size() > limit)
@@ -1008,8 +1000,8 @@ static int write_pack_output(const fs::path& root, const PackOutput& output,
     return 0;
 }
 
-int write_pack(const fs::path& root, const std::vector<RawObject>& objects,
-               std::uint64_t limit, int level) {
+int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std::uint64_t limit,
+               int level) {
     PackOutput output = encode_pack(objects, level);
     return write_pack_output(root, output, limit);
 }
@@ -1045,8 +1037,8 @@ int repack_repository(const fs::path& root, int level, bool verbose) {
             auto body = pack->get(i);
             if (!body) {
                 error_prefix();
-                std::cout << "cannot read object "
-                          << hex_encode(Bytes(record.id.data(), ID_LEN)) << "\n";
+                std::cout << "cannot read object " << hex_encode(Bytes(record.id.data(), ID_LEN))
+                          << "\n";
                 return 1;
             }
             objects.push_back(RawObject{record.type, std::move(*body), record.id});
@@ -1084,9 +1076,8 @@ int repack_repository(const fs::path& root, int level, bool verbose) {
     }
     if (verbose) {
         info_prefix();
-        std::cout << "repacked " << output.count << " objects, " << (before / 1024)
-                  << " KiB -> " << ((output.pack.size() + output.index.size()) / 1024)
-                  << " KiB\n";
+        std::cout << "repacked " << output.count << " objects, " << (before / 1024) << " KiB -> "
+                  << ((output.pack.size() + output.index.size()) / 1024) << " KiB\n";
     }
     return 0;
 }
@@ -1274,8 +1265,7 @@ void Store::refresh(const fs::path& root) {
 }
 
 static std::optional<Loc> read_record_loc_at(StoreHandle& handle, std::size_t pack_index,
-                                             std::uint64_t offset,
-                                             const Id* expected = nullptr) {
+                                             std::uint64_t offset, const Id* expected = nullptr) {
     auto header = read_handle_range(handle, offset, 96);
     if (!header || header->size() < 34)
         return std::nullopt;
@@ -1326,8 +1316,7 @@ std::optional<Loc> Store::find(const Id& id) {
     return std::nullopt;
 }
 
-static Result<std::vector<std::uint8_t>> get_loc(StoreHandle& handle, const Loc& loc,
-                                                 int depth) {
+static Result<std::vector<std::uint8_t>> get_loc(StoreHandle& handle, const Loc& loc, int depth) {
     if (depth > 32)
         return fail(ErrorKind::Corrupt, loc.data_offset);
     auto stored =
@@ -1339,8 +1328,7 @@ static Result<std::vector<std::uint8_t>> get_loc(StoreHandle& handle, const Loc&
     auto raw_len = static_cast<std::size_t>(loc.raw_len);
     if (loc.compression == 1) {
         std::vector<std::uint8_t> out(raw_len);
-        const std::size_t n =
-            ZSTD_decompress(out.data(), raw_len, stored->data(), stored->size());
+        const std::size_t n = ZSTD_decompress(out.data(), raw_len, stored->data(), stored->size());
         if (ZSTD_isError(n) || n != raw_len)
             return fail(ErrorKind::Corrupt, loc.data_offset);
         return out;
@@ -1361,9 +1349,9 @@ static Result<std::vector<std::uint8_t>> get_loc(StoreHandle& handle, const Loc&
     if (!base_body)
         return unexpected(base_body.error());
     std::vector<std::uint8_t> out(raw_len);
-    const std::size_t n = ZSTD_decompress_usingDict(
-        thread_decompress_context(), out.data(), raw_len, frame->data(), frame->size(),
-        base_body->data(), base_body->size());
+    const std::size_t n =
+        ZSTD_decompress_usingDict(thread_decompress_context(), out.data(), raw_len, frame->data(),
+                                  frame->size(), base_body->data(), base_body->size());
     if (ZSTD_isError(n) || n != raw_len)
         return fail(ErrorKind::Corrupt, loc.data_offset);
     return out;
@@ -2375,7 +2363,7 @@ bool check_format(FsckCtx& ctx) {
         fsck_report(ctx, ctx.root, "missing .veins/format");
         return false;
     }
-    const std::string_view expected = "veins-store 1";
+    const std::string expected = store_format_text();
     bool ok = equals(bytes_of(*data), bytes_of(expected));
     if (!ok && data->size() == expected.size() + 1) {
         ok = equals(bytes_of(*data).first(expected.size()), bytes_of(expected)) &&

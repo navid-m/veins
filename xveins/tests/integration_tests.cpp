@@ -2,6 +2,7 @@
 
 #include "cli/cli.h"
 #include "core/common.h"
+#include "store/store.h"
 
 #include <algorithm>
 #include <array>
@@ -379,7 +380,13 @@ void core_init_version_help(test::Context& t) {
     f.init();
     t.expect(fs::exists(f.repo / ".veins" / "format"));
     t.expect(fs::is_directory(f.repo / ".veins" / "op-heads"));
-    t.expect_contains(f.vn({"version"}).out, "veins");
+    const std::string version = f.vn({"version"}).out;
+    t.expect_contains(version, "veins v");
+    t.expect_contains(version, "(veins-store " + std::to_string(STORE_VERSION) + ")");
+#if defined(VN_COMMIT)
+    if (std::string_view(VN_COMMIT).size() > 0)
+        t.expect_contains(version, VN_COMMIT);
+#endif
     const std::string help_text = f.vn({"help"}).out;
     t.expect_contains(help_text, "subcommands:");
     t.expect_contains(f.vn({"help", "log"}).out, "vn log");
