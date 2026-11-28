@@ -2328,7 +2328,7 @@ int run_inf(const std::vector<std::string>& args) {
 void usage() {
     std::cout << "veins is a tool for managing source code\n";
     std::cout << "\n";
-    std::cout << "subcommands:\n";
+    std::cout << "commands:\n";
     std::cout << "  init         create a repository\n";
     std::cout << "  git          import from or export to git\n";
     std::cout << "  remote       manage native remotes\n";
