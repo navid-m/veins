@@ -12,6 +12,7 @@
 #include <charconv>
 #include <cstddef>
 #include <cstring>
+#include <functional>
 #include <iostream>
 #include <optional>
 #include <set>
@@ -287,13 +288,17 @@ std::vector<Id> chunks_for_commits(Store& store, const std::vector<Id>& commits)
     return std::move(walker.chunk_out);
 }
 
-std::vector<Id> objects_for_commits(Store& store, const std::vector<Id>& commits) {
+std::vector<Id> objects_for_commits(Store& store, const std::vector<Id>& commits,
+                                    const std::function<void(std::size_t)>& progress = {}) {
     Walker walker{store, true};
+    std::size_t done = 0;
     for (const auto& id : commits) {
         walker.add_object(id);
         auto loaded = load_commit(store, id);
         if (loaded)
             walker.walk_tree(loaded->commit.root_tree);
+        if (progress)
+            progress(++done);
     }
     return std::move(walker.object_out);
 }
@@ -903,7 +908,12 @@ int push_run(const std::vector<std::string>& args) {
             roots.push_back(tag.target);
         }
         commits = collect_commits(store, roots);
-        objects = objects_for_commits(store, commits);
+        {
+            Progress progress("collecting objects", commits.size());
+            objects = objects_for_commits(store, commits,
+                                          [&](std::size_t done) { progress.update(done); });
+            progress.finish();
+        }
     }
     const std::string repo_name = proto::url_repo_name(*url);
     auto client = proto::Client::connect(*url, key, repo_name, pin);
@@ -943,7 +953,17 @@ int push_run(const std::vector<std::string>& args) {
         std::cout << "nothing to push, everything is up to date\n";
         return 0;
     }
-    if (!client->push_objects(root, objects)) {
+    bool pushed = false;
+    if (!objects.empty()) {
+        Progress progress("pushing objects", objects.size());
+        pushed =
+            client->push_objects(root, objects, [&](std::size_t done) { progress.update(done); });
+        if (pushed)
+            progress.finish();
+    } else {
+        pushed = client->push_objects(root, objects);
+    }
+    if (!pushed) {
         report_client_error(*client, "push failed");
         return 1;
     }

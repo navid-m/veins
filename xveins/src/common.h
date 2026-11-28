@@ -7,6 +7,7 @@
 #include <cstring>
 #include <filesystem>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
@@ -376,6 +377,37 @@ void error_prefix();
 void warning_prefix();
 void info_prefix();
 
+// A lightweight, throttled progress bar drawn on stderr. It stays silent when
+// stderr is not a terminal, so piped output is unchanged.
+class Progress {
+public:
+    explicit Progress(std::string label, std::size_t total = 0);
+    Progress(const Progress&) = delete;
+    Progress& operator=(const Progress&) = delete;
+    ~Progress();
+
+    void set_total(std::size_t total);
+    void update(std::size_t done, bool force = false);
+    void advance(std::size_t amount = 1);
+    void finish();
+    void clear();
+
+private:
+    void refresh_locked(bool force);
+    void draw_locked();
+
+    std::mutex mutex_;
+    std::string label_;
+    std::size_t total_ = 0;
+    std::size_t done_ = 0;
+    std::size_t last_done_ = 0;
+    std::size_t last_total_ = 0;
+    bool enabled_ = false;
+    bool drawn_ = false;
+    bool finished_ = false;
+    std::chrono::steady_clock::time_point last_draw_{};
+};
+
 // ---------------------------------------------------------------------------
 // Filesystem helpers
 // ---------------------------------------------------------------------------
@@ -446,6 +478,7 @@ bool run_editor(const fs::path& repo_root, const std::vector<std::string>& paths
                 const std::optional<fs::path>& message_file = std::nullopt);
 bool stdin_is_terminal();
 bool stdout_is_terminal();
+bool stderr_is_terminal();
 std::string pager_command(const fs::path& repo_root);
 bool run_pager(const fs::path& repo_root, std::string_view text);
 

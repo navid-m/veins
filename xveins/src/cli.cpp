@@ -14,6 +14,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 
 namespace vn {
 
@@ -624,13 +625,21 @@ int run_status() {
     if (conflicts > 0)
         std::cout << conflicts << " conflict(s)\n";
 
-    const std::vector<Id> start{*wc};
-    const auto ancestry = collect_commits(store, start);
+    std::vector<Id> stack{*wc};
+    std::set<Id> seen;
     std::size_t conflicted_commits = 0;
-    for (const auto& id : ancestry) {
+    while (!stack.empty()) {
+        const Id id = stack.back();
+        stack.pop_back();
+        if (!seen.insert(id).second)
+            continue;
         auto loaded = load_commit(store, id);
-        if (loaded && tree_conflicted(store, loaded->commit.root_tree))
+        if (!loaded)
+            continue;
+        if (tree_conflicted(store, loaded->commit.root_tree))
             ++conflicted_commits;
+        for (const auto& parent : loaded->commit.parents)
+            stack.push_back(parent);
     }
     if (conflicted_commits > 0)
         std::cout << conflicted_commits << " conflicted commit(s) in ancestry\n";
@@ -742,6 +751,7 @@ int run_log(const std::vector<std::string>& args) {
 
     struct Rec {
         Id id{};
+        Id root_tree{};
         std::vector<Id> parents;
         std::string change;
         std::int64_t seconds = 0;
@@ -759,12 +769,12 @@ int run_log(const std::vector<std::string>& args) {
             continue;
         Rec rec;
         rec.id = id;
+        rec.root_tree = loaded->commit.root_tree;
         rec.parents = loaded->commit.parents;
         rec.change = base32_encode(loaded->commit.change_id);
         rec.seconds = loaded->commit.committer.seconds;
         rec.message = first_line(loaded->commit.message);
         rec.author = loaded->commit.author.name;
-        rec.conflicted = tree_conflicted(store, loaded->commit.root_tree);
         if (wc && std::memcmp(wc->data(), id.data(), ID_LEN) == 0)
             rec.has_changes = has_changes(store, *loaded);
         recs.push_back(std::move(rec));
@@ -794,6 +804,9 @@ int run_log(const std::vector<std::string>& args) {
         }
     }
 
+    for (auto& rec : recs)
+        rec.conflicted = tree_conflicted(store, rec.root_tree);
+
     std::vector<std::string> change_ids;
     for (const auto& rec : recs)
         change_ids.push_back(rec.change);
@@ -801,10 +814,12 @@ int run_log(const std::vector<std::string>& args) {
     std::size_t w_change = 6;
     std::size_t w_date = 19;
     std::size_t w_author = 6;
+    std::unordered_map<std::string, std::size_t> change_counts;
     for (std::size_t i = 0; i < recs.size(); ++i) {
         const auto cid = short_change_id(change_ids, i);
         w_change = std::max(w_change, cid.size());
         w_author = std::max(w_author, recs[i].author.size());
+        ++change_counts[recs[i].change];
     }
     if (col_titles) {
         print_cell("", 1, Color::Default, false);
@@ -848,13 +863,7 @@ int run_log(const std::vector<std::string>& args) {
             std::cout << " <" << name << ">";
         if (rec.conflicted)
             std::cout << " (conflicted)";
-        bool divergent = false;
-        for (std::size_t j = 0; j < recs.size(); ++j) {
-            if (j != i && recs[j].change == rec.change) {
-                divergent = true;
-                break;
-            }
-        }
+        bool divergent = change_counts[rec.change] > 1;
         if (divergent)
             std::cout << " (divergent)";
         std::cout << "\n";

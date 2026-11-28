@@ -173,7 +173,12 @@ int materialize_working_copy(const fs::path& root, Store& store) {
     auto commit = decode_commit(bytes_of(*body));
     if (!commit)
         return 1;
-    return checkout_materialize_commit(root, store, std::nullopt, commit->root_tree);
+    Progress progress("checking out files");
+    const int status =
+        checkout_materialize_commit(root, store, std::nullopt, commit->root_tree, &progress);
+    if (status == 0)
+        progress.finish();
+    return status;
 }
 
 std::vector<Id> ordered_commits(Store& store, const std::vector<Id>& roots) {
@@ -760,23 +765,28 @@ int git_import(const fs::path& root) {
     std::vector<CommitRecord> records;
     std::set<Oid, OidLess> seen;
     std::vector<Oid> stack(tips.rbegin(), tips.rend());
-    while (!stack.empty()) {
-        const Oid oid = stack.back();
-        stack.pop_back();
-        if (commits_map.get(oid) || seen.count(oid))
-            continue;
-        seen.insert(oid);
-        auto object = git::read_object(*repo, oid);
-        if (!object)
-            continue;
-        if (object->kind != git::KIND_COMMIT)
-            continue;
-        auto parsed = git::parse_commit(Bytes(object->body.data(), object->body.size()));
-        if (!parsed)
-            continue;
-        records.push_back(CommitRecord{oid, std::move(object->body), std::move(*parsed)});
-        for (const auto& parent : records.back().parsed.parents)
-            stack.push_back(parent);
+    {
+        Progress progress("reading git history");
+        while (!stack.empty()) {
+            const Oid oid = stack.back();
+            stack.pop_back();
+            if (commits_map.get(oid) || seen.count(oid))
+                continue;
+            seen.insert(oid);
+            auto object = git::read_object(*repo, oid);
+            if (!object)
+                continue;
+            if (object->kind != git::KIND_COMMIT)
+                continue;
+            auto parsed = git::parse_commit(Bytes(object->body.data(), object->body.size()));
+            if (!parsed)
+                continue;
+            records.push_back(CommitRecord{oid, std::move(object->body), std::move(*parsed)});
+            for (const auto& parent : records.back().parsed.parents)
+                stack.push_back(parent);
+            progress.update(seen.size());
+        }
+        progress.finish();
     }
 
     const std::size_t n = records.size();
@@ -820,15 +830,23 @@ int git_import(const fs::path& root) {
     }
 
     bool build_failed = false;
-    for (std::size_t idx : order) {
-        auto imported = git::import_tree(writer, *repo, trees_map, blobs_map,
-                                         records[idx].parsed.tree, raw_saves, new_trees, new_blobs);
-        if (!imported) {
-            build_failed = true;
-            break;
+    {
+        Progress progress("importing trees", order.size());
+        for (std::size_t idx : order) {
+            auto imported =
+                git::import_tree(writer, *repo, trees_map, blobs_map, records[idx].parsed.tree,
+                                 raw_saves, new_trees, new_blobs);
+            if (!imported) {
+                build_failed = true;
+                break;
+            }
+            progress.advance();
         }
+        if (!build_failed)
+            progress.finish();
     }
     if (!build_failed) {
+        Progress progress("importing commits", order.size());
         for (std::size_t idx : order) {
             const auto& record = records[idx];
             auto tree = trees_map.get(record.parsed.tree);
@@ -865,7 +883,10 @@ int git_import(const fs::path& root) {
                                                   Bytes(record.body.data(), record.body.size()));
             if (!is_canonical)
                 raw_saves.emplace_back(id, record.body);
+            progress.advance();
         }
+        if (!build_failed)
+            progress.finish();
     }
     if (build_failed) {
         error_prefix();
@@ -1002,44 +1023,51 @@ int git_materialize(const fs::path& root) {
     MaterializeCtx ctx{root, store, tx->writer(), {}, {}, {}, {}, {}, 0, 0, 0, false};
     const auto roots = view_roots(*view);
     const auto ordered = ordered_commits(store, roots);
-    for (const auto& old_id : ordered) {
-        auto body = store.read_body(old_id, TYPE_COMMIT);
-        if (!body)
-            break;
-        auto commit = decode_commit(bytes_of(*body));
-        if (!commit)
-            break;
-        auto mapped_root = materialize_tree(ctx, commit->root_tree, 0);
-        if (!mapped_root)
-            break;
-        bool changed = std::memcmp(mapped_root->data(), commit->root_tree.data(), ID_LEN) != 0;
-        std::vector<Id> parents;
-        parents.reserve(commit->parents.size());
-        bool parents_ok = true;
-        for (const auto& parent : commit->parents) {
-            auto it = ctx.commits.find(parent);
-            if (it == ctx.commits.end()) {
-                parents_ok = false;
+    {
+        Progress progress("materializing commits", ordered.size());
+        for (const auto& old_id : ordered) {
+            auto body = store.read_body(old_id, TYPE_COMMIT);
+            if (!body)
                 break;
+            auto commit = decode_commit(bytes_of(*body));
+            if (!commit)
+                break;
+            auto mapped_root = materialize_tree(ctx, commit->root_tree, 0);
+            if (!mapped_root)
+                break;
+            bool changed = std::memcmp(mapped_root->data(), commit->root_tree.data(), ID_LEN) != 0;
+            std::vector<Id> parents;
+            parents.reserve(commit->parents.size());
+            bool parents_ok = true;
+            for (const auto& parent : commit->parents) {
+                auto it = ctx.commits.find(parent);
+                if (it == ctx.commits.end()) {
+                    parents_ok = false;
+                    break;
+                }
+                parents.push_back(it->second);
+                if (std::memcmp(it->second.data(), parent.data(), ID_LEN) != 0)
+                    changed = true;
             }
-            parents.push_back(it->second);
-            if (std::memcmp(it->second.data(), parent.data(), ID_LEN) != 0)
-                changed = true;
+            if (!parents_ok)
+                break;
+            if (!changed) {
+                ctx.commits[old_id] = old_id;
+                progress.advance();
+                continue;
+            }
+            commit->root_tree = *mapped_root;
+            commit->parents = std::move(parents);
+            const Id new_id = ctx.writer.add(TYPE_COMMIT, encode_commit(*commit));
+            ctx.commits[old_id] = new_id;
+            ++ctx.new_commits;
+            ctx.changed = true;
+            if (auto raw = git::load_raw(root, old_id))
+                ctx.raw_saves.emplace_back(new_id, std::move(*raw));
+            progress.advance();
         }
-        if (!parents_ok)
-            break;
-        if (!changed) {
-            ctx.commits[old_id] = old_id;
-            continue;
-        }
-        commit->root_tree = *mapped_root;
-        commit->parents = std::move(parents);
-        const Id new_id = ctx.writer.add(TYPE_COMMIT, encode_commit(*commit));
-        ctx.commits[old_id] = new_id;
-        ++ctx.new_commits;
-        ctx.changed = true;
-        if (auto raw = git::load_raw(root, old_id))
-            ctx.raw_saves.emplace_back(new_id, std::move(*raw));
+        if (ctx.commits.size() == ordered.size())
+            progress.finish();
     }
     if (ctx.commits.size() != ordered.size()) {
         error_prefix();

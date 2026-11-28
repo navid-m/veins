@@ -595,7 +595,7 @@ bool materialize_conflict(Store& store, const fs::path& root, std::string_view p
 }
 
 int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatEntry>& old_entries,
-                     const Id& new_root) {
+                     const Id& new_root, Progress* progress) {
     auto checked_entries = flatten_tree_checked(store, new_root);
     if (!checked_entries) {
         error_prefix();
@@ -665,6 +665,8 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
     }
 
     std::string error_path;
+    if (progress && (!files.empty() || !conflicts.empty()))
+        progress->set_total(files.size() + conflicts.size());
     if (!files.empty()) {
         std::size_t workers = available_cpu_count();
         if (workers == 0)
@@ -687,8 +689,11 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
                     const auto& entry = files[index];
                     const FlatEntry* old_entry = find_flat(old_entries, entry.path);
                     if (old_entry && old_entry->kind == entry.kind &&
-                        std::memcmp(old_entry->target.data(), entry.target.data(), ID_LEN) == 0)
+                        std::memcmp(old_entry->target.data(), entry.target.data(), ID_LEN) == 0) {
+                        if (progress)
+                            progress->advance();
                         continue;
+                    }
                     std::string local_error;
                     if (!write_entry(store, root, entry, local_error)) {
                         std::lock_guard<std::mutex> lock(error_mutex);
@@ -696,12 +701,16 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
                             error_path = std::move(local_error);
                         return;
                     }
+                    if (progress)
+                        progress->advance();
                 }
             });
         }
         for (auto& thread : threads)
             thread.join();
         if (failed.load()) {
+            if (progress)
+                progress->clear();
             error_prefix();
             std::cout << "checkout failed at: " << error_path << "\n";
             return 1;
@@ -709,12 +718,18 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
     }
     for (const auto& conflict : conflicts) {
         if (!materialize_conflict(store, root, conflict.path, conflict.target, error_path)) {
+            if (progress)
+                progress->clear();
             error_prefix();
             std::cout << "checkout failed at: " << error_path << "\n";
             return 1;
         }
+        if (progress)
+            progress->advance();
     }
 
+    if (progress)
+        progress->finish();
     info_prefix();
     std::cout << "checked out " << files.size() << " files\n";
     return 0;
@@ -877,11 +892,11 @@ int snapshot_run(const fs::path& root, Store& store) {
 // ---------------------------------------------------------------------------
 
 int checkout_materialize_commit(const fs::path& root, Store& store, std::optional<Id> old_root,
-                                const Id& new_root) {
+                                const Id& new_root, Progress* progress) {
     if (old_root && std::memcmp(old_root->data(), new_root.data(), ID_LEN) == 0)
         return 0;
     const auto old_entries = flatten_or_empty(store, old_root);
-    return materialize_tree(store, root, old_entries, new_root);
+    return materialize_tree(store, root, old_entries, new_root, progress);
 }
 
 void clear_stat_cache(const fs::path& root) {

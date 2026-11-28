@@ -5,6 +5,7 @@
 #include "wire.h"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -133,7 +134,8 @@ public:
     bool fetch_skeleton(const fs::path& repo, const std::vector<Id>& wants);
     bool get_chunks(const fs::path& repo, const std::vector<Id>& ids);
     bool have_query(const std::vector<Id>& ids, std::vector<std::uint8_t>& bits);
-    bool push_objects(const fs::path& repo, const std::vector<Id>& ids);
+    bool push_objects(const fs::path& repo, const std::vector<Id>& ids,
+                      const std::function<void(std::size_t)>& progress = {});
     bool update_refs(const std::vector<UpdateRef>& updates);
     bool whoami(std::uint8_t& role, std::string& fingerprint);
 

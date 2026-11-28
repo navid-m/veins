@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -13,6 +15,11 @@
 #include <unordered_set>
 
 #include <zstd.h>
+
+#if !defined(_WIN32)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace vn {
 
@@ -545,6 +552,86 @@ int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std:
 // Store
 // ---------------------------------------------------------------------------
 
+#if !defined(_WIN32)
+StoreHandle::StoreHandle(StoreHandle&& other) noexcept
+    : path(std::move(other.path)), mtime_ns(other.mtime_ns), index(std::move(other.index)),
+      pack(std::move(other.pack)), fd(other.fd.load(std::memory_order_relaxed)) {
+    other.fd.store(-1, std::memory_order_relaxed);
+}
+
+StoreHandle& StoreHandle::operator=(StoreHandle&& other) noexcept {
+    if (this == &other)
+        return *this;
+    const int current = fd.load(std::memory_order_relaxed);
+    if (current >= 0)
+        ::close(current);
+    path = std::move(other.path);
+    mtime_ns = other.mtime_ns;
+    index = std::move(other.index);
+    pack = std::move(other.pack);
+    fd.store(other.fd.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    other.fd.store(-1, std::memory_order_relaxed);
+    return *this;
+}
+
+StoreHandle::~StoreHandle() {
+    const int current = fd.load(std::memory_order_relaxed);
+    if (current >= 0)
+        ::close(current);
+}
+#else
+StoreHandle::StoreHandle(StoreHandle&& other) noexcept = default;
+StoreHandle& StoreHandle::operator=(StoreHandle&& other) noexcept = default;
+StoreHandle::~StoreHandle() = default;
+#endif
+
+static int handle_fd(StoreHandle& handle) {
+#if !defined(_WIN32)
+    const int cached = handle.fd.load(std::memory_order_acquire);
+    if (cached >= 0)
+        return cached;
+    const int opened = ::open(handle.path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (opened < 0)
+        return -1;
+    int expected = -1;
+    if (!handle.fd.compare_exchange_strong(expected, opened, std::memory_order_acq_rel,
+                                           std::memory_order_acquire)) {
+        ::close(opened);
+        return expected;
+    }
+    return opened;
+#else
+    (void)handle;
+    return -1;
+#endif
+}
+
+static std::optional<std::vector<std::uint8_t>>
+read_handle_range(StoreHandle& handle, std::uint64_t offset, std::size_t length) {
+#if !defined(_WIN32)
+    const int fd = handle_fd(handle);
+    if (fd < 0)
+        return std::nullopt;
+    std::vector<std::uint8_t> data(length);
+    std::size_t done = 0;
+    while (done < length) {
+        const ssize_t n =
+            ::pread(fd, data.data() + done, length - done, static_cast<off_t>(offset + done));
+        if (n > 0) {
+            done += static_cast<std::size_t>(n);
+        } else if (n < 0 && errno == EINTR) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    data.resize(done);
+    return data;
+#else
+    return read_file_range(handle.path, offset, length);
+#endif
+}
+
 static bool handle_index(StoreHandle& handle) {
     if (handle.index)
         return true;
@@ -611,8 +698,10 @@ Store Store::open_all(const fs::path& root) {
 }
 
 void Store::preload() {
-    for (auto& handle : handles_)
+    for (auto& handle : handles_) {
         (void)ensure_index(handle);
+        (void)handle_fd(handle);
+    }
 }
 
 void Store::refresh(const fs::path& root) {
@@ -643,7 +732,7 @@ void Store::refresh(const fs::path& root) {
 
 static std::optional<Loc> read_record_loc(StoreHandle& handle, std::size_t pack_index,
                                           std::uint64_t offset, const Id& expected) {
-    auto header = read_file_range(handle.path, offset, 96);
+    auto header = read_handle_range(handle, offset, 96);
     if (!header || header->size() < 34)
         return std::nullopt;
     Reader r(bytes_of(*header));
@@ -695,7 +784,7 @@ Result<std::vector<std::uint8_t>> Store::get(const Loc& loc) {
     if (loc.stored_len > std::numeric_limits<std::size_t>::max())
         return fail(ErrorKind::LimitExceeded, loc.data_offset);
     auto stored =
-        read_file_range(handle.path, loc.data_offset, static_cast<std::size_t>(loc.stored_len));
+        read_handle_range(handle, loc.data_offset, static_cast<std::size_t>(loc.stored_len));
     if (!stored || static_cast<std::uint64_t>(stored->size()) != loc.stored_len)
         return fail(ErrorKind::Io, 0);
     if (loc.compression == 0)

@@ -2,6 +2,7 @@
 
 #include "object.h"
 
+#include <atomic>
 #include <functional>
 #include <map>
 #include <memory>
@@ -113,6 +114,16 @@ struct StoreHandle {
     std::uint64_t mtime_ns = 0;
     std::optional<Index> index;
     std::optional<Pack> pack;
+#if !defined(_WIN32)
+    std::atomic<int> fd{-1};
+#endif
+
+    StoreHandle() = default;
+    StoreHandle(const StoreHandle&) = delete;
+    StoreHandle& operator=(const StoreHandle&) = delete;
+    StoreHandle(StoreHandle&& other) noexcept;
+    StoreHandle& operator=(StoreHandle&& other) noexcept;
+    ~StoreHandle();
 };
 
 class Store {

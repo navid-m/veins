@@ -729,6 +729,160 @@ void info_prefix() {
     std::cout << ": ";
 }
 
+namespace {
+
+bool progress_enabled() {
+    if (const char* value = std::getenv("NO_PROGRESS")) {
+        if (value[0] != '\0' && std::strcmp(value, "0") != 0)
+            return false;
+    }
+    if (const char* value = std::getenv("VN_NO_PROGRESS")) {
+        if (value[0] != '\0' && std::strcmp(value, "0") != 0)
+            return false;
+    }
+    if (const char* value = std::getenv("VN_PROGRESS")) {
+        if (value[0] != '\0' && std::strcmp(value, "0") != 0)
+            return true;
+    }
+    const char* term = std::getenv("TERM");
+    if (term != nullptr && std::strcmp(term, "dumb") == 0)
+        return false;
+    return stderr_is_terminal();
+}
+
+std::size_t progress_bar_width() {
+    return 24;
+}
+
+} // namespace
+
+Progress::Progress(std::string label, std::size_t total)
+    : label_(std::move(label)), total_(total), enabled_(progress_enabled()) {}
+
+Progress::~Progress() {
+    if (!enabled_ || !drawn_ || finished_)
+        return;
+    std::cerr << "\r\x1b[2K";
+    std::cerr.flush();
+}
+
+void Progress::set_total(std::size_t total) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    total_ = total;
+    refresh_locked(true);
+}
+
+void Progress::update(std::size_t done, bool force) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    done_ = done;
+    refresh_locked(force);
+}
+
+void Progress::advance(std::size_t amount) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    done_ += amount;
+    refresh_locked(false);
+}
+
+void Progress::finish() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!enabled_ || finished_)
+        return;
+    finished_ = true;
+    if (total_ > 0) {
+        if (done_ < total_)
+            done_ = total_;
+        if (!drawn_ || last_done_ != done_ || last_total_ != total_)
+            draw_locked();
+        std::cerr << "\n";
+        std::cerr.flush();
+    } else if (drawn_) {
+        std::cerr << "\r\x1b[2K";
+        std::cerr.flush();
+    }
+    drawn_ = false;
+}
+
+void Progress::clear() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!enabled_)
+        return;
+    if (drawn_) {
+        std::cerr << "\r\x1b[2K";
+        std::cerr.flush();
+    }
+    drawn_ = false;
+    finished_ = true;
+}
+
+void Progress::refresh_locked(bool force) {
+    if (!enabled_ || finished_)
+        return;
+    const auto now = std::chrono::steady_clock::now();
+    const bool complete = total_ > 0 && done_ >= total_;
+    if (!force && !complete && now - last_draw_ < std::chrono::milliseconds(66))
+        return;
+    last_draw_ = now;
+    draw_locked();
+    drawn_ = true;
+}
+
+void Progress::draw_locked() {
+    const bool color = colors_enabled();
+    std::ostringstream line;
+    if (color)
+        line << "\r\x1b[2K\x1b[1m\x1b[36minfo\x1b[0m: ";
+    else
+        line << "\r\x1b[2Kinfo: ";
+    line << label_ << "  ";
+    if (total_ > 0) {
+        const std::size_t width = progress_bar_width();
+        const std::size_t filled = std::min<std::size_t>(
+            width,
+            static_cast<std::size_t>((static_cast<unsigned long long>(done_) * width) / total_));
+        if (filled > 0) {
+            if (color)
+                line << "\x1b[32m";
+            for (std::size_t i = 0; i < filled; ++i)
+                line << "\u2588";
+        }
+        if (filled < width) {
+            if (color)
+                line << "\x1b[2m";
+            for (std::size_t i = filled; i < width; ++i)
+                line << "\u2591";
+        }
+        if (color)
+            line << "\x1b[0m";
+        const std::size_t percent = std::min<std::size_t>(
+            100, static_cast<std::size_t>((static_cast<unsigned long long>(done_) * 100) / total_));
+        if (color)
+            line << " \x1b[36m";
+        else
+            line << " ";
+        line << percent << "%";
+        if (color)
+            line << "\x1b[0m\x1b[2m";
+        line << " " << done_ << "/" << total_;
+        if (color)
+            line << "\x1b[0m";
+    } else {
+        static constexpr char spin[] = "|/-\\";
+        const char frame = spin[done_ % 4];
+        if (color)
+            line << "\x1b[36m" << frame << "\x1b[0m\x1b[2m";
+        else
+            line << frame;
+        line << " " << done_;
+        if (color)
+            line << "\x1b[0m";
+    }
+    last_done_ = done_;
+    last_total_ = total_;
+    std::cerr << line.str();
+    std::cerr.flush();
+}
+
 // ---------------------------------------------------------------------------
 // Filesystem
 // ---------------------------------------------------------------------------
@@ -1611,6 +1765,14 @@ bool stdout_is_terminal() {
     return _isatty(_fileno(stdout)) != 0;
 #else
     return ::isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
+bool stderr_is_terminal() {
+#if defined(_WIN32)
+    return _isatty(_fileno(stderr)) != 0;
+#else
+    return ::isatty(STDERR_FILENO) != 0;
 #endif
 }
 

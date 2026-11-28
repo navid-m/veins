@@ -822,7 +822,8 @@ bool Client::have_query(const std::vector<Id>& ids, std::vector<std::uint8_t>& b
     return true;
 }
 
-bool Client::push_objects(const fs::path& repo, const std::vector<Id>& ids) {
+bool Client::push_objects(const fs::path& repo, const std::vector<Id>& ids,
+                          const std::function<void(std::size_t)>& progress) {
     const std::uint32_t rid = static_cast<std::uint32_t>(unix_now_millis() & 0x7fffffff);
     if (!wire::write_frame(stream_, wire::PUT_RECORDS, rid, Bytes{})) {
         set_error("connection closed while starting push");
@@ -832,6 +833,7 @@ bool Client::push_objects(const fs::path& repo, const std::vector<Id>& ids) {
     blake3_hasher hasher;
     blake3_hasher_init(&hasher);
     bool good = true;
+    std::size_t done = 0;
     for (const auto& id : ids) {
         const auto loc = store.find(id);
         if (!loc) {
@@ -852,6 +854,8 @@ bool Client::push_objects(const fs::path& repo, const std::vector<Id>& ids) {
             good = false;
             break;
         }
+        if (progress)
+            progress(++done);
     }
     std::array<std::uint8_t, 32> digest{};
     blake3_hasher_finalize(&hasher, digest.data(), digest.size());
