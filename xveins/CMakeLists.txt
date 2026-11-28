@@ -124,29 +124,29 @@ if(NOT TARGET BLAKE3::blake3)
 endif()
 
 set(VN_CORE_SOURCES
-    src/common.cpp
-    src/object.cpp
-    src/store.cpp
-    src/worktree.cpp
-    src/pathspec.cpp
-    src/bookmark.cpp
-    src/remove.cpp
-    src/exclude.cpp
-    src/oplog.cpp
-    src/merge.cpp
-    src/cli.cpp
-    src/crypto.cpp
-    src/net.cpp
-    src/wire.cpp
-    src/protocol.cpp
-    src/auth.cpp
-    src/server.cpp
-    src/promisor.cpp
-    src/net_commands.cpp
-    src/git_object.cpp
-    src/git.cpp
-    src/tag.cpp
-    src/cfg.cpp
+    src/core/common.cpp
+    src/object/object.cpp
+    src/store/store.cpp
+    src/store/oplog.cpp
+    src/worktree/worktree.cpp
+    src/worktree/pathspec.cpp
+    src/worktree/remove.cpp
+    src/worktree/exclude.cpp
+    src/refs/bookmark.cpp
+    src/refs/tag.cpp
+    src/merge/merge.cpp
+    src/cli/cli.cpp
+    src/cli/net_commands.cpp
+    src/crypto/crypto.cpp
+    src/net/net.cpp
+    src/protocol/wire.cpp
+    src/protocol/protocol.cpp
+    src/protocol/promisor.cpp
+    src/auth/auth.cpp
+    src/server/server.cpp
+    src/git/git_object.cpp
+    src/git/git.cpp
+    src/config/cfg.cpp
 )
 
 check_cxx_compiler_flag(-Wconversion VN_HAS_WCONVERSION)

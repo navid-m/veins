@@ -1,9 +1,9 @@
 #include "test_support.h"
 
-#include "common.h"
-#include "object.h"
-#include "pathspec.h"
-#include "store.h"
+#include "core/common.h"
+#include "object/object.h"
+#include "worktree/pathspec.h"
+#include "store/store.h"
 
 #include <algorithm>
 #include <cstring>

@@ -1,7 +1,7 @@
 #include "test_support.h"
 
-#include "cli.h"
-#include "common.h"
+#include "cli/cli.h"
+#include "core/common.h"
 
 #include <algorithm>
 #include <array>
