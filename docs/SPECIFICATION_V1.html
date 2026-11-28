@@ -3036,7 +3036,7 @@ AUTH_OK (server -&gt; client):
 <p><code>vn cfg</code> reads and writes <code>.veins/config</code> by default. With <code>-global</code>, it edits the user-level <code>~/.local/config/veins/veins.toml</code>. <code>vn cfg &lt;key&gt;</code> prints a value, <code>vn cfg &lt;key&gt; &lt;value&gt;</code> sets one, <code>vn cfg -unset &lt;key&gt;</code> removes one, and <code>vn cfg</code> with no arguments lists the configuration.</p>
 </div>
 <div class="paragraph">
-<p><code>vn co &lt;bookmark&gt;</code> and <code>vn bmk set &lt;name&gt;</code> set the current bookmark, stored as <code>bookmark.current</code> in local config. Snapshots, <code>describe</code>, and <code>go</code> advance the current bookmark, and <code>vn push &lt;remote&gt;</code> uses it when no bookmark argument is given.</p>
+<p><code>vn co &lt;bookmark&gt;</code> and <code>vn bmk set &lt;name&gt;</code> set the current bookmark, stored as <code>bookmark.current</code> in local config. <code>vn clone</code> and <code>vn git import</code> initialize it from the default branch (the checked-out or imported <code>HEAD</code>). Snapshots, <code>describe</code>, and <code>go</code> advance the current bookmark, and <code>vn push &lt;remote&gt;</code> uses it when no bookmark argument is given.</p>
 </div>
 <div class="paragraph">
 <p><code>vn log</code> prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with <code>-no-col-titles</code>. <code>-lN</code> limits the output to the last N commits (newest N), while <code>-fN</code> shows the first N commits (oldest N) in oldest-first order. The separated forms <code>-l N</code> and <code>-f N</code>, and the bare forms <code>lN</code> and <code>fN</code>, are also accepted. Output is colored when standard output is a terminal; setting <code>NO_COLOR</code> disables color.</p>
@@ -3429,7 +3429,7 @@ AUTH_OK (server -&gt; client):
 <div id="footer">
 <div id="footer-text">
 Version 0.1-draft<br>
-Last updated 2026-11-28 00:59:08 UTC
+Last updated 2026-11-28 01:19:24 UTC
 </div>
 </div>
 </body>

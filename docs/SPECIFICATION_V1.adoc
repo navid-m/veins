@@ -1107,7 +1107,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 
 `vn cfg` reads and writes `.veins/config` by default. With `-global`, it edits the user-level `~/.local/config/veins/veins.toml`. `vn cfg <key>` prints a value, `vn cfg <key> <value>` sets one, `vn cfg -unset <key>` removes one, and `vn cfg` with no arguments lists the configuration.
 
-`vn co <bookmark>` and `vn bmk set <name>` set the current bookmark, stored as `bookmark.current` in local config. Snapshots, `describe`, and `go` advance the current bookmark, and `vn push <remote>` uses it when no bookmark argument is given.
+`vn co <bookmark>` and `vn bmk set <name>` set the current bookmark, stored as `bookmark.current` in local config. `vn clone` and `vn git import` initialize it from the default branch (the checked-out or imported `HEAD`). Snapshots, `describe`, and `go` advance the current bookmark, and `vn push <remote>` uses it when no bookmark argument is given.
 
 `vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. `-lN` limits the output to the last N commits (newest N), while `-fN` shows the first N commits (oldest N) in oldest-first order. The separated forms `-l N` and `-f N`, and the bare forms `lN` and `fN`, are also accepted. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 

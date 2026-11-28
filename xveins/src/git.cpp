@@ -760,6 +760,31 @@ int git_import(const fs::path &root) {
       tips.push_back(*head_commit);
   }
 
+  std::optional<std::string> current_branch;
+  if (head_commit) {
+    std::optional<std::string> match;
+    for (const auto &branch : branches) {
+      if (std::memcmp(branch.oid.data(), head_commit->data(),
+                      head_commit->size()) != 0)
+        continue;
+      if (branch.name == "main" || branch.name == "master")
+        match = branch.name;
+      else if (!match)
+        match = branch.name;
+    }
+    current_branch = match;
+  }
+  if (!current_branch) {
+    for (const auto &branch : branches) {
+      if (branch.name == "main" || branch.name == "master") {
+        current_branch = branch.name;
+        break;
+      }
+    }
+  }
+  if (!current_branch && !branches.empty())
+    current_branch = branches.front().name;
+
   std::vector<CommitRecord> records;
   std::set<Oid, OidLess> seen;
   std::vector<Oid> stack(tips.rbegin(), tips.rend());
@@ -935,6 +960,10 @@ int git_import(const fs::path &root) {
   const bool has_new_objects =
       new_commits > 0 || new_trees > 0 || new_blobs > 0;
   if (unchanged && !has_new_objects) {
+    if (current_branch)
+      (void)set_current_bookmark(root, *current_branch);
+    else
+      (void)clear_current_bookmark(root);
     info_prefix();
     std::cout << "already up to date\n";
     return 0;
@@ -945,6 +974,10 @@ int git_import(const fs::path &root) {
     std::cout << "failed to write object pack\n";
     return 1;
   }
+  if (current_branch)
+    (void)set_current_bookmark(root, *current_branch);
+  else
+    (void)clear_current_bookmark(root);
   for (const auto &raw : raw_saves)
     (void)git::save_raw(root, raw.first,
                         Bytes(raw.second.data(), raw.second.size()));

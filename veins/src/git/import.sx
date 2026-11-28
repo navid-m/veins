@@ -27,6 +27,7 @@ val state     = use("../store/state.sx")
 val txn       = use("../store/txn.sx")
 val viewops   = use("../store/viewops.sx")
 val identity  = use("../core/identity.sx")
+val repoconfig = use("../core/repoconfig.sx")
 val files     = use("../io/files.sx")
 val object    = use("object.sx")
 val lazy      = use("lazy.sx")
@@ -675,6 +676,55 @@ fn free_raw_saves(xs: list[ref ImportRawSave]) void = trust {
     @listfree(xs)
 }
 
+fn pick_current_branch(
+    branches: list[ref ImportNamedTarget],
+    head_commit: option[bytes.Bytes]
+) option[bytes.Bytes] = trust {
+    val fallback: mut option[bytes.Bytes] = none
+    if head_commit is some hc {
+        for b in branches {
+            if bytes.Bytes.eql(b.oid, hc) {
+                if bytes.Bytes.eql(b.name, bytes.bytes(c"main", 4))
+                || bytes.Bytes.eql(b.name, bytes.bytes(c"master", 6)) {
+                    return some b.name
+                }
+                if fallback is none {
+                    fallback = some b.name
+                }
+            }
+        }
+        if fallback is some f {
+            return some f
+        }
+    }
+    for b in branches {
+        if bytes.Bytes.eql(b.name, bytes.bytes(c"main", 4))
+        || bytes.Bytes.eql(b.name, bytes.bytes(c"master", 6)) {
+            return some b.name
+        }
+    }
+    if @len(branches) > 0 {
+        val first = @get(branches, 0)
+        if first is some b {
+            return some b.name
+        }
+    }
+    return none
+}
+
+fn apply_current_bookmark(
+    repo: layout.Repo,
+    branches: list[ref ImportNamedTarget],
+    head_commit: option[bytes.Bytes]
+) void = trust {
+    val current = pick_current_branch(branches, head_commit)
+    if current is some name {
+        val _ = repoconfig.set_current_bookmark(repo, name)
+    } else {
+        val _ = repoconfig.clear_current_bookmark(repo)
+    }
+}
+
 
 /// Flush object batches as packs during large imports to bound peak memory.
 fn working_tree_empty(repo: layout.Repo) bool = trust {
@@ -1320,6 +1370,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
             val np: mut ref void = new_encoded.ptr as ref void
             @free(np)
         }
+        apply_current_bookmark(repo, branches, head_commit)
         clear_view_view(v, !view_from_store)
         free_commit_records(records)
         free_named_targets(branches)
@@ -1441,6 +1492,7 @@ pub fn run(repo: layout.Repo) i32 = trust {
                 val _ = state.delete_head(repo, ph3)
             }
         }
+        apply_current_bookmark(repo, branches, head_commit)
     }
 
     msg.info_prefix()
