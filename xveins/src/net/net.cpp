@@ -29,6 +29,7 @@
 #include <limits.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <netinet/tcp.h>
 #include <signal.h>
 #include <sys/socket.h>
 #include <sys/types.h>
@@ -99,6 +100,16 @@ std::wstring build_windows_command_line(const std::vector<std::string>& argv) {
     return out;
 }
 #endif
+
+void enable_tcp_nodelay(Socket socket) {
+    int one = 1;
+#if defined(_WIN32)
+    (void)setsockopt(static_cast<SOCKET>(socket), IPPROTO_TCP, TCP_NODELAY,
+                     reinterpret_cast<const char*>(&one), sizeof(one));
+#else
+    (void)setsockopt(static_cast<int>(socket), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+#endif
+}
 
 std::string ssl_error_string() {
     unsigned long code = ERR_get_error();
@@ -463,7 +474,10 @@ std::optional<Socket> tcp_connect(std::string_view host, int port) {
 #endif
     }
     freeaddrinfo(results);
-    return connected == INVALID_SOCKET_VALUE ? std::nullopt : std::optional<Socket>(connected);
+    if (connected == INVALID_SOCKET_VALUE)
+        return std::nullopt;
+    enable_tcp_nodelay(connected);
+    return std::optional<Socket>(connected);
 }
 
 Socket tcp_listen(int port, int backlog) {
@@ -509,11 +523,14 @@ std::optional<Socket> tcp_accept(Socket listener) {
     const SOCKET accepted = ::accept(static_cast<SOCKET>(listener), nullptr, nullptr);
     if (accepted == INVALID_SOCKET)
         return std::nullopt;
-    return static_cast<Socket>(accepted);
+    const Socket socket = static_cast<Socket>(accepted);
+    enable_tcp_nodelay(socket);
+    return socket;
 #else
     const int accepted = ::accept(static_cast<int>(listener), nullptr, nullptr);
     if (accepted < 0)
         return std::nullopt;
+    enable_tcp_nodelay(accepted);
     return accepted;
 #endif
 }

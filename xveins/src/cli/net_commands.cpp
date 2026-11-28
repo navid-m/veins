@@ -17,6 +17,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 namespace vn {
@@ -191,16 +192,35 @@ bool apply_refs(const fs::path& root, const std::vector<proto::RefInfo>& refs,
     return ok;
 }
 
+struct IdHasher {
+    std::size_t operator()(const Id& id) const noexcept {
+        std::size_t h = 1469598103934665603ull;
+        for (auto b : id) {
+            h ^= b;
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+};
+
+struct IdEqual {
+    bool operator()(const Id& a, const Id& b) const noexcept {
+        return std::memcmp(a.data(), b.data(), ID_LEN) == 0;
+    }
+};
+
+using IdSet = std::unordered_set<Id, IdHasher, IdEqual>;
+
 struct Walker {
     Walker(Store& store, bool want_objects) : store(store), want_objects(want_objects) {}
 
     Store& store;
     bool want_objects = false;
-    std::set<Id> blobs;
-    std::set<Id> conflicts;
-    std::set<Id> chunks;
-    std::set<Id> trees;
-    std::set<Id> objects;
+    IdSet blobs;
+    IdSet conflicts;
+    IdSet chunks;
+    IdSet trees;
+    IdSet objects;
     std::vector<Id> chunk_out;
     std::vector<Id> object_out;
 
@@ -260,6 +280,15 @@ struct Walker {
             walk_blob(id);
     }
 
+    void walk_entry(const TreeEntry& entry) {
+        if (entry.kind == KIND_SUBTREE)
+            walk_tree(entry.target);
+        else if (entry.kind == KIND_CONFLICT)
+            walk_conflict(entry.target);
+        else if (entry.kind != KIND_SUBMODULE)
+            walk_blob(entry.target);
+    }
+
     void walk_tree(const Id& id) {
         if (!trees.insert(id).second)
             return;
@@ -270,13 +299,52 @@ struct Walker {
         auto tree = decode_tree(bytes_of(*body));
         if (!tree)
             return;
+        for (const auto& entry : tree->entries)
+            walk_entry(entry);
+    }
+
+    void walk_tree_delta(const Id& id, const std::optional<Id>& old_id) {
+        if (old_id && same_id(*old_id, id))
+            return;
+        if (!trees.insert(id).second)
+            return;
+        add_object(id);
+        auto body = store.read_body(id, TYPE_TREE);
+        if (!body)
+            return;
+        auto tree = decode_tree(bytes_of(*body));
+        if (!tree)
+            return;
+        std::optional<Tree> old_tree;
+        if (old_id) {
+            auto old_body = store.read_body(*old_id, TYPE_TREE);
+            if (old_body) {
+                auto decoded = decode_tree(bytes_of(*old_body));
+                if (decoded)
+                    old_tree = std::move(*decoded);
+            }
+        }
+        std::size_t old_index = 0;
         for (const auto& entry : tree->entries) {
-            if (entry.kind == KIND_SUBTREE)
-                walk_tree(entry.target);
-            else if (entry.kind == KIND_CONFLICT)
-                walk_conflict(entry.target);
+            if (!old_tree) {
+                walk_entry(entry);
+                continue;
+            }
+            while (old_index < old_tree->entries.size() &&
+                   compare(bytes_of(old_tree->entries[old_index].name), bytes_of(entry.name)) < 0)
+                ++old_index;
+            if (old_index >= old_tree->entries.size() ||
+                compare(bytes_of(old_tree->entries[old_index].name), bytes_of(entry.name)) != 0) {
+                walk_entry(entry);
+                continue;
+            }
+            const auto& old_entry = old_tree->entries[old_index++];
+            if (old_entry.kind == entry.kind && same_id(old_entry.target, entry.target))
+                continue;
+            if (entry.kind == KIND_SUBTREE && old_entry.kind == KIND_SUBTREE)
+                walk_tree_delta(entry.target, old_entry.target);
             else if (entry.kind != KIND_SUBMODULE)
-                walk_blob(entry.target);
+                walk_entry(entry);
         }
     }
 };
@@ -291,15 +359,56 @@ std::vector<Id> chunks_for_commits(Store& store, const std::vector<Id>& commits)
     return std::move(walker.chunk_out);
 }
 
-std::vector<Id> objects_for_commits(Store& store, const std::vector<Id>& commits,
-                                    const std::function<void(std::size_t)>& progress = {}) {
+std::vector<Id> collect_commits_until(Store& store, std::span<const Id> start,
+                                      const IdSet& stop) {
+    std::vector<Id> out;
+    std::vector<Id> stack;
+    IdSet seen;
+    for (const auto& id : start) {
+        if (stop.find(id) == stop.end() && seen.insert(id).second)
+            stack.push_back(id);
+    }
+    while (!stack.empty()) {
+        const Id id = stack.back();
+        stack.pop_back();
+        out.push_back(id);
+        auto loaded = load_commit(store, id);
+        if (!loaded)
+            continue;
+        for (const auto& parent : loaded->commit.parents) {
+            if (stop.find(parent) != stop.end())
+                continue;
+            if (seen.insert(parent).second)
+                stack.push_back(parent);
+        }
+    }
+    return out;
+}
+
+std::vector<Id> objects_for_commit_deltas(Store& store, const std::vector<Id>& commits,
+                                         const std::function<void(std::size_t)>& progress = {}) {
     Walker walker{store, true};
     std::size_t done = 0;
     for (const auto& id : commits) {
         walker.add_object(id);
         auto loaded = load_commit(store, id);
-        if (loaded)
-            walker.walk_tree(loaded->commit.root_tree);
+        if (loaded) {
+            std::optional<Id> old_tree;
+            bool tree_covered = false;
+            for (const auto& parent_id : loaded->commit.parents) {
+                auto parent = load_commit(store, parent_id);
+                if (!parent)
+                    continue;
+                if (same_id(parent->commit.root_tree, loaded->commit.root_tree)) {
+                    tree_covered = true;
+                    break;
+                }
+                if (!old_tree)
+                    old_tree = parent->commit.root_tree;
+            }
+            if (!tree_covered)
+                walker.walk_tree_delta(loaded->commit.root_tree, old_tree);
+        }
         if (progress)
             progress(++done);
     }
@@ -976,31 +1085,32 @@ int push_run(const std::vector<std::string>& args) {
         std::cout << "nothing to push, everything is up to date\n";
         return 0;
     }
+    IdSet remote_commits;
+    remote_commits.reserve(refs.size());
+    for (const auto& ref : refs)
+        remote_commits.insert(ref.target);
+
     std::vector<Id> roots{*target};
     for (const auto& tag : tags)
         roots.push_back(tag.second);
-    const std::vector<Id> commits = collect_commits(store, roots);
+    const std::vector<Id> commits = collect_commits_until(store, roots, remote_commits);
     std::vector<Id> objects;
-    {
+    if (!commits.empty()) {
         Progress progress("collecting objects", commits.size());
-        objects = objects_for_commits(store, commits,
-                                      [&](std::size_t done) { progress.update(done); });
+        objects = objects_for_commit_deltas(
+            store, commits, [&](std::size_t done) { progress.update(done); });
         progress.finish();
     }
-    bool pushed = false;
+    bool pushed = true;
     if (!objects.empty()) {
         const std::vector<Id> missing = missing_objects(*client, objects);
-        if (missing.empty()) {
-            pushed = true;
-        } else {
+        if (!missing.empty()) {
             Progress progress("pushing objects", missing.size());
             pushed = client->push_objects(root, missing,
                                           [&](std::size_t done) { progress.update(done); });
             if (pushed)
                 progress.finish();
         }
-    } else {
-        pushed = client->push_objects(root, objects);
     }
     if (!pushed) {
         report_client_error(*client, "push failed");

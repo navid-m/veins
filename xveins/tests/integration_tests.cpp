@@ -1243,9 +1243,12 @@ void protocol_push_fetch(test::Context& t) {
     f.vn({"cfg", "remote.origin.key", "integration"}, clone_a);
     f.write("a.txt", "from clone a\n", clone_a);
     f.commit("clone a change", clone_a);
+    f.write("c.txt", "from clone a again\n", clone_a);
+    f.commit("clone a second change", clone_a);
     const CommandResult pushed = f.vn({"push", "origin", "master"}, clone_a);
     t.expect_contains(pushed.out, "pushed master");
     t.expect_contains(f.vn({"log"}, source).out, "clone a change");
+    t.expect_contains(f.vn({"log"}, source).out, "clone a second change");
     t.expect_contains(f.vn({"whoami", "origin"}, clone_a).out, "role: write");
 
     f.vn({"tag", "set", "v0.0.1"}, clone_a);
