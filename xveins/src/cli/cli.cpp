@@ -2759,7 +2759,7 @@ int cli_run(const std::vector<std::string>& args) {
         return run_ls(args);
     if (cmd == "inf")
         return run_inf(args);
-    if (cmd == "log")
+    if (cmd == "log" || cmd == "l")
         return run_log(args);
     if (cmd == "show")
         return run_show(args);
