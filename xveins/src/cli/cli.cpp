@@ -554,10 +554,59 @@ int run_init(const std::vector<std::string>& args) {
     return 0;
 }
 
+std::string status_path(std::string_view path, std::string_view cwd_rel) {
+    if (cwd_rel.empty())
+        return std::string(path);
+    constexpr std::string_view parent = "../";
+    std::size_t c = 0;
+    std::size_t p = 0;
+    std::size_t common_end = 0;
+    while (c < cwd_rel.size() && p < path.size()) {
+        std::size_t ce = cwd_rel.find('/', c);
+        if (ce == std::string_view::npos)
+            ce = cwd_rel.size();
+        std::size_t pe = path.find('/', p);
+        if (pe == std::string_view::npos)
+            pe = path.size();
+        if (cwd_rel.substr(c, ce - c) != path.substr(p, pe - p))
+            break;
+        common_end = ce;
+        c = ce + 1;
+        p = pe + 1;
+        if (ce == cwd_rel.size() || pe == path.size())
+            break;
+    }
+    std::string_view suffix = path;
+    std::size_t parents = 0;
+    if (common_end == cwd_rel.size()) {
+        if (path.size() == common_end)
+            return std::string(path);
+        suffix = path.substr(common_end + 1);
+    } else if (common_end == 0) {
+        parents = 1;
+        for (std::size_t i = 1; i < cwd_rel.size(); ++i)
+            if (cwd_rel[i] == '/')
+                ++parents;
+    } else {
+        parents = 1;
+        for (std::size_t i = common_end + 1; i < cwd_rel.size(); ++i)
+            if (cwd_rel[i] == '/')
+                ++parents;
+        suffix = common_end < path.size() ? path.substr(common_end + 1) : std::string_view{};
+    }
+    std::string out;
+    out.reserve(parents * parent.size() + suffix.size());
+    for (std::size_t i = 0; i < parents; ++i)
+        out.append(parent);
+    out.append(suffix);
+    return out;
+}
+
 int run_status() {
     const auto root = open_repo();
     if (!root)
         return 1;
+    const auto cwd_rel = cwd_relative(*root);
     Store store = Store::open_all(*root);
     const int snap = snapshot_run(*root, store);
     if (snap != 0)
@@ -601,21 +650,23 @@ int run_status() {
         old_tree && new_tree && std::memcmp(old_tree->data(), new_tree->data(), ID_LEN) == 0;
     const auto changes =
         trees_equal ? std::vector<TreeChange>{} : compare_trees(store, old_tree, new_tree);
+    const std::string_view cwd = cwd_rel ? std::string_view(*cwd_rel) : std::string_view{};
     std::size_t conflicts = 0;
     for (const auto& change : changes) {
+        const std::string display_path = status_path(change.path, cwd);
         if (change.old_kind == KIND_MISSING) {
             print_colored("A", Color::BrightGreen, false, false);
-            std::cout << " " << change.path << "\n";
+            std::cout << " " << display_path << "\n";
         } else if (change.new_kind == KIND_MISSING) {
             print_colored("D", Color::Red, false, false);
-            std::cout << " " << change.path << "\n";
+            std::cout << " " << display_path << "\n";
         } else if (change.new_kind == KIND_CONFLICT) {
             print_colored("C", Color::BrightRed, false, false);
-            std::cout << " " << change.path << "\n";
+            std::cout << " " << display_path << "\n";
             ++conflicts;
         } else {
             print_colored("M", Color::Cyan, false, false);
-            std::cout << " " << change.path << "\n";
+            std::cout << " " << display_path << "\n";
         }
     }
     if (changes.empty()) {

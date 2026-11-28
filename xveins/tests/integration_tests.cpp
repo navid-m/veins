@@ -431,6 +431,29 @@ void core_status_list_diff_describe(test::Context& t) {
     t.expect_contains(f.vn({"stat"}).out, "A a.txt");
 }
 
+void core_status_paths_relative_to_cwd(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write("a.txt", "alpha\n");
+    f.write("dir/b.txt", "beta\n");
+    f.write("dir/sub/c.txt", "gamma\n");
+
+    const std::string root_status = f.vn({"stat"}).out;
+    t.expect_contains(root_status, "A a.txt");
+    t.expect_contains(root_status, "A dir/b.txt");
+
+    const std::string dir_status = f.vn({"stat"}, f.repo / "dir").out;
+    t.expect_contains(dir_status, "A ../a.txt");
+    t.expect_contains(dir_status, "A b.txt");
+    t.expect_contains(dir_status, "A sub/c.txt");
+    t.expect_not_contains(dir_status, "A dir/b.txt");
+
+    const std::string sub_status = f.vn({"stat"}, f.repo / "dir" / "sub").out;
+    t.expect_contains(sub_status, "A ../../a.txt");
+    t.expect_contains(sub_status, "A ../b.txt");
+    t.expect_contains(sub_status, "A c.txt");
+}
+
 void core_commit_log_show_hash(test::Context& t) {
     VnFixture f;
     f.init();
@@ -1298,6 +1321,7 @@ std::vector<test::Suite> suites() {
              {"init_version_help", core_init_version_help},
              {"outside_repository", core_outside_repository},
              {"status_list_diff_describe", core_status_list_diff_describe},
+             {"status_paths_relative_to_cwd", core_status_paths_relative_to_cwd},
              {"commit_log_show_hash", core_commit_log_show_hash},
              {"log_limits_revisions", core_log_limits_revisions},
              {"checkout_materializes_and_new", core_checkout_materializes_and_new},
