@@ -132,6 +132,7 @@ public:
     void refresh(const fs::path& root);
 
     std::optional<Loc> find(const Id& id);
+    bool contains(const Id& id);
     Result<std::vector<std::uint8_t>> get(const Loc& loc);
     std::optional<std::vector<std::uint8_t>> read_body(const Id& id, std::uint8_t expected);
     std::optional<View> read_view(const Id& id);

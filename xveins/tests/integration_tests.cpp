@@ -382,7 +382,7 @@ void core_init_version_help(test::Context& t) {
     t.expect(fs::is_directory(f.repo / ".veins" / "op-heads"));
     const std::string version = f.vn({"version"}).out;
     t.expect_contains(version, "veins v");
-    t.expect_contains(version, "(veins-store " + std::to_string(STORE_VERSION) + ")");
+    t.expect_contains(version, "(store v" + std::to_string(STORE_VERSION) + ")");
 #if defined(VN_COMMIT)
     if (std::string_view(VN_COMMIT).size() > 0)
         t.expect_contains(version, VN_COMMIT);

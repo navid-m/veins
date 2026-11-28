@@ -140,7 +140,7 @@ static bool ensure_layout(const fs::path& root) {
 }
 
 static std::string store_format_text() {
-    return "store v" + std::to_string(STORE_VERSION);
+    return "veins-store " + std::to_string(STORE_VERSION);
 }
 
 Result<fs::path> init_repo(const fs::path& path) {
@@ -1314,6 +1314,16 @@ std::optional<Loc> Store::find(const Id& id) {
             return loc;
     }
     return std::nullopt;
+}
+
+bool Store::contains(const Id& id) {
+    for (auto& handle : handles_) {
+        if (!ensure_index(handle))
+            continue;
+        if (handle.index->find(id))
+            return true;
+    }
+    return false;
 }
 
 static Result<std::vector<std::uint8_t>> get_loc(StoreHandle& handle, const Loc& loc, int depth) {

@@ -16,6 +16,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 
 namespace vn::server {
 
@@ -544,16 +545,18 @@ bool handle_have_query(Session& session, const wire::Frame& frame) {
     std::vector<std::uint8_t> bits;
     bits.reserve(ids->size());
     for (const auto& id : *ids)
-        bits.push_back(session.store.find(id).has_value() ? 1 : 0);
+        bits.push_back(session.store.contains(id) ? 1 : 0);
     const auto body = proto::encode_bitmap(bits);
     return wire::write_frame(session.stream, wire::HAVE_BITMAP, frame.request_id, body);
 }
 
 bool object_exists(Session& session, const Id& id) {
-    return session.store.find(id).has_value();
+    return session.store.contains(id);
 }
 
 bool check_closure(Session& session, const Id& id, std::uint8_t kind) {
+    if (kind != TYPE_COMMIT && kind != TYPE_TREE && kind != TYPE_BLOB && kind != TYPE_CONFLICT)
+        return true;
     auto body = session.store.read_body(id, kind);
     if (!body)
         return false;
@@ -638,7 +641,7 @@ bool handle_put_records(Session& session, const wire::Frame& frame) {
     bool too_large = false;
     bool quota_hit = false;
     std::size_t records = 0;
-    std::vector<Id> accepted;
+    std::vector<std::pair<Id, std::uint8_t>> accepted;
 
     for (;;) {
         auto frame_opt = wire::read_frame(session.stream);
@@ -677,7 +680,7 @@ bool handle_put_records(Session& session, const wire::Frame& frame) {
             break;
         }
         writer.add_known(record->kind, record->id, std::move(record->body));
-        accepted.push_back(record->id);
+        accepted.emplace_back(record->id, record->kind);
         if (writer.quota_hit()) {
             quota_hit = true;
             failed = true;
@@ -711,11 +714,8 @@ bool handle_put_records(Session& session, const wire::Frame& frame) {
     session.store.refresh(session.repo_root);
 
     bool closure_ok = true;
-    for (const auto& id : accepted) {
-        const auto loc = session.store.find(id);
-        if (!loc)
-            continue;
-        if (!check_closure(session, id, loc->kind)) {
+    for (const auto& [id, kind] : accepted) {
+        if (!check_closure(session, id, kind)) {
             closure_ok = false;
             break;
         }

@@ -199,6 +199,7 @@ struct Walker {
     std::set<Id> blobs;
     std::set<Id> conflicts;
     std::set<Id> chunks;
+    std::set<Id> trees;
     std::set<Id> objects;
     std::vector<Id> chunk_out;
     std::vector<Id> object_out;
@@ -260,6 +261,8 @@ struct Walker {
     }
 
     void walk_tree(const Id& id) {
+        if (!trees.insert(id).second)
+            return;
         add_object(id);
         auto body = store.read_body(id, TYPE_TREE);
         if (!body)
@@ -907,11 +910,9 @@ int push_run(const std::vector<std::string>& args) {
     }
 
     std::optional<Id> target;
-    std::vector<Id> commits;
-    std::vector<Id> objects;
     std::vector<std::pair<std::string, Id>> tags;
+    Store store = Store::open_all(root);
     {
-        Store store = Store::open_all(root);
         auto view = current_view(root, store);
         View empty;
         const View& current = view ? *view : empty;
@@ -921,18 +922,8 @@ int push_run(const std::vector<std::string>& args) {
             std::cout << "unknown bookmark: " << bookmark << "\n";
             return 1;
         }
-        std::vector<Id> roots{*target};
-        for (const auto& tag : current.tags) {
+        for (const auto& tag : current.tags)
             tags.emplace_back(tag.name, tag.target);
-            roots.push_back(tag.target);
-        }
-        commits = collect_commits(store, roots);
-        {
-            Progress progress("collecting objects", commits.size());
-            objects = objects_for_commits(store, commits,
-                                          [&](std::size_t done) { progress.update(done); });
-            progress.finish();
-        }
     }
     const std::string repo_name = proto::url_repo_name(*url);
     auto client = proto::Client::connect(*url, key, repo_name, pin);
@@ -971,6 +962,17 @@ int push_run(const std::vector<std::string>& args) {
         info_prefix();
         std::cout << "nothing to push, everything is up to date\n";
         return 0;
+    }
+    std::vector<Id> roots{*target};
+    for (const auto& tag : tags)
+        roots.push_back(tag.second);
+    const std::vector<Id> commits = collect_commits(store, roots);
+    std::vector<Id> objects;
+    {
+        Progress progress("collecting objects", commits.size());
+        objects = objects_for_commits(store, commits,
+                                      [&](std::size_t done) { progress.update(done); });
+        progress.finish();
     }
     bool pushed = false;
     if (!objects.empty()) {
