@@ -149,6 +149,7 @@ int bmk_set(const std::vector<std::string> &args, std::size_t start) {
   }
 
   if (!changed) {
+    (void)set_current_bookmark(*root, name);
     info_prefix();
     std::cout << "bookmark " << name << " is already at " << short_commit(*target)
               << "\n";
@@ -159,6 +160,7 @@ int bmk_set(const std::vector<std::string> &args, std::size_t start) {
   const auto status = tx->finish("bookmark set " + name);
   if (!status)
     return 1;
+  (void)set_current_bookmark(*root, name);
   info_prefix();
   std::cout << "bookmark " << name << " set to " << short_commit(*target)
             << "\n";
@@ -216,6 +218,8 @@ int bmk_delete(const std::vector<std::string> &args, std::size_t start) {
   const auto status = tx->finish("bookmark delete " + name);
   if (!status)
     return 1;
+  if (auto current = current_bookmark_name(*root); current && *current == name)
+    (void)clear_current_bookmark(*root);
   info_prefix();
   std::cout << "deleted bookmark " << name << "\n";
   return 0;

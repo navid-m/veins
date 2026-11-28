@@ -1252,11 +1252,17 @@ int describe_impl(const fs::path &root, Store &store,
   const Sig sig = identity_signature(root);
   Commit commit = loaded->commit;
   commit.committer = sig;
+  if (!changed)
+    commit.author = sig;
   commit.message = message;
   const auto encoded = encode_commit(commit);
   const Id new_id = tx->add_object(TYPE_COMMIT, encoded);
   remove_head(tx->view(), *wc);
   move_bookmarks(tx->view(), *wc, new_id);
+  if (auto current = current_bookmark_name(root)) {
+    if (find_bookmark(tx->view(), *current))
+      set_bookmark_target(tx->view(), *current, new_id);
+  }
   set_workspace(tx->view(), new_id);
   rebuild_heads(tx->view());
   const auto status = tx->finish("describe");

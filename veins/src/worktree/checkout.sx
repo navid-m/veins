@@ -1620,6 +1620,15 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     val wc: mut objid.Id = objid.id_none()
     val have_wc: mut bool = false
     val old_root: mut option[objid.Id] = none
+    val bookmark_checkout: mut bool = false
+    val detach_bookmark: mut bool = false
+    if rev.len > 0 && !bytes.Bytes.eql(rev, bytes.bytes(c"@", 1)) {
+        if viewops.find_bookmark(v, rev) is some _ {
+            bookmark_checkout = true
+        } else {
+            detach_bookmark = true
+        }
+    }
     if wc_opt is some id2 {
         wc = id2
         have_wc = true
@@ -1717,6 +1726,13 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     }
 
     store.close(store_handle)
+    if status == 0 {
+        if bookmark_checkout {
+            val _ = repoconfig.set_current_bookmark(repo, rev)
+        } elif detach_bookmark {
+            val _ = repoconfig.clear_current_bookmark(repo)
+        }
+    }
     free_id(target)
     free_id(new_root)
     if have_wc {

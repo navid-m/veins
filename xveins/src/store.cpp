@@ -889,6 +889,18 @@ void move_bookmarks(View &view, const Id &old_id, const Id &new_id) {
   }
 }
 
+void set_bookmark_target(View &view, std::string_view name, const Id &id) {
+  if (auto index = find_bookmark(view, name)) {
+    view.bookmarks[*index].targets.adds = {id};
+    view.bookmarks[*index].targets.removes.clear();
+    return;
+  }
+  Bookmark bookmark;
+  bookmark.name = std::string(name);
+  bookmark.targets.adds = {id};
+  view.bookmarks.push_back(std::move(bookmark));
+}
+
 std::optional<std::size_t> find_bookmark(const View &view,
                                          std::string_view name) {
   for (std::size_t i = 0; i < view.bookmarks.size(); ++i) {

@@ -88,6 +88,19 @@ std::optional<Id> default_target(const std::vector<proto::RefInfo> &refs) {
   return std::nullopt;
 }
 
+std::optional<std::string>
+default_ref_name(const std::vector<proto::RefInfo> &refs) {
+  for (const auto &ref : refs) {
+    if (ref.kind == 0 && (ref.name == "main" || ref.name == "master"))
+      return ref.name;
+  }
+  for (const auto &ref : refs) {
+    if (ref.kind == 0)
+      return ref.name;
+  }
+  return std::nullopt;
+}
+
 std::vector<Id> selected_commits(const std::vector<proto::RefInfo> &refs,
                                  std::string_view policy) {
   std::vector<Id> out;
@@ -165,7 +178,14 @@ bool apply_refs(const fs::path &root, const std::vector<proto::RefInfo> &refs,
       rebuild_heads(tx->view());
     }
   }
-  return tx->finish("clone").has_value();
+  const bool ok = tx->finish("clone").has_value();
+  if (ok && clone) {
+    if (auto name = default_ref_name(refs))
+      (void)set_current_bookmark(root, *name);
+    else
+      (void)clear_current_bookmark(root);
+  }
+  return ok;
 }
 
 struct Walker {
@@ -774,11 +794,6 @@ int push_run(const std::vector<std::string> &args) {
       path = arg;
     }
   }
-  if (bookmark.empty()) {
-    error_prefix();
-    std::cout << "push requires a bookmark name\n";
-    return 1;
-  }
   auto repo = discover_repo(path_from_bytes(path));
   if (!repo) {
     error_prefix();
@@ -786,6 +801,15 @@ int push_run(const std::vector<std::string> &args) {
     return 1;
   }
   const fs::path root = *repo;
+  if (bookmark.empty()) {
+    if (auto current = current_bookmark_name(root))
+      bookmark = *current;
+  }
+  if (bookmark.empty()) {
+    error_prefix();
+    std::cout << "push requires a bookmark name (or a current bookmark)\n";
+    return 1;
+  }
   auto url = config_value(root, remote_key(remote_name, "url"));
   if (!url) {
     error_prefix();
@@ -1258,8 +1282,9 @@ bool net_help(std::string_view command) {
     return true;
   }
   if (command == "push") {
-    std::cout << "usage: vn push [-key:<name>] [<remote>] <bookmark> [path]\n\n";
+    std::cout << "usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]\n\n";
     std::cout << "push a bookmark to a configured native remote\n\n";
+    std::cout << "without <bookmark>, the current bookmark is pushed\n";
     std::cout << "auth falls back to remote.<name>.key, then 'vn auth use'\n";
     return true;
   }

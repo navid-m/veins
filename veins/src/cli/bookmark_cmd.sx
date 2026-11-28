@@ -5,24 +5,25 @@
 /// switches the working copy to it. Rewriting a working-copy commit (through a
 /// snapshot, `describe`, or `rm`) moves any bookmark that named that commit.
 
-val str      = use("std/string")
-val stdio    = use("std/stdio")
-val msg      = use("../core/msg.sx")
-val terminal = use("std/terminal")
-val bytes    = use("../core/bytes.sx")
-val buf      = use("../core/buf.sx")
-val lists    = use("../core/lists.sx")
-val prim     = use("../core/primitives.sx")
-val objid    = use("../object/id.sx")
-val view     = use("../object/view.sx")
-val graph    = use("../object/graph.sx")
-val changeid = use("../object/changeid.sx")
-val store    = use("../store/store.sx")
-val layout   = use("../store/layout.sx")
-val state    = use("../store/state.sx")
-val txn      = use("../store/txn.sx")
-val viewops  = use("../store/viewops.sx")
-val snapshot = use("../worktree/snapshot.sx")
+val str        = use("std/string")
+val stdio      = use("std/stdio")
+val msg        = use("../core/msg.sx")
+val terminal   = use("std/terminal")
+val bytes      = use("../core/bytes.sx")
+val buf        = use("../core/buf.sx")
+val lists      = use("../core/lists.sx")
+val prim       = use("../core/primitives.sx")
+val objid      = use("../object/id.sx")
+val view       = use("../object/view.sx")
+val graph      = use("../object/graph.sx")
+val changeid   = use("../object/changeid.sx")
+val store      = use("../store/store.sx")
+val layout     = use("../store/layout.sx")
+val state      = use("../store/state.sx")
+val repoconfig = use("../core/repoconfig.sx")
+val txn        = use("../store/txn.sx")
+val viewops    = use("../store/viewops.sx")
+val snapshot   = use("../worktree/snapshot.sx")
 
 fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = trust {
     return bytes.Bytes.eql(bytes.from_cstr(a), bytes.bytes(text, len))
@@ -297,6 +298,7 @@ fn run_set(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     }
 
     if !changed {
+        val _ = repoconfig.set_current_bookmark(repo, name)
         msg.info_prefix()
         stdio.print(
             "bookmark {s} is already at {s}\n",
@@ -312,6 +314,7 @@ fn run_set(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     val description: bytes.Bytes = make_description(bytes.bytes(c"bookmark set", 12), name)
     val status: i32 = txn.finish(tx, description)
     if status == 0 {
+        val _ = repoconfig.set_current_bookmark(repo, name)
         msg.info_prefix()
         stdio.print(
             "bookmark {s} set to {s}\n",
@@ -390,6 +393,13 @@ fn run_delete(repo: layout.Repo, args: list[ref u8], start: usize) i32 = trust {
     val description: bytes.Bytes = make_description(bytes.bytes(c"bookmark delete", 15), name)
     val status: i32 = txn.finish(tx, description)
     if status == 0 {
+        val cur = repoconfig.current_bookmark(repo)
+        if cur is some cname {
+            if bytes.Bytes.eql(cname, name) {
+                val _ = repoconfig.clear_current_bookmark(repo)
+            }
+            bytes.free_owned(cname)
+        }
         msg.info_prefix()
         stdio.print("deleted bookmark {s}\n", {str.view(name.ptr, name.len as i64)})
     }

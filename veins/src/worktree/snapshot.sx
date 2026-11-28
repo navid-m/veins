@@ -21,6 +21,7 @@ val tree       = use("../object/tree.sx")
 val commit     = use("../object/commit.sx")
 val blob       = use("../object/blob.sx")
 val treewalk   = use("../object/treewalk.sx")
+val graph      = use("../object/graph.sx")
 val store      = use("../store/store.sx")
 val layout     = use("../store/layout.sx")
 val state      = use("../store/state.sx")
@@ -1007,11 +1008,26 @@ pub fn run_with(repo: layout.Repo, st: mut store.Store) i32 = trust {
 
     val committer: prim.Sig = identity.signature(repo)
     val author: mut prim.Sig = committer
+    val old_empty: mut bool = false
+    if c != none {
+        if @len(c.parents) == 1 {
+            val p0 = @get(c.parents, 0)
+            if p0 is some pid {
+                val parent_opt = graph.load_commit(handles, pid)
+                if parent_opt is some parent {
+                    old_empty = objid.Id.eql(c.root_tree, parent.c.root_tree)
+                    graph.free_loaded(parent)
+                }
+            }
+        }
+    }
     val parents: mut list[objid.Id] = lists.new[objid.Id]()
     val change_id: mut objid.ChangeId = objid.change_id(none)
     val message: mut bytes.Bytes = bytes.empty()
     if c != none {
-        author = c.author
+        if !old_empty {
+            author = c.author
+        }
         for p in c.parents {
             @append(parents, copy_id(p))
         }
@@ -1091,6 +1107,13 @@ pub fn run_with(repo: layout.Repo, st: mut store.Store) i32 = trust {
         remove_wc_head(tx.view, wc)
         // A bookmark that named the amended commit follows it.
         viewops.move_bookmarks(tx.view, wc, new_commit)
+    }
+    val current = repoconfig.current_bookmark(repo)
+    if current is some name {
+        if viewops.find_bookmark(tx.view, name) is some _ {
+            viewops.set_bookmark(tx.view, name, new_commit)
+        }
+        bytes.free_owned(name)
     }
     viewops.set_workspace(tx.view, new_commit)
     viewops.rebuild_heads(tx.view)

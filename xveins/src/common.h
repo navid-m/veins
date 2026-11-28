@@ -387,6 +387,10 @@ std::optional<std::string> user_config_author_email();
 bool user_config_set(std::string_view key, std::string_view value);
 bool user_config_remove(std::string_view key);
 
+std::optional<std::string> current_bookmark_name(const fs::path &repo_root);
+bool set_current_bookmark(const fs::path &repo_root, std::string_view name);
+bool clear_current_bookmark(const fs::path &repo_root);
+
 // ---------------------------------------------------------------------------
 // Ignore rules
 // ---------------------------------------------------------------------------

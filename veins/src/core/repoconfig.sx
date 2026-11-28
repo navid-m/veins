@@ -121,6 +121,18 @@ pub fn get_text(repo: layout.Repo, key: bytes.Bytes) option[bytes.Bytes] = trust
     return get(repo, key)
 }
 
+pub fn current_bookmark(repo: layout.Repo) option[bytes.Bytes] = trust {
+    return get(repo, bytes.bytes(c"bookmark.current", 16))
+}
+
+pub fn set_current_bookmark(repo: layout.Repo, name: bytes.Bytes) bool = trust {
+    return set(repo, bytes.bytes(c"bookmark.current", 16), name)
+}
+
+pub fn clear_current_bookmark(repo: layout.Repo) bool = trust {
+    return remove(repo, bytes.bytes(c"bookmark.current", 16))
+}
+
 /// Set a key, replacing an existing value. The file is rewritten atomically.
 pub fn set(repo: layout.Repo, key: bytes.Bytes, value: bytes.Bytes) bool = trust {
     val path: str.StringView = layout.config_path(repo)

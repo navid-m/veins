@@ -761,6 +761,7 @@ int snapshot_run(const fs::path &root, Store &store) {
   const auto wc = working_copy_id(tx->view());
   std::optional<Commit> old_commit;
   std::optional<Id> old_tree;
+  bool old_empty = false;
   bool have_wc = false;
   if (wc) {
     have_wc = true;
@@ -778,6 +779,16 @@ int snapshot_run(const fs::path &root, Store &store) {
     }
     old_commit = std::move(*decoded);
     old_tree = old_commit->root_tree;
+    if (old_commit->parents.size() == 1) {
+      auto parent_body =
+          tx->store().read_body(old_commit->parents.front(), TYPE_COMMIT);
+      if (parent_body) {
+        auto parent_commit = decode_commit(bytes_of(*parent_body));
+        if (parent_commit)
+          old_empty = std::memcmp(parent_commit->root_tree.data(),
+                                  old_commit->root_tree.data(), ID_LEN) == 0;
+      }
+    }
   }
 
   IgnoreRules rules = ignore_empty();
@@ -819,7 +830,8 @@ int snapshot_run(const fs::path &root, Store &store) {
   ChangeId change_id{};
   std::string message;
   if (old_commit) {
-    author = old_commit->author;
+    if (!old_empty)
+      author = old_commit->author;
     parents = old_commit->parents;
     change_id = old_commit->change_id;
     message = old_commit->message;
@@ -863,6 +875,10 @@ int snapshot_run(const fs::path &root, Store &store) {
   if (have_wc) {
     remove_head(tx->view(), *wc);
     move_bookmarks(tx->view(), *wc, new_commit);
+  }
+  if (auto current = current_bookmark_name(root)) {
+    if (find_bookmark(tx->view(), *current))
+      set_bookmark_target(tx->view(), *current, new_commit);
   }
   set_workspace(tx->view(), new_commit);
   rebuild_heads(tx->view());
@@ -955,6 +971,12 @@ int checkout_run(const fs::path &root, std::string_view rev) {
     std::cout << "unknown revision: " << rev << "\n";
     return 1;
   }
+  bool bookmark_checkout = false;
+  bool detach_bookmark = false;
+  if (!rev.empty() && rev != "@") {
+    bookmark_checkout = find_bookmark(*view, rev).has_value();
+    detach_bookmark = !bookmark_checkout;
+  }
   auto commit_body = store.read_body(*target, TYPE_COMMIT);
   if (!commit_body) {
     error_prefix();
@@ -1016,6 +1038,10 @@ int checkout_run(const fs::path &root, std::string_view rev) {
         return 1;
     }
   }
+  if (bookmark_checkout)
+    (void)set_current_bookmark(root, rev);
+  else if (detach_bookmark)
+    (void)clear_current_bookmark(root);
   return 0;
 }
 

@@ -1,16 +1,16 @@
 /// `vn git`: the git bridge. M1 provides `import`.
 
-val str    = use("std/string")
-val bytes  = use("../core/bytes.sx")
-val stdio  = use("std/stdio")
-val msg    = use("../core/msg.sx")
-val layout = use("../store/layout.sx")
-val mirror = use("../git/mirror.sx")
-val import = use("../git/import.sx")
-val export = use("../git/export.sx")
+val str         = use("std/string")
+val bytes       = use("../core/bytes.sx")
+val stdio       = use("std/stdio")
+val msg         = use("../core/msg.sx")
+val layout      = use("../store/layout.sx")
+val mirror      = use("../git/mirror.sx")
+val import      = use("../git/import.sx")
+val export      = use("../git/export.sx")
 val materialize = use("../git/materialize.sx")
-val remote = use("../git/remote.sx")
-val config = use("../core/repoconfig.sx")
+val remote      = use("../git/remote.sx")
+val config      = use("../core/repoconfig.sx")
 
 pub fn run(args: list[ref u8], start: usize) i32 = trust {
     val sub_opt = @get(args, start)

@@ -1,23 +1,24 @@
 /// View construction and chunk selection shared by clone and fetch.
 
-val bytes    = use("../core/bytes.sx")
-val lists    = use("../core/lists.sx")
-val objid    = use("../object/id.sx")
-val types    = use("../object/types.sx")
-val tree     = use("../object/tree.sx")
-val blob     = use("../object/blob.sx")
-val conflict = use("../object/conflict.sx")
-val graph    = use("../object/graph.sx")
-val store    = use("../store/store.sx")
-val state    = use("../store/state.sx")
-val layout   = use("../store/layout.sx")
-val idmap    = use("../store/idmap.sx")
-val txnmod   = use("../store/txn.sx")
-val viewops  = use("../store/viewops.sx")
-val view     = use("../object/view.sx")
-val files    = use("../io/files.sx")
-val msg_refs = use("../protocol/messages.sx")
-val checkout = use("../worktree/checkout.sx")
+val bytes      = use("../core/bytes.sx")
+val lists      = use("../core/lists.sx")
+val objid      = use("../object/id.sx")
+val types      = use("../object/types.sx")
+val tree       = use("../object/tree.sx")
+val blob       = use("../object/blob.sx")
+val conflict   = use("../object/conflict.sx")
+val graph      = use("../object/graph.sx")
+val store      = use("../store/store.sx")
+val state      = use("../store/state.sx")
+val layout     = use("../store/layout.sx")
+val idmap      = use("../store/idmap.sx")
+val txnmod     = use("../store/txn.sx")
+val viewops    = use("../store/viewops.sx")
+val view       = use("../object/view.sx")
+val files      = use("../io/files.sx")
+val msg_refs   = use("../protocol/messages.sx")
+val checkout   = use("../worktree/checkout.sx")
+val repoconfig = use("../core/repoconfig.sx")
 
 type ChunkWalk = {
     handles: mut list[ref store.Handle]
@@ -307,6 +308,23 @@ pub fn default_target(refs: list[msg_refs.RefInfo]) option[objid.Id] = trust {
     return none
 }
 
+pub fn default_ref_name(refs: list[msg_refs.RefInfo]) option[bytes.Bytes] = trust {
+    for r in refs {
+        if r.kind == 0 && (bytes.Bytes.eql(
+                r.name,
+                bytes.bytes(c"main", 4)
+            ) || bytes.Bytes.eql(r.name, bytes.bytes(c"master", 6))) {
+            return some r.name
+        }
+    }
+    for r in refs {
+        if r.kind == 0 {
+            return some r.name
+        }
+    }
+    return none
+}
+
 /// Apply remote refs to the local view in one operation.
 pub fn apply_refs(
     repo: layout.Repo,
@@ -361,5 +379,14 @@ pub fn apply_refs(
             }
         }
     }
-    return txnmod.finish(tx, bytes.bytes(c"clone", 5))
+    val status: i32 = txnmod.finish(tx, bytes.bytes(c"clone", 5))
+    if status == 0 && clone {
+        val name_opt = default_ref_name(refs)
+        if name_opt is some name {
+            val _ = repoconfig.set_current_bookmark(repo, name)
+        } else {
+            val _ = repoconfig.clear_current_bookmark(repo)
+        }
+    }
+    return status
 }

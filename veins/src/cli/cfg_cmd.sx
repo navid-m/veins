@@ -97,55 +97,51 @@ fn repo_entries(repo: layout.Repo) list[ref prim.KeyValue] = trust {
     val path: str.StringView = layout.config_path(repo)
     val data_opt = files.read_all(path)
     files.free_path(path)
-    match data_opt {
-        some data => {
-            val pos: mut usize = 0
-            val start: mut usize = 0
-            for pos <= data.len {
-                val at_end: bool = pos == data.len
-                if at_end || bytes.Bytes.at(data, pos) == 10 {
-                    val line: bytes.Bytes = trim(
-                        bytes.Bytes.slice(data, start, pos)
-                    )
-                    if line.len > 0 && bytes.Bytes.at(line, 0) != 35 {
-                        val eq: mut i64 = -1
-                        val i: mut usize = 0
-                        for i < line.len {
-                            if bytes.Bytes.at(line, i) == 61 {
-                                eq = i as i64
-                                break
-                            }
-                            i++
+    if data_opt is some data {
+        val pos: mut usize = 0
+        val start: mut usize = 0
+        for pos <= data.len {
+            val at_end: bool = pos == data.len
+            if at_end || bytes.Bytes.at(data, pos) == 10 {
+                val line: bytes.Bytes = trim(
+                    bytes.Bytes.slice(data, start, pos)
+                )
+                if line.len > 0 && bytes.Bytes.at(line, 0) != 35 {
+                    val eq: mut i64 = -1
+                    val i: mut usize = 0
+                    for i < line.len {
+                        if bytes.Bytes.at(line, i) == 61 {
+                            eq = i as i64
+                            break
                         }
-                        if eq >= 0 {
-                            val key: bytes.Bytes = trim(
-                                bytes.Bytes.slice(line, 0, eq as usize)
-                            )
-                            if key.len > 0 {
-                                val value: bytes.Bytes = trim(
-                                    bytes.Bytes.slice(
-                                        line,
-                                        eq as usize + 1,
-                                        line.len
-                                    )
+                        i++
+                    }
+                    if eq >= 0 {
+                        val key: bytes.Bytes = trim(
+                            bytes.Bytes.slice(line, 0, eq as usize)
+                        )
+                        if key.len > 0 {
+                            val value: bytes.Bytes = trim(
+                                bytes.Bytes.slice(
+                                    line,
+                                    eq as usize + 1,
+                                    line.len
                                 )
-                                val kv: mut ref prim.KeyValue = @alloc(
-                                    @sizeof(prim.KeyValue)
-                                ) as ref prim.KeyValue
-                                kv.key = bytes.Bytes.dup(key)
-                                kv.value = bytes.Bytes.dup(value)
-                                @append(entries, kv)
-                            }
+                            )
+                            val kv: mut ref prim.KeyValue = @alloc(
+                                @sizeof(prim.KeyValue)
+                            ) as ref prim.KeyValue
+                            kv.key = bytes.Bytes.dup(key)
+                            kv.value = bytes.Bytes.dup(value)
+                            @append(entries, kv)
                         }
                     }
-                    start = pos + 1
                 }
-                pos++
+                start = pos + 1
             }
-            files.free_buffer(data)
+            pos++
         }
-        none => {
-        }
+        files.free_buffer(data)
     }
     sort_entries(entries)
     return entries
@@ -276,11 +272,11 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
                 end_flags = true
             } elif !end_flags
             && (cmd_is(a, c"-global", 7) || cmd_is(a, c"--global", 8)
-            || cmd_is(a, c"-g", 2)) {
+                || cmd_is(a, c"-g", 2)) {
                 global = true
             } elif !end_flags
             && (cmd_is(a, c"-list", 5) || cmd_is(a, c"--list", 6)
-            || cmd_is(a, c"-l", 2)) {
+                || cmd_is(a, c"-l", 2)) {
                 list = true
             } elif !end_flags && (cmd_is(a, c"-unset", 6) || cmd_is(a, c"--unset", 7)) {
                 unset = true

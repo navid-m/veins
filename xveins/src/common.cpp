@@ -1487,6 +1487,20 @@ bool user_config_remove(std::string_view key) {
   return update_user_config(key, std::nullopt);
 }
 
+std::optional<std::string> current_bookmark_name(const fs::path &repo_root) {
+  return repo_config_value(repo_root, "bookmark.current");
+}
+
+bool set_current_bookmark(const fs::path &repo_root, std::string_view name) {
+  if (name.empty())
+    return repo_config_remove(repo_root, "bookmark.current");
+  return repo_config_set(repo_root, "bookmark.current", name);
+}
+
+bool clear_current_bookmark(const fs::path &repo_root) {
+  return repo_config_remove(repo_root, "bookmark.current");
+}
+
 static std::optional<std::string> env_value(const char *name) {
   const char *v = std::getenv(name);
   if (v == nullptr)

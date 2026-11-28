@@ -431,10 +431,11 @@ fn show_fetch() void = trust {
 }
 
 fn show_push() void = trust {
-    stdio.puts("usage: vn push [-key:<name>] [<remote>] <bookmark> [path]")
+    stdio.puts("usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]")
     stdio.puts("")
     stdio.puts("push a bookmark to a configured native remote")
     stdio.puts("")
+    stdio.puts("without <bookmark>, the current bookmark is pushed")
     stdio.puts("auth falls back to remote.<name>.key, then 'vn auth use'")
 }
 

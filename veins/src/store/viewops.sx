@@ -166,6 +166,25 @@ pub fn find_bookmark(v: ref view.View, name: bytes.Bytes) option[usize] = trust 
     return none
 }
 
+pub fn set_bookmark(v: ref view.View, name: bytes.Bytes, id: objid.Id) void = trust {
+    val idx = find_bookmark(v, name)
+    if idx is some i {
+        val o = @get(v.bookmarks, i)
+        if o is some bm {
+            @listfree(bm.targets.adds)
+            @listfree(bm.targets.removes)
+            bm.targets = view.empty_target_set()
+            @append(bm.targets.adds, copy_id(id))
+        }
+        return
+    }
+    val bm2: mut ref view.Bookmark = @alloc(@sizeof(view.Bookmark)) as ref view.Bookmark
+    bm2.name = bytes.Bytes.dup(name)
+    bm2.targets = view.empty_target_set()
+    @append(bm2.targets.adds, copy_id(id))
+    @append(v.bookmarks, bm2)
+}
+
 pub fn sort_bookmarks(xs: mut list[ref view.Bookmark]) void = trust {
     val i: mut usize = 1
     for i < @len(xs) {

@@ -1,25 +1,26 @@
 /// `vn desc` (alias `vn describe`), `vn new`, and `vn go` (alias `vn commit`).
 
-val stdio    = use("std/stdio")
-val msg      = use("../core/msg.sx")
-val bytes    = use("../core/bytes.sx")
-val buf      = use("../core/buf.sx")
-val lists    = use("../core/lists.sx")
-val prim     = use("../core/primitives.sx")
-val random   = use("std/crypto/random")
-val objid    = use("../object/id.sx")
-val types    = use("../object/types.sx")
-val commit   = use("../object/commit.sx")
-val graph    = use("../object/graph.sx")
-val view     = use("../object/view.sx")
-val store    = use("../store/store.sx")
-val layout   = use("../store/layout.sx")
-val txn      = use("../store/txn.sx")
-val viewops  = use("../store/viewops.sx")
-val identity = use("../core/identity.sx")
-val gitmap   = use("../git/map.sx")
-val snapshot = use("../worktree/snapshot.sx")
-val checkout = use("../worktree/checkout.sx")
+val stdio      = use("std/stdio")
+val msg        = use("../core/msg.sx")
+val bytes      = use("../core/bytes.sx")
+val buf        = use("../core/buf.sx")
+val lists      = use("../core/lists.sx")
+val prim       = use("../core/primitives.sx")
+val random     = use("std/crypto/random")
+val objid      = use("../object/id.sx")
+val types      = use("../object/types.sx")
+val commit     = use("../object/commit.sx")
+val graph      = use("../object/graph.sx")
+val view       = use("../object/view.sx")
+val store      = use("../store/store.sx")
+val layout     = use("../store/layout.sx")
+val txn        = use("../store/txn.sx")
+val viewops    = use("../store/viewops.sx")
+val identity   = use("../core/identity.sx")
+val gitmap     = use("../git/map.sx")
+val repoconfig = use("../core/repoconfig.sx")
+val snapshot   = use("../worktree/snapshot.sx")
+val checkout   = use("../worktree/checkout.sx")
 
 val NOTHING_TO_COMMIT: i32 = 2
 
@@ -191,6 +192,9 @@ fn describe_impl(
     nc.change_id = lc.c.change_id
     nc.author = lc.c.author
     nc.committer = sig
+    if !changed {
+        nc.author = sig
+    }
     nc.message = message
     nc.renames_state = lc.c.renames_state
     nc.renames = renames
@@ -201,6 +205,13 @@ fn describe_impl(
     // Repointing a bookmark at the rewritten working-copy commit is what makes
     // an edited named branch advance with its commit.
     viewops.move_bookmarks(tx.view, wc, new_id)
+    val current = repoconfig.current_bookmark(repo)
+    if current is some name {
+        if viewops.find_bookmark(tx.view, name) is some _ {
+            viewops.set_bookmark(tx.view, name, new_id)
+        }
+        bytes.free_owned(name)
+    }
     viewops.set_workspace(tx.view, new_id)
     viewops.rebuild_heads(tx.view)
     val status: i32 = txn.finish(tx, bytes.bytes(c"describe", 8))

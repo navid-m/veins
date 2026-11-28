@@ -220,6 +220,7 @@ void rebuild_heads(View &view);
 void set_workspace(View &view, const Id &id);
 void remove_head(View &view, const Id &id);
 void move_bookmarks(View &view, const Id &old_id, const Id &new_id);
+void set_bookmark_target(View &view, std::string_view name, const Id &id);
 void add_unique_head(View &view, const Id &id);
 
 std::optional<std::size_t> find_bookmark(const View &view,

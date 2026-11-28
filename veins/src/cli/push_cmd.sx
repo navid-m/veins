@@ -11,6 +11,7 @@ val store         = use("../store/store.sx")
 val state         = use("../store/state.sx")
 val layout        = use("../store/layout.sx")
 val remote_config = use("../git/remote.sx")
+val repoconfig    = use("../core/repoconfig.sx")
 val credentials   = use("../auth/credentials.sx")
 val client        = use("../protocol/client.sx")
 val transfer      = use("../protocol/transfer.sx")
@@ -83,11 +84,6 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         }
         i++
     }
-    if bookmark.ptr == none {
-        cmsg.error_prefix()
-        stdio.eprint("push requires a bookmark name\n", {})
-        return 1
-    }
     val repo_opt = layout.discover(path)
     val repo: mut layout.Repo = layout.Repo{root: bytes.empty()}
     match repo_opt {
@@ -99,6 +95,18 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             stdio.eprint("not a veins repository\n", {})
             return 1
         }
+    }
+    if bookmark.ptr == none {
+        val cur = repoconfig.current_bookmark(repo)
+        if cur is some name {
+            bookmark = name
+        }
+    }
+    if bookmark.ptr == none {
+        cmsg.error_prefix()
+        stdio.eprint("push requires a bookmark name (or a current bookmark)\n", {})
+        layout.free_repo(repo)
+        return 1
     }
     val url_opt = remote_config.url_of(repo, remote_name)
     if url_opt is none {

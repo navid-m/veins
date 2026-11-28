@@ -12,7 +12,13 @@ fn cmd_is(a: ref u8, text: ref u8, len: usize) bool = trust {
     return bytes.Bytes.eql(bytes.from_cstr(a), bytes.bytes(text, len))
 }
 
-fn set_field(repo: layout.Repo, name: bytes.Bytes, field: ref u8, field_len: usize, value: bytes.Bytes) bool = trust {
+fn set_field(
+    repo: layout.Repo,
+    name: bytes.Bytes,
+    field: ref u8,
+    field_len: usize,
+    value: bytes.Bytes
+) bool = trust {
     val key: bytes.Bytes = remote.key_for(name, bytes.bytes(field, field_len))
     val passed: bool = config.set(repo, key, value)
     bytes.free_owned(key)

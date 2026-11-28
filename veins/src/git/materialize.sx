@@ -109,15 +109,11 @@ fn mapped_commit(ctx: MatCtx, id: objid.Id) objid.Id = trust {
 
 fn record_raw(ctx: mut MatCtx, old_id: objid.Id, new_id: objid.Id) void = trust {
     val raw_opt = gitmap.load_raw(ctx.repo, old_id)
-    match raw_opt {
-        some body => {
-            val rs: mut ref RawSave = @alloc(@sizeof(RawSave)) as ref RawSave
-            rs.id = copy_id(new_id)
-            rs.body = body
-            @append(ctx.raw_saves, rs)
-        }
-        none => {
-        }
+    if raw_opt is some body {
+        val rs: mut ref RawSave = @alloc(@sizeof(RawSave)) as ref RawSave
+        rs.id = copy_id(new_id)
+        rs.body = body
+        @append(ctx.raw_saves, rs)
     }
 }
 

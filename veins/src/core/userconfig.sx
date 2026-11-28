@@ -349,12 +349,12 @@ fn update_value(key: bytes.Bytes, value: bytes.Bytes, clear: bool) bool = trust 
                             }
                         } else {
                             if (want_name
-                            && bytes.Bytes.eql(name, bytes.bytes(c"user.name", 9)))
+                                && bytes.Bytes.eql(name, bytes.bytes(c"user.name", 9)))
                             || (want_email
-                            && bytes.Bytes.eql(
-                                name,
-                                bytes.bytes(c"user.email", 10)
-                            )) {
+                                && bytes.Bytes.eql(
+                                    name,
+                                    bytes.bytes(c"user.email", 10)
+                                )) {
                                 keep = false
                             }
                         }
