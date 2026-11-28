@@ -1914,6 +1914,7 @@ void usage() {
   std::cout << "  new          start a new change\n";
   std::cout << "  bmk          manage named branch pointers\n";
   std::cout << "  tag          manage named tags\n";
+  std::cout << "  cfg          read and write configuration\n";
   std::cout
       << "  rm           untrack paths, keeping files on disk by default\n";
   std::cout << "  mv           move a tracked file and record the rename\n";
@@ -2095,6 +2096,19 @@ void show_tag() {
   std::cout << "committer timestamp; equal timestamps use natural name order\n";
 }
 
+void show_cfg() {
+  std::cout << "usage: vn cfg [<key>] [<value>]\n";
+  std::cout << "       vn cfg [<get|set|unset|list>] [<key>] [<value>]\n";
+  std::cout << "       vn cfg -list\n";
+  std::cout << "       vn cfg -unset <key>\n\n";
+  std::cout << "read and write local repository configuration\n\n";
+  std::cout << "  vn cfg                      list all keys\n";
+  std::cout << "  vn cfg <key>                print a value\n";
+  std::cout << "  vn cfg <key> <value>        set a value\n";
+  std::cout << "  vn cfg -unset <key>         remove a key\n";
+  std::cout << "  vn cfg -global ...          use the user config instead\n";
+}
+
 void show_rm() {
   std::cout << "usage: vn rm [-delete] <path>...\n\n";
   std::cout << "remove paths from the working-copy tree\n\n";
@@ -2252,6 +2266,8 @@ int run_help(const std::vector<std::string> &args) {
     show_bmk();
   else if (cmd == "tag")
     show_tag();
+  else if (cmd == "cfg")
+    show_cfg();
   else if (cmd == "rm")
     show_rm();
   else if (cmd == "mv")
@@ -2350,6 +2366,8 @@ int cli_run(const std::vector<std::string> &args) {
     return bmk_run(args);
   if (cmd == "tag")
     return tag_run(args);
+  if (cmd == "cfg" || cmd == "config")
+    return cfg_run(args);
   if (cmd == "rm")
     return rm_run(args);
   if (cmd == "mv")

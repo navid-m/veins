@@ -241,3 +241,182 @@ pub fn author_name() option[bytes.Bytes] = trust {
 pub fn author_email() option[bytes.Bytes] = trust {
     return read_value(false)
 }
+
+
+fn ensure_config_dir() bool = trust {
+    val home = fs.home_dir_cstr()
+    match home {
+        some h => {
+            val base: str.StringView = str.from_cstr(h)
+            val local: str.StringView = files.join(
+                base,
+                str.from_cstr(c".local")
+            )
+            val config: str.StringView = files.join(
+                local,
+                str.from_cstr(c"config")
+            )
+            val dir: str.StringView = files.join(
+                config,
+                str.from_cstr(c"veins")
+            )
+            val made_local: bool = files.exists_dir(local)
+            || files.mkdir_all(local)
+            val made_config: bool = made_local
+            && (files.exists_dir(config) || files.mkdir_all(config))
+            val made_dir: bool = made_config
+            && (files.exists_dir(dir) || files.mkdir_all(dir))
+            files.free_path(local)
+            files.free_path(config)
+            files.free_path(dir)
+            return made_dir
+        }
+        none => {
+            return false
+        }
+    }
+}
+
+fn update_value(key: bytes.Bytes, value: bytes.Bytes, clear: bool) bool = trust {
+    val want_name: bool = bytes.Bytes.eql(key, bytes.bytes(c"user.name", 9))
+    val want_email: bool = bytes.Bytes.eql(key, bytes.bytes(c"user.email", 10))
+    if !want_name && !want_email {
+        return false
+    }
+    val path_opt = config_path()
+    val path: mut str.StringView = str.view(none, 0)
+    match path_opt {
+        some p => {
+            path = p
+        }
+        none => {
+            return false
+        }
+    }
+    if !ensure_config_dir() {
+        files.free_path(path)
+        return false
+    }
+
+    val kept: mut buf.Buf = buf.new(256)
+    val data_opt = files.read_all(path)
+    if data_opt is some data {
+        val in_user: mut bool = false
+        val pos: mut usize = 0
+        val start: mut usize = 0
+        for pos <= data.len {
+            val at_end: bool = pos == data.len
+            if at_end || bytes.Bytes.at(data, pos) == 10 {
+                val line: bytes.Bytes = bytes.Bytes.slice(data, start, pos)
+                val t: bytes.Bytes = trim(line)
+                val keep: mut bool = true
+                if t.len > 0 && bytes.Bytes.at(t, 0) == 91 {
+                    val close: mut i64 = -1
+                    val j: mut usize = 1
+                    for j < t.len {
+                        if bytes.Bytes.at(t, j) == 93 {
+                            close = j as i64
+                            break
+                        }
+                        j++
+                    }
+                    if close > 0 {
+                        val table: bytes.Bytes = trim(
+                            bytes.Bytes.slice(t, 1, close as usize)
+                        )
+                        in_user = bytes.Bytes.eql(table, bytes.bytes(c"user", 4))
+                    }
+                } elif t.len > 0 && bytes.Bytes.at(t, 0) != 35 {
+                    val eq: mut i64 = -1
+                    val k: mut usize = 0
+                    for k < t.len {
+                        if bytes.Bytes.at(t, k) == 61 {
+                            eq = k as i64
+                            break
+                        }
+                        k++
+                    }
+                    if eq >= 0 {
+                        val name: bytes.Bytes = trim(
+                            bytes.Bytes.slice(t, 0, eq as usize)
+                        )
+                        if in_user {
+                            if (want_name
+                                && bytes.Bytes.eql(name, bytes.bytes(c"name", 4)))
+                            || (want_email
+                                && bytes.Bytes.eql(name, bytes.bytes(c"email", 5))) {
+                                keep = false
+                            }
+                        } else {
+                            if (want_name
+                            && bytes.Bytes.eql(name, bytes.bytes(c"user.name", 9)))
+                            || (want_email
+                            && bytes.Bytes.eql(
+                                name,
+                                bytes.bytes(c"user.email", 10)
+                            )) {
+                                keep = false
+                            }
+                        }
+                    }
+                }
+                if keep {
+                    buf.Buf.put_bytes(kept, line)
+                    if !at_end {
+                        buf.Buf.put_u8(kept, 10)
+                    }
+                }
+                start = pos + 1
+            }
+            pos++
+        }
+        files.free_buffer(data)
+    }
+
+    val final: mut buf.Buf = buf.new(kept.len + 64)
+    if !clear {
+        if want_name {
+            buf.Buf.put_bytes(final, bytes.bytes(c"user.name", 9))
+        } else {
+            buf.Buf.put_bytes(final, bytes.bytes(c"user.email", 10))
+        }
+        buf.Buf.put_bytes(final, bytes.bytes(c" = \"", 4))
+        val i: mut usize = 0
+        for i < value.len {
+            val c: u8 = bytes.Bytes.at(value, i)
+            if c == 34 {
+                buf.Buf.put_bytes(final, bytes.bytes(c"\\\"", 2))
+            } elif c == 92 {
+                buf.Buf.put_bytes(final, bytes.bytes(c"\\\\", 2))
+            } elif c == 10 {
+                buf.Buf.put_bytes(final, bytes.bytes(c"\\n", 2))
+            } elif c == 13 {
+                buf.Buf.put_bytes(final, bytes.bytes(c"\\r", 2))
+            } elif c == 9 {
+                buf.Buf.put_bytes(final, bytes.bytes(c"\\t", 2))
+            } else {
+                buf.Buf.put_u8(final, c)
+            }
+            i++
+        }
+        buf.Buf.put_bytes(final, bytes.bytes(c"\"\n", 2))
+    }
+    buf.Buf.put_bytes(final, buf.Buf.view(kept))
+    val out: bytes.Bytes = bytes.Bytes.dup(buf.Buf.view(final))
+    val wrote: bool = files.write_all(path, out)
+    files.free_buffer(out)
+    buf.Buf.free(final)
+    buf.Buf.free(kept)
+    files.free_path(path)
+    return wrote
+}
+
+/// Set a user-level identity key (`user.name` or `user.email`).
+pub fn set(key: bytes.Bytes, value: bytes.Bytes) bool = trust {
+    return update_value(key, value, false)
+}
+
+/// Remove a user-level identity key.
+pub fn remove(key: bytes.Bytes) bool = trust {
+    return update_value(key, bytes.empty(), true)
+}

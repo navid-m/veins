@@ -1376,6 +1376,117 @@ std::optional<std::string> user_config_author_email() {
   return user_config_value(false);
 }
 
+static std::string toml_quote(std::string_view value) {
+  std::string out;
+  out.push_back('"');
+  for (char c : value) {
+    switch (c) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    case '\r':
+      out += "\\r";
+      break;
+    case '\t':
+      out += "\\t";
+      break;
+    default:
+      out.push_back(c);
+      break;
+    }
+  }
+  out.push_back('"');
+  return out;
+}
+
+static bool update_user_config(std::string_view key,
+                               const std::optional<std::string> &value) {
+  const bool want_name = key == "user.name";
+  const bool want_email = key == "user.email";
+  if (!want_name && !want_email)
+    return false;
+  const fs::path path = user_config_path();
+  if (path.empty())
+    return false;
+
+  std::vector<std::string> lines;
+  if (const auto data = read_file_opt(path)) {
+    std::string_view text(reinterpret_cast<const char *>(data->data()),
+                          data->size());
+    std::size_t start = 0;
+    while (start <= text.size()) {
+      std::size_t end = text.find('\n', start);
+      if (end == std::string_view::npos)
+        end = text.size();
+      lines.emplace_back(text.substr(start, end - start));
+      if (end == text.size())
+        break;
+      start = end + 1;
+    }
+  }
+
+  std::vector<std::string> out;
+  out.reserve(lines.size() + 1);
+  bool in_user = false;
+  for (const auto &line : lines) {
+    const std::string_view t = trim_view(line);
+    if (!t.empty() && t.front() == '[') {
+      const std::size_t close = t.find(']');
+      in_user = close != std::string_view::npos &&
+                trim_view(t.substr(1, close - 1)) == "user";
+      out.push_back(line);
+      continue;
+    }
+    std::size_t eq = t.find('=');
+    if (t.empty() || t.front() == '#' || eq == std::string_view::npos) {
+      out.push_back(line);
+      continue;
+    }
+    const std::string_view k = trim_view(t.substr(0, eq));
+    const bool remove_name =
+        (in_user && want_name && k == "name") ||
+        (!in_user && want_name && k == "user.name");
+    const bool remove_email =
+        (in_user && want_email && k == "email") ||
+        (!in_user && want_email && k == "user.email");
+    if (!remove_name && !remove_email)
+      out.push_back(line);
+  }
+
+  if (value) {
+    std::string entry = want_name ? "user.name = " : "user.email = ";
+    entry += toml_quote(*value);
+    out.insert(out.begin(), std::move(entry));
+  } else {
+    while (!out.empty() && trim_view(out.back()).empty())
+      out.pop_back();
+  }
+
+  std::string body;
+  for (std::size_t i = 0; i < out.size(); ++i) {
+    if (i != 0)
+      body.push_back('\n');
+    body += out[i];
+  }
+  if (!out.empty())
+    body.push_back('\n');
+  return write_file(path, bytes_of(body));
+}
+
+bool user_config_set(std::string_view key, std::string_view value) {
+  return update_user_config(key, std::string(value));
+}
+
+bool user_config_remove(std::string_view key) {
+  return update_user_config(key, std::nullopt);
+}
+
 static std::optional<std::string> env_value(const char *name) {
   const char *v = std::getenv(name);
   if (v == nullptr)

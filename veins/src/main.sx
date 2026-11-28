@@ -33,6 +33,7 @@ val resolve_cmd  = use("cli/resolve_cmd.sx")
 val new_cmd      = use("cli/new_cmd.sx")
 val bookmark_cmd = use("cli/bookmark_cmd.sx")
 val tag_cmd      = use("cli/tag_cmd.sx")
+val cfg_cmd      = use("cli/cfg_cmd.sx")
 val op_cmd       = use("cli/op_cmd.sx")
 val inf_cmd      = use("cli/inf_cmd.sx")
 val rm_cmd       = use("cli/rm_cmd.sx")
@@ -974,6 +975,9 @@ fn run_main() i32 = trust {
     }
     if cmd_is(cmd, c"tag", 3) {
         return tag_cmd.run(args, 2)
+    }
+    if cmd_is(cmd, c"cfg", 3) || cmd_is(cmd, c"config", 6) {
+        return cfg_cmd.run(args, 2)
     }
     if cmd_is(cmd, c"ex", 2) {
         return ex_cmd.run(args, 2)

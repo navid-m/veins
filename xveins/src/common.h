@@ -384,6 +384,8 @@ struct Sig {
 Sig identity_signature(const fs::path &repo_root);
 std::optional<std::string> user_config_author_name();
 std::optional<std::string> user_config_author_email();
+bool user_config_set(std::string_view key, std::string_view value);
+bool user_config_remove(std::string_view key);
 
 // ---------------------------------------------------------------------------
 // Ignore rules

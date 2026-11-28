@@ -38,6 +38,7 @@ pub fn usage() void = trust {
     stdio.puts("  new          start a new change")
     stdio.puts("  bmk          manage named branch pointers")
     stdio.puts("  tag          manage named tags")
+    stdio.puts("  cfg          read and write configuration")
     stdio.puts("  rm           untrack paths, keeping files on disk by default")
     stdio.puts("  mv           move a tracked file and record the rename")
     stdio.puts("  ex           add paths or globs to .vnexclude")
@@ -290,6 +291,21 @@ fn show_tag() void = trust {
     stdio.puts("committer timestamp; equal timestamps use natural name order")
 }
 
+fn show_cfg() void = trust {
+    stdio.puts("usage: vn cfg [<key>] [<value>]")
+    stdio.puts("       vn cfg [<get|set|unset|list>] [<key>] [<value>]")
+    stdio.puts("       vn cfg -list")
+    stdio.puts("       vn cfg -unset <key>")
+    stdio.puts("")
+    stdio.puts("read and write local repository configuration")
+    stdio.puts("")
+    stdio.puts("  vn cfg                      list all keys")
+    stdio.puts("  vn cfg <key>                print a value")
+    stdio.puts("  vn cfg <key> <value>        set a value")
+    stdio.puts("  vn cfg -unset <key>         remove a key")
+    stdio.puts("  vn cfg -global ...          use the user config instead")
+}
+
 fn show_diff() void = trust {
     stdio.puts("usage: vn diff [-rev <rev>] [<rev> <rev>]")
     stdio.puts("")
@@ -526,6 +542,10 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
     }
     if cmd_is(cmd, c"tag", 3) {
         show_tag()
+        return 0
+    }
+    if cmd_is(cmd, c"cfg", 3) || cmd_is(cmd, c"config", 6) {
+        show_cfg()
         return 0
     }
     if cmd_is(cmd, c"new", 3) {

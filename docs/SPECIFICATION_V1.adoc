@@ -1101,9 +1101,11 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn access add\|list\|remove\|anonymous` | Manage a served repository's access file (server side, local only).
 | `vn whoami [<remote>]` | Report the role and key fingerprint the server grants.
 | `vn fsck [-verbose]`, `vn gc` | Verification and garbage collection.
-| `vn config` | Read and write configuration.
+| `vn config`, `vn cfg` | Read and write configuration.
 | `vn help [<command>]`, `vn -help`, `vn version`, `vn -version` | Show usage or version information.
 |===
+
+`vn cfg` reads and writes `.veins/config` by default. With `-global`, it edits the user-level `~/.local/config/veins/veins.toml`. `vn cfg <key>` prints a value, `vn cfg <key> <value>` sets one, `vn cfg -unset <key>` removes one, and `vn cfg` with no arguments lists the configuration.
 
 `vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 
