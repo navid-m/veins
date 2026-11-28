@@ -57,6 +57,7 @@ void cfg_usage() {
     std::cout << "usage: vn cfg [<key>] [<value>]\n";
     std::cout << "       vn cfg [<get|set|unset|list>] [<key>] [<value>]\n";
     std::cout << "       vn cfg -list\n";
+    std::cout << "       vn cfg -d [-i]\n";
     std::cout << "       vn cfg -unset <key>\n";
     std::cout << "\n";
     std::cout << "read and write local repository configuration\n";
@@ -64,10 +65,49 @@ void cfg_usage() {
     std::cout << "  vn cfg                      list all keys\n";
     std::cout << "  vn cfg <key>                print a value\n";
     std::cout << "  vn cfg <key> <value>        set a value\n";
+    std::cout << "  vn cfg -d                   show defaults and global values\n";
+    std::cout << "  vn cfg -i -d                also show internal keys\n";
     std::cout << "  vn cfg -unset <key>         remove a key\n";
     std::cout << "  vn cfg -global ...          use the user config instead\n";
     std::cout << "\nthe global editor command is read from 'editor' or 'core.editor'\n";
     std::cout << "  vn cfg -global editor \"code --wait\"\n";
+}
+
+int cfg_defaults(bool internal) {
+#if defined(_WIN32)
+    const std::string editor_default = "notepad";
+    const std::string pager_default = "more";
+#else
+    const std::string editor_default = "vi";
+    const std::string pager_default = "less -R";
+#endif
+    std::map<std::string, std::string> defaults = {
+        {"core.editor", "(unset)"},
+        {"core.pager", "(unset)"},
+        {"editor", editor_default},
+        {"log.default_amount", "20"},
+        {"merge.adjacent", "strict"},
+        {"pager", pager_default},
+        {"rename.autodetect", "similar"},
+        {"user.email", "(unset)"},
+        {"user.name", "(unset)"},
+    };
+    if (internal) {
+        defaults["bookmark.current"] = "(unset)";
+        defaults["promisor"] = "(unset)";
+        defaults["remote.<name>.key"] = "(unset)";
+        defaults["remote.<name>.tls-pin"] = "(unset)";
+        defaults["remote.<name>.url"] = "(unset)";
+        defaults["remote.current"] = "(unset)";
+        defaults["remote.default"] = "(unset)";
+    }
+    for (const auto& entry : defaults) {
+        std::cout << entry.first << " = " << entry.second;
+        if (auto current = user_config_value(entry.first))
+            std::cout << " (current: " << *current << ")";
+        std::cout << "\n";
+    }
+    return 0;
 }
 
 int cfg_list(const fs::path* root, bool global) {
@@ -128,6 +168,8 @@ int cfg_run(const std::vector<std::string>& args) {
     bool global = false;
     bool list = false;
     bool unset = false;
+    bool show_defaults = false;
+    bool internal = false;
     bool end_flags = false;
     std::vector<std::string> positional;
     for (std::size_t i = 2; i < args.size(); ++i) {
@@ -140,6 +182,10 @@ int cfg_run(const std::vector<std::string>& args) {
             list = true;
         } else if (!end_flags && (arg == "-unset" || arg == "--unset")) {
             unset = true;
+        } else if (!end_flags && (arg == "-d" || arg == "--defaults")) {
+            show_defaults = true;
+        } else if (!end_flags && (arg == "-i" || arg == "--internal")) {
+            internal = true;
         } else if (!end_flags && cfg_is_flag(arg)) {
             error_prefix();
             std::cout << "unknown flag: " << arg << "\n";
@@ -147,6 +193,20 @@ int cfg_run(const std::vector<std::string>& args) {
         } else {
             positional.push_back(arg);
         }
+    }
+
+    if (show_defaults) {
+        if (list || unset || !positional.empty()) {
+            error_prefix();
+            std::cout << "cfg -d takes no operands\n";
+            return 1;
+        }
+        return cfg_defaults(internal);
+    }
+    if (internal) {
+        error_prefix();
+        std::cout << "cfg -i requires -d\n";
+        return 1;
     }
 
     if (positional.size() == 1 && (positional[0] == "list" || positional[0] == "ls")) {

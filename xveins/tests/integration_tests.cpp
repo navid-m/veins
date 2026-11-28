@@ -858,6 +858,48 @@ void config_errors(test::Context& t) {
     f.failed({"cfg", "unknown"}, "unknown config key");
 }
 
+void config_defaults(test::Context& t) {
+    VnFixture f;
+    const fs::path outside = f.root / "outside";
+    fs::create_directories(outside);
+#if defined(_WIN32)
+    const std::string editor_default = "notepad";
+    const std::string pager_default = "more";
+#else
+    const std::string editor_default = "vi";
+    const std::string pager_default = "less -R";
+#endif
+    const std::string defaults = f.vn({"cfg", "-d"}, outside).out;
+    t.expect_contains(defaults, "log.default_amount = 20");
+    t.expect_contains(defaults, "rename.autodetect = similar");
+    t.expect_contains(defaults, "merge.adjacent = strict");
+    t.expect_contains(defaults, "user.name = (unset)");
+    t.expect_contains(defaults, "editor = " + editor_default);
+    t.expect_contains(defaults, "pager = " + pager_default);
+    t.expect_not_contains(defaults, "bookmark.current");
+
+    f.vn({"cfg", "-global", "log.default_amount", "50"}, outside);
+    f.vn({"cfg", "-global", "editor", "code --wait"}, outside);
+    const std::string with_current = f.vn({"cfg", "-d", "-global"}, outside).out;
+    t.expect_contains(with_current, "log.default_amount = 20 (current: 50)");
+    t.expect_contains(with_current, "editor = " + editor_default + " (current: code --wait)");
+
+    f.init();
+    f.vn({"cfg", "log.default_amount", "1"});
+    const std::string local_ignored = f.vn({"cfg", "-d"}).out;
+    t.expect_contains(local_ignored, "log.default_amount = 20 (current: 50)");
+    t.expect_not_contains(local_ignored, "current: 1");
+
+    const std::string internal = f.vn({"cfg", "-i", "-d"}).out;
+    t.expect_contains(internal, "bookmark.current = (unset)");
+    t.expect_contains(internal, "remote.<name>.url = (unset)");
+    t.expect_contains(internal, "promisor = (unset)");
+
+    f.failed({"cfg", "-d", "extra"}, "takes no operands");
+    f.failed({"cfg", "-d", "-list"}, "takes no operands");
+    f.failed({"cfg", "-i"}, "requires -d");
+}
+
 void config_pager(test::Context& t) {
     VnFixture f;
     f.init();
@@ -1233,6 +1275,7 @@ std::vector<test::Suite> suites() {
              {"local", config_local},
              {"global_identity", config_global_identity},
              {"errors", config_errors},
+             {"defaults", config_defaults},
              {"pager", config_pager},
          }},
         {"merge",
