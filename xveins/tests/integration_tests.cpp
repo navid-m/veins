@@ -707,6 +707,7 @@ void history_diff_path_filter(test::Context& t) {
     const std::string revision_diff = f.vn({"diff", "-rev", second, "one.txt"}).out;
     t.expect_contains(revision_diff, "+one changed");
     t.expect_not_contains(revision_diff, "+two changed");
+    t.expect_contains(f.vn({"diff"}).out, "no diff to show");
     t.expect_contains(f.vn({"help", "diff"}).out, "-a, -all");
 }
 

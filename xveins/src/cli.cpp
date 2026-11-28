@@ -439,8 +439,8 @@ bool contains_nul(Bytes data) {
     return false;
 }
 
-void render_diff(Store& store, std::optional<Id> old_tree, std::optional<Id> new_tree,
-                 bool announce_no_diff, std::string_view path_filter = {}) {
+std::size_t render_diff(Store& store, std::optional<Id> old_tree, std::optional<Id> new_tree,
+                        bool announce_no_diff, std::string_view path_filter = {}) {
     auto changes = compare_trees(store, old_tree, new_tree);
     if (!path_filter.empty()) {
         changes.erase(std::remove_if(changes.begin(), changes.end(),
@@ -497,6 +497,7 @@ void render_diff(Store& store, std::optional<Id> old_tree, std::optional<Id> new
         info_prefix();
         std::cout << "no diff to show\n";
     }
+    return changes.size();
 }
 
 // ---------------------------------------------------------------------------
@@ -1236,9 +1237,9 @@ int run_diff(const std::vector<std::string>& args) {
         path_filter ? std::string_view(*path_filter) : std::string_view{};
     std::ostringstream rendered;
     auto* old_out = std::cout.rdbuf(rendered.rdbuf());
-    render_diff(store, old_tree, new_tree, true, filter);
+    const std::size_t diff_count = render_diff(store, old_tree, new_tree, true, filter);
     std::cout.rdbuf(old_out);
-    if (!all && stdout_is_terminal())
+    if (diff_count > 0 && !all && stdout_is_terminal())
         (void)run_pager(*root, rendered.str());
     else
         std::cout << rendered.str();
