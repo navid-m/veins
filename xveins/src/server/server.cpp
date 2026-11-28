@@ -4,8 +4,8 @@
 #include "crypto/crypto.h"
 #include "net/net.h"
 #include "protocol/protocol.h"
-#include "store/store.h"
 #include "protocol/wire.h"
+#include "store/store.h"
 
 #include <blake3.h>
 

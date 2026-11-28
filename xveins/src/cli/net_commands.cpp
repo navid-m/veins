@@ -359,8 +359,7 @@ std::vector<Id> chunks_for_commits(Store& store, const std::vector<Id>& commits)
     return std::move(walker.chunk_out);
 }
 
-std::vector<Id> collect_commits_until(Store& store, std::span<const Id> start,
-                                      const IdSet& stop) {
+std::vector<Id> collect_commits_until(Store& store, std::span<const Id> start, const IdSet& stop) {
     std::vector<Id> out;
     std::vector<Id> stack;
     IdSet seen;
@@ -386,7 +385,7 @@ std::vector<Id> collect_commits_until(Store& store, std::span<const Id> start,
 }
 
 std::vector<Id> objects_for_commit_deltas(Store& store, const std::vector<Id>& commits,
-                                         const std::function<void(std::size_t)>& progress = {}) {
+                                          const std::function<void(std::size_t)>& progress = {}) {
     Walker walker{store, true};
     std::size_t done = 0;
     for (const auto& id : commits) {
@@ -1097,8 +1096,8 @@ int push_run(const std::vector<std::string>& args) {
     std::vector<Id> objects;
     if (!commits.empty()) {
         Progress progress("collecting objects", commits.size());
-        objects = objects_for_commit_deltas(
-            store, commits, [&](std::size_t done) { progress.update(done); });
+        objects = objects_for_commit_deltas(store, commits,
+                                            [&](std::size_t done) { progress.update(done); });
         progress.finish();
     }
     bool pushed = true;

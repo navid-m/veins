@@ -1,6 +1,6 @@
 #include "cli/local_commands.h"
-#include "worktree/pathspec.h"
 #include "store/store.h"
+#include "worktree/pathspec.h"
 #include "worktree/worktree.h"
 
 #include <algorithm>
