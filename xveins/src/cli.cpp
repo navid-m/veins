@@ -710,6 +710,14 @@ int run_log(const std::vector<std::string>& args) {
             rev = arg;
         }
     }
+    if (!limit) {
+        std::size_t amount = 20;
+        if (auto configured = user_config_value("log.default_amount")) {
+            if (!parse_count(*configured, amount))
+                amount = 20;
+        }
+        limit = amount;
+    }
     const auto root = open_repo();
     if (!root)
         return 1;
@@ -2185,7 +2193,9 @@ void show_log() {
     std::cout << "  -rev <revset>             show only the given revision set\n";
     std::cout << "  -lN, -l <N>               show the last N commits (newest N)\n";
     std::cout << "  -fN, -f <N>               show the first N commits (oldest N)\n";
-    std::cout << "  -no-col-titles            omit column titles\n";
+    std::cout << "  -no-col-titles            omit column titles\n\n";
+    std::cout << "without -l or -f, the last log.default_amount commits are shown\n";
+    std::cout << "(global config, default 20)\n";
 }
 
 void show_show() {

@@ -680,6 +680,38 @@ void history_undo_and_operation_restore(test::Context& t) {
     }
 }
 
+void history_log_default_amount(test::Context& t) {
+    VnFixture f;
+    f.init();
+    linear_history(f, 22);
+    t.expect_eq(f.log_rows().size(), 20u);
+    const std::vector<LogRow> default_rows = f.log_rows();
+    bool has_newest = false;
+    bool has_oldest = false;
+    for (const LogRow& row : default_rows) {
+        if (row.message == "commit 21")
+            has_newest = true;
+        if (row.message == "commit 2")
+            has_oldest = true;
+    }
+    t.expect(has_newest);
+    t.expect(!has_oldest);
+
+    f.vn({"cfg", "-global", "log.default_amount", "3"});
+    t.expect_eq(f.log_rows().size(), 3u);
+    f.vn({"cfg", "log.default_amount", "1"});
+    t.expect_eq(f.log_rows().size(), 3u);
+    t.expect_eq(split_lines(f.vn({"log", "-l5", "-no-col-titles"}).out).size(), 5u);
+    const auto oldest = split_lines(f.vn({"log", "-f2", "-no-col-titles"}).out);
+    t.expect_eq(oldest.size(), 2u);
+    if (oldest.size() == 2) {
+        t.expect_contains(oldest[0], "commit 0");
+        t.expect_contains(oldest[1], "commit 1");
+    }
+    f.vn({"cfg", "-global", "log.default_amount", "not-a-number"});
+    t.expect_eq(f.log_rows().size(), 20u);
+}
+
 void history_diff_path_filter(test::Context& t) {
     VnFixture f;
     f.init();
@@ -1183,6 +1215,7 @@ std::vector<test::Suite> suites() {
         {"history",
          {
              {"log_is_topological", history_log_is_topological},
+             {"log_default_amount", history_log_default_amount},
              {"amend_rewrites_descendants", history_amend_rewrites_descendants},
              {"undo_and_operation_restore", history_undo_and_operation_restore},
              {"diff_path_filter", history_diff_path_filter},
