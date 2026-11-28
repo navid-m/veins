@@ -62,6 +62,26 @@ fn is_flag(a: ref u8) bool = trust {
     return @load8(a) == 45
 }
 
+fn parse_count(b: bytes.Bytes, start: usize) option[usize] = trust {
+    if start >= b.len {
+        return none
+    }
+    val value: mut usize = 0
+    val i: mut usize = start
+    for i < b.len {
+        val c: u8 = bytes.Bytes.at(b, i)
+        if c < 48 || c > 57 {
+            return none
+        }
+        value = value * 10 + (c - 48) as usize
+        i++
+    }
+    if value == 0 {
+        return none
+    }
+    return some value
+}
+
 fn run_init(args: list[ref u8], start: usize) i32 = trust {
     val mut_path: mut str.StringView = str.from_cstr(c".")
     val source: mut option[str.StringView] = none
@@ -166,10 +186,13 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
     val rev: mut bytes.Bytes = bytes.empty()
     val col_titles: mut bool = true
     val end_flags: mut bool = false
+    val limit: mut usize = 0
+    val first: mut bool = false
     val i: mut usize = start
     for i < @len(args) {
         val o = @get(args, i)
         if o is some a {
+            val av: bytes.Bytes = bytes.from_cstr(a)
             if !end_flags && cmd_is(a, c"--", 2) {
                 end_flags = true
             } elif !end_flags && (cmd_is(a, c"-r", 2) || cmd_is(a, c"-rev", 4)) {
@@ -186,12 +209,53 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
                 }
             } elif !end_flags && cmd_is(a, c"-no-col-titles", 14) {
                 col_titles = false
+            } elif !end_flags && (cmd_is(a, c"-l", 2) || cmd_is(a, c"-f", 2)) {
+                if i + 1 >= @len(args) {
+                    msg.error_prefix()
+                    stdio.eprint("{s} requires a count\n", {str.from_cstr(a)})
+                    return 1
+                }
+                val v = @get(args, i + 1)
+                val n_opt: mut option[usize] = none
+                if v is some rv {
+                    n_opt = parse_count(bytes.from_cstr(rv), 0)
+                }
+                if n_opt is some n {
+                    limit = n
+                    first = cmd_is(a, c"-f", 2)
+                    i++
+                } else {
+                    msg.error_prefix()
+                    stdio.eprint("{s} requires a positive count\n", {str.from_cstr(a)})
+                    return 1
+                }
+            } elif !end_flags && av.len > 2
+            && bytes.Bytes.at(av, 0) == 45
+            && (bytes.Bytes.at(av, 1) == 108 || bytes.Bytes.at(av, 1) == 102) {
+                val n_opt = parse_count(av, 2)
+                if n_opt is some n {
+                    limit = n
+                    first = bytes.Bytes.at(av, 1) == 102
+                } else {
+                    msg.error_prefix()
+                    stdio.eprint("invalid log count: {s}\n", {str.from_cstr(a)})
+                    return 1
+                }
+            } elif !end_flags && av.len > 1
+            && (bytes.Bytes.at(av, 0) == 108 || bytes.Bytes.at(av, 0) == 102) {
+                val n_opt = parse_count(av, 1)
+                if n_opt is some n {
+                    limit = n
+                    first = bytes.Bytes.at(av, 0) == 102
+                } else {
+                    rev = av
+                }
             } elif !end_flags && is_flag(a) {
                 msg.error_prefix()
                 stdio.eprint("unknown flag: {s}\n", {str.from_cstr(a)})
                 return 1
             } else {
-                rev = bytes.from_cstr(a)
+                rev = av
             }
         }
         i++
@@ -199,7 +263,7 @@ fn run_log(args: list[ref u8], start: usize) i32 = trust {
     val repo_opt = open_repo_or_error(str.from_cstr(c"."))
     match repo_opt {
         some repo => {
-            val status: i32 = log_cmd.run(repo, rev, col_titles)
+            val status: i32 = log_cmd.run(repo, rev, col_titles, limit, first)
             layout.free_repo(repo)
             return status
         }

@@ -921,6 +921,21 @@ int checkout_materialize_optional(const fs::path &root, Store &store,
   return 0;
 }
 
+std::optional<Id> create_working_copy_commit(Txn &tx, const Id &parent) {
+  auto loaded = load_commit(tx.store(), parent);
+  if (!loaded)
+    return std::nullopt;
+  Commit commit;
+  commit.version = 1;
+  commit.parents = {parent};
+  commit.root_tree = loaded->commit.root_tree;
+  commit.change_id = random_change_id();
+  commit.author = identity_signature(tx.store().root());
+  commit.committer = commit.author;
+  commit.renames_state = RENAMES_RECORDED;
+  return tx.add_object(TYPE_COMMIT, encode_commit(commit));
+}
+
 int checkout_run(const fs::path &root, std::string_view rev) {
   const int snap = snapshot_run(root);
   if (snap != 0)
@@ -970,19 +985,36 @@ int checkout_run(const fs::path &root, std::string_view rev) {
     return materialized;
 
   if (!wc || std::memcmp(wc->data(), target->data(), ID_LEN) != 0) {
-    auto tx = Txn::begin(root, store);
-    if (!tx) {
-      error_prefix();
-      std::cout << "cannot load repository state\n";
-      return 1;
+    bool already_empty_child = false;
+    if (wc) {
+      auto wc_loaded = load_commit(store, *wc);
+      if (wc_loaded && wc_loaded->commit.parents.size() == 1 &&
+          std::memcmp(wc_loaded->commit.parents.front().data(), target->data(),
+                      ID_LEN) == 0 &&
+          std::memcmp(wc_loaded->commit.root_tree.data(),
+                      commit->root_tree.data(), ID_LEN) == 0 &&
+          wc_loaded->commit.message.empty()) {
+        already_empty_child = true;
+      }
     }
-    if (wc)
-      remove_head(tx->view(), *wc);
-    set_workspace(tx->view(), *target);
-    rebuild_heads(tx->view());
-    const auto status = tx->finish("checkout");
-    if (!status)
-      return 1;
+    if (!already_empty_child) {
+      auto tx = Txn::begin(root, store);
+      if (!tx) {
+        error_prefix();
+        std::cout << "cannot load repository state\n";
+        return 1;
+      }
+      if (wc)
+        remove_head(tx->view(), *wc);
+      auto child = create_working_copy_commit(*tx, *target);
+      if (!child)
+        return 1;
+      set_workspace(tx->view(), *child);
+      rebuild_heads(tx->view());
+      const auto status = tx->finish("checkout");
+      if (!status)
+        return 1;
+    }
   }
   return 0;
 }

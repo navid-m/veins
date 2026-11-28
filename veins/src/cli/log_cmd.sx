@@ -1,4 +1,4 @@
-/// `vn log [-rev <revset>]`: show commit history, newest first.
+/// `vn log [-rev <revset>] [-lN | -fN]`: show commit history, newest first.
 
 val str      = use("std/string")
 val stdio    = use("std/stdio")
@@ -178,7 +178,13 @@ fn short_cid(rs: list[ref LogRec], idx: usize) bytes.Bytes = trust {
     return bytes.Bytes.dup(bytes.Bytes.slice(target.cid, 0, len))
 }
 
-pub fn run(repo: layout.Repo, rev: bytes.Bytes, col_titles: bool) i32 = trust {
+pub fn run(
+    repo: layout.Repo,
+    rev: bytes.Bytes,
+    col_titles: bool,
+    limit: usize,
+    first: bool
+) i32 = trust {
     val snap: i32 = snapshot.run(repo)
     if snap != 0 {
         return snap
@@ -229,6 +235,33 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes, col_titles: bool) i32 = trust {
         }
     }
     sort_recs(recs)
+    if limit > 0 {
+        val shown: mut list[ref LogRec] = lists.new[ref LogRec]()
+        val n: usize = @len(recs)
+        if first {
+            val start: mut usize = 0
+            if n > limit {
+                start = n - limit
+            }
+            val i: mut usize = n
+            for i > start {
+                i--
+                @append(shown, rec_at(recs, i))
+            }
+        } else {
+            val count: mut usize = n
+            if count > limit {
+                count = limit
+            }
+            val i: mut usize = 0
+            for i < count {
+                @append(shown, rec_at(recs, i))
+                i++
+            }
+        }
+        @listfree(recs)
+        recs = shown
+    }
     val w_commit: usize = 12
     val w_change: mut usize = 6
     val w_date: usize = 19

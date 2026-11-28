@@ -157,8 +157,13 @@ bool apply_refs(const fs::path &root, const std::vector<proto::RefInfo> &refs,
   }
   rebuild_heads(tx->view());
   if (clone) {
-    if (auto target = default_target(refs))
-      set_workspace(tx->view(), *target);
+    if (auto target = default_target(refs)) {
+      auto child = create_working_copy_commit(*tx, *target);
+      if (!child)
+        return false;
+      set_workspace(tx->view(), *child);
+      rebuild_heads(tx->view());
+    }
   }
   return tx->finish("clone").has_value();
 }

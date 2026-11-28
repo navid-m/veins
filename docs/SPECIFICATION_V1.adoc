@@ -498,7 +498,7 @@ The working copy is represented by a commit (conventionally `@`) recorded in the
 
 * There is no staging area and no stash. Every on-disk edit is captured in history and can be restored through the operation log.
 * `vn new` starts a new empty change on top of `@`. `vn describe -message <msg>` sets a message. `vn commit -message <msg>` is `describe` followed by `new`.
-* Checking out a revision means making it (or a new empty child of it) the working-copy commit, then updating the files.
+* Checking out a revision means making a new empty child of it the working-copy commit, then updating the files. A fresh clone does the same, so `vn stat` is clean until the first edit.
 
 === Empty changes
 
@@ -1081,7 +1081,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn init [path] [-git-import:<gitdir>]` | Create a repository, optionally importing an existing git repo.
 | `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol.
 | `vn status` | Working-copy changes, conflicts, files needing regeneration.
-| `vn log [-rev <revset>] [-no-col-titles]` | Show history, newest first, flagging conflicted and divergent changes.
+| `vn log [-rev <revset>] [-lN \| -fN] [-no-col-titles]` | Show history, newest first, flagging conflicted and divergent changes.
 | `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
 | `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
 | `vn mv` | Move tracked files, recording renames.
@@ -1107,7 +1107,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 
 `vn cfg` reads and writes `.veins/config` by default. With `-global`, it edits the user-level `~/.local/config/veins/veins.toml`. `vn cfg <key>` prints a value, `vn cfg <key> <value>` sets one, `vn cfg -unset <key>` removes one, and `vn cfg` with no arguments lists the configuration.
 
-`vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
+`vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. `-lN` limits the output to the last N commits (newest N), while `-fN` shows the first N commits (oldest N) in oldest-first order. The separated forms `-l N` and `-f N`, and the bare forms `lN` and `fN`, are also accepted. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 
 `vn status` colors its change markers (`A` bright green, `M` cyan, `D` red, and `C` bright red). `vn diff` prints unified hunks with context; removed lines are red and added lines are green.
 

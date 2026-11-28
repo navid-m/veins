@@ -224,12 +224,14 @@ fn show_inf() void = trust {
 }
 
 fn show_log() void = trust {
-    stdio.puts("usage: vn log [-rev <revset>] [-no-col-titles]")
+    stdio.puts("usage: vn log [-rev <revset>] [-lN | -fN] [-no-col-titles]")
     stdio.puts("")
     stdio.puts("show commit history, newest first")
     stdio.puts("")
     stdio.puts("options:")
     stdio.puts("  -rev <revset>             show only the given revision set")
+    stdio.puts("  -lN, -l <N>               show the last N commits (newest N)")
+    stdio.puts("  -fN, -f <N>               show the first N commits (oldest N)")
     stdio.puts("  -no-col-titles            omit column titles")
 }
 

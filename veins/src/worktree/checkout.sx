@@ -13,7 +13,11 @@ val types      = use("../object/types.sx")
 val names      = use("../object/names.sx")
 val blob       = use("../object/blob.sx")
 val tree       = use("../object/tree.sx")
+val commit     = use("../object/commit.sx")
 val conflict   = use("../object/conflict.sx")
+val prim       = use("../core/primitives.sx")
+val identity   = use("../core/identity.sx")
+val random     = use("std/crypto/random")
 val repoconfig = use("../core/repoconfig.sx")
 val graph      = use("../object/graph.sx")
 val treewalk   = use("../object/treewalk.sx")
@@ -1516,6 +1520,53 @@ pub fn materialize_optional(
 /// Check out `rev` (empty means the working-copy commit) into the repository.
 /// The working-copy commit is moved to the target, so subsequent edits amend
 /// that commit and any bookmark naming it follows the rewrite.
+pub fn create_working_copy_commit(
+    tx: mut ref txn.Txn,
+    repo: layout.Repo,
+    parent: objid.Id
+) option[objid.Id] = trust {
+    val lc_opt = graph.load_commit(txn.handles(tx), parent)
+    val lc: mut ref graph.LoadedCommit = none
+    match lc_opt {
+        some v => {
+            lc = v
+        }
+        none => {
+            return none
+        }
+    }
+    val root: objid.Id = copy_id(lc.c.root_tree)
+    graph.free_loaded(lc)
+    val cid: ref u8 = @alloc(16) as ref u8
+    random.random_bytes(cid as ref void, 16)
+    val sig = identity.signature(repo)
+    val parents: mut list[objid.Id] = lists.new[objid.Id]()
+    @append(parents, parent)
+    val renames: list[ref commit.Rename] = lists.new[ref commit.Rename]()
+    val extra: list[ref prim.KeyValue] = lists.new[ref prim.KeyValue]()
+    val nc: mut ref commit.Commit = @alloc(@sizeof(commit.Commit)) as ref commit.Commit
+    nc.version = 1
+    nc.parents = parents
+    nc.root_tree = root
+    nc.change_id = objid.change_id(cid)
+    nc.author = sig
+    nc.committer = sig
+    nc.message = bytes.empty()
+    nc.renames_state = commit.RENAMES_RECORDED
+    nc.renames = renames
+    nc.extra = extra
+    val encoded: bytes.Bytes = commit.encode(nc)
+    val new_id: objid.Id = txn.add_object(tx, types.COMMIT, encoded)
+    @listfree(parents)
+    @listfree(renames)
+    @listfree(extra)
+    @free(nc as ref void)
+    @free(cid as ref void)
+    identity.free_sig(sig)
+    free_id(root)
+    return some new_id
+}
+
 pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     val snap: i32 = snapshot.run(repo)
     if snap != 0 {
@@ -1594,6 +1645,21 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
     if have_wc {
         if objid.Id.eql(wc, target) {
             same_target = true
+        } else {
+            val wc_loaded = graph.load_commit(store_handle.handles, wc)
+            if wc_loaded is some wl {
+                if @len(wl.c.parents) == 1 {
+                    val parent0 = @get(wl.c.parents, 0)
+                    if parent0 is some p0 {
+                        if objid.Id.eql(p0, target)
+                        && objid.Id.eql(wl.c.root_tree, new_root)
+                        && wl.c.message.len == 0 {
+                            same_target = true
+                        }
+                    }
+                }
+                graph.free_loaded(wl)
+            }
         }
     }
     if !same_target {
@@ -1621,12 +1687,33 @@ pub fn run(repo: layout.Repo, rev: bytes.Bytes) i32 = trust {
         if have_wc {
             viewops.remove_head(tx.view, wc)
         }
-        viewops.set_workspace(tx.view, target)
+        val child_opt = create_working_copy_commit(tx, repo, target)
+        val child: mut objid.Id = objid.id_none()
+        val have_child: mut bool = false
+        if child_opt is some cid {
+            child = cid
+            have_child = true
+        }
+        if !have_child {
+            txn.abort(tx)
+            store.close(store_handle)
+            free_id(target)
+            free_id(new_root)
+            if have_wc {
+                free_id(wc)
+            }
+            if old_root is some or3 {
+                free_id(or3)
+            }
+            return 1
+        }
+        viewops.set_workspace(tx.view, child)
         viewops.rebuild_heads(tx.view)
         val op_status: i32 = txn.finish(tx, bytes.bytes(c"checkout", 8))
         if op_status != 0 {
             status = op_status
         }
+        free_id(child)
     }
 
     store.close(store_handle)

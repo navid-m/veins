@@ -578,6 +578,23 @@ int run_log(const std::vector<std::string> &args) {
   std::string rev;
   bool col_titles = true;
   bool end_flags = false;
+  std::optional<std::size_t> limit;
+  bool first = false;
+  auto parse_count = [](std::string_view text,
+                        std::size_t &out) -> bool {
+    if (text.empty())
+      return false;
+    std::size_t value = 0;
+    for (char c : text) {
+      if (c < '0' || c > '9')
+        return false;
+      value = value * 10 + static_cast<std::size_t>(c - '0');
+    }
+    if (value == 0)
+      return false;
+    out = value;
+    return true;
+  };
   for (std::size_t i = 2; i < args.size(); ++i) {
     const std::string &arg = args[i];
     if (!end_flags && arg == "--") {
@@ -591,6 +608,39 @@ int run_log(const std::vector<std::string> &args) {
       rev = args[++i];
     } else if (!end_flags && arg == "-no-col-titles") {
       col_titles = false;
+    } else if (!end_flags && (arg == "-l" || arg == "-f")) {
+      if (i + 1 >= args.size()) {
+        error_prefix();
+        std::cout << arg << " requires a count\n";
+        return 1;
+      }
+      std::size_t count = 0;
+      if (!parse_count(args[++i], count)) {
+        error_prefix();
+        std::cout << arg << " requires a positive count\n";
+        return 1;
+      }
+      limit = count;
+      first = arg == "-f";
+    } else if (!end_flags && arg.size() > 2 &&
+               (arg[0] == '-' && (arg[1] == 'l' || arg[1] == 'f'))) {
+      std::size_t count = 0;
+      if (!parse_count(std::string_view(arg).substr(2), count)) {
+        error_prefix();
+        std::cout << "invalid log count: " << arg << "\n";
+        return 1;
+      }
+      limit = count;
+      first = arg[1] == 'f';
+    } else if (!end_flags && arg.size() > 1 &&
+               (arg[0] == 'l' || arg[0] == 'f')) {
+      std::size_t count = 0;
+      if (parse_count(std::string_view(arg).substr(1), count)) {
+        limit = count;
+        first = arg[0] == 'f';
+      } else {
+        rev = arg;
+      }
     } else if (!end_flags && is_flag(arg)) {
       error_prefix();
       std::cout << "unknown flag: " << arg << "\n";
@@ -650,6 +700,17 @@ int run_log(const std::vector<std::string> &args) {
   std::stable_sort(recs.begin(), recs.end(), [](const Rec &a, const Rec &b) {
     return a.seconds > b.seconds;
   });
+
+  if (limit) {
+    if (first) {
+      if (recs.size() > *limit)
+        recs.erase(recs.begin(),
+                   recs.end() - static_cast<std::ptrdiff_t>(*limit));
+      std::reverse(recs.begin(), recs.end());
+    } else if (recs.size() > *limit) {
+      recs.resize(*limit);
+    }
+  }
 
   std::vector<std::string> change_ids;
   for (const auto &rec : recs)
@@ -1973,10 +2034,12 @@ void show_inf() {
 }
 
 void show_log() {
-  std::cout << "usage: vn log [-rev <revset>] [-no-col-titles]\n\n";
+  std::cout << "usage: vn log [-rev <revset>] [-lN | -fN] [-no-col-titles]\n\n";
   std::cout << "show commit history, newest first\n\n";
   std::cout << "options:\n";
   std::cout << "  -rev <revset>             show only the given revision set\n";
+  std::cout << "  -lN, -l <N>               show the last N commits (newest N)\n";
+  std::cout << "  -fN, -f <N>               show the first N commits (oldest N)\n";
   std::cout << "  -no-col-titles            omit column titles\n";
 }
 

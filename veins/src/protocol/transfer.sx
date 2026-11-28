@@ -17,6 +17,7 @@ val viewops  = use("../store/viewops.sx")
 val view     = use("../object/view.sx")
 val files    = use("../io/files.sx")
 val msg_refs = use("../protocol/messages.sx")
+val checkout = use("../worktree/checkout.sx")
 
 type ChunkWalk = {
     handles: mut list[ref store.Handle]
@@ -343,7 +344,21 @@ pub fn apply_refs(
     if clone {
         val dt = default_target(refs)
         if dt is some id2 {
-            set_workspace(tx.view, id2)
+            val child_opt = checkout.create_working_copy_commit(tx, repo, id2)
+            match child_opt {
+                some child => {
+                    set_workspace(tx.view, child)
+                    viewops.rebuild_heads(tx.view)
+                    if child.ptr != none {
+                        val cp: mut ref void = child.ptr as ref void
+                        @free(cp)
+                    }
+                }
+                none => {
+                    txnmod.abort(tx)
+                    return 1
+                }
+            }
         }
     }
     return txnmod.finish(tx, bytes.bytes(c"clone", 5))
