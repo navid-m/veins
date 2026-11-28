@@ -445,6 +445,9 @@ std::string editor_command(const fs::path& repo_root);
 bool run_editor(const fs::path& repo_root, const std::vector<std::string>& paths,
                 const std::optional<fs::path>& message_file = std::nullopt);
 bool stdin_is_terminal();
+bool stdout_is_terminal();
+std::string pager_command(const fs::path& repo_root);
+bool run_pager(const fs::path& repo_root, std::string_view text);
 
 std::optional<std::string> current_bookmark_name(const fs::path& repo_root);
 bool set_current_bookmark(const fs::path& repo_root, std::string_view name);

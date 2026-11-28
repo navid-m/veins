@@ -120,7 +120,9 @@ def bench_one(
     for _ in range(inner_runs):
         status_runs.append(timed([str(binary), "status"], repo))
         log_runs.append(timed([str(binary), "log", "-no-col-titles"], repo))
-        limited_runs.append(timed([str(binary), "log", "-l", "5", "-no-col-titles"], repo))
+        limited_runs.append(
+            timed([str(binary), "log", "-l", "5", "-no-col-titles"], repo)
+        )
 
     log_lines = run([str(binary), "log", "-no-col-titles"], repo).splitlines()
     targets = []
@@ -297,7 +299,11 @@ def main() -> int:
             opt_med = statistics.median(opt_values)
             if key == "store_bytes":
                 ratio = base_med / opt_med
-                ratio_text = f"{ratio:.2f}x smaller" if ratio >= 1 else f"{1 / ratio:.2f}x larger"
+                ratio_text = (
+                    f"{ratio:.2f}x smaller"
+                    if ratio >= 1
+                    else f"{1 / ratio:.2f}x larger"
+                )
             else:
                 ratio = base_med / opt_med
                 ratio_text = f"{ratio:.2f}x"

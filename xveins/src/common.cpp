@@ -1606,6 +1606,61 @@ bool stdin_is_terminal() {
 #endif
 }
 
+bool stdout_is_terminal() {
+#if defined(_WIN32)
+    return _isatty(_fileno(stdout)) != 0;
+#else
+    return ::isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
+std::string pager_command(const fs::path& repo_root) {
+    if (auto value = user_config_value("pager")) {
+        if (!value->empty())
+            return *value;
+    }
+    if (auto value = user_config_value("core.pager")) {
+        if (!value->empty())
+            return *value;
+    }
+    if (auto value = repo_config_value(repo_root, "pager")) {
+        if (!value->empty())
+            return *value;
+    }
+    if (const char* value = std::getenv("VN_PAGER")) {
+        if (value[0] != '\0')
+            return value;
+    }
+    if (const char* value = std::getenv("PAGER")) {
+        if (value[0] != '\0')
+            return value;
+    }
+#if defined(_WIN32)
+    return "more";
+#else
+    return "less -R";
+#endif
+}
+
+bool run_pager(const fs::path& repo_root, std::string_view text) {
+    if (!stdout_is_terminal()) {
+        std::cout << text;
+        return true;
+    }
+    const fs::path file =
+        fs::temp_directory_path() / ("vn-pager-" + std::to_string(random_u64()) + ".txt");
+    if (!write_file(file, bytes_of(text))) {
+        std::cout << text;
+        return false;
+    }
+    const std::string command = pager_command(repo_root) + " " + shell_quote_arg(path_to_bytes(file));
+    const bool ok = std::system(command.c_str()) == 0;
+    (void)remove_file(file);
+    if (!ok)
+        std::cout << text;
+    return ok;
+}
+
 std::optional<std::string> current_bookmark_name(const fs::path& repo_root) {
     return repo_config_value(repo_root, "bookmark.current");
 }

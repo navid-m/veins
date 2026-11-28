@@ -7,7 +7,9 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <queue>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 
 #include <zstd.h>
@@ -1278,6 +1280,67 @@ std::vector<Id> collect_commits(Store& store, std::span<const Id> start) {
         }
     }
     return out;
+}
+
+// Orders log nodes newest-first while keeping every child before its parents.
+std::vector<std::size_t> order_log_nodes(const std::vector<LogOrderNode>& nodes) {
+    std::unordered_map<Id, std::size_t, IdHash, IdEq> index;
+    index.reserve(nodes.size());
+    for (std::size_t i = 0; i < nodes.size(); ++i)
+        index.emplace(nodes[i].id, i);
+
+    std::vector<std::size_t> unemitted_children(nodes.size(), 0);
+    for (const auto& node : nodes) {
+        for (const auto& parent : node.parents) {
+            const auto found = index.find(parent);
+            if (found != index.end())
+                ++unemitted_children[found->second];
+        }
+    }
+
+    struct Ready {
+        std::int64_t seconds = 0;
+        std::size_t index = 0;
+    };
+    struct ReadyAfter {
+        bool operator()(const Ready& a, const Ready& b) const {
+            if (a.seconds != b.seconds)
+                return a.seconds < b.seconds;
+            return a.index > b.index;
+        }
+    };
+    std::priority_queue<Ready, std::vector<Ready>, ReadyAfter> ready;
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (unemitted_children[i] == 0)
+            ready.push(Ready{nodes[i].seconds, i});
+    }
+
+    std::vector<std::size_t> order;
+    order.reserve(nodes.size());
+    std::vector<bool> emitted(nodes.size(), false);
+    while (!ready.empty()) {
+        const Ready next = ready.top();
+        ready.pop();
+        if (emitted[next.index])
+            continue;
+        emitted[next.index] = true;
+        order.push_back(next.index);
+        for (const auto& parent : nodes[next.index].parents) {
+            const auto found = index.find(parent);
+            if (found == index.end())
+                continue;
+            std::size_t& count = unemitted_children[found->second];
+            if (count > 0)
+                --count;
+            if (count == 0)
+                ready.push(Ready{nodes[found->second].seconds, found->second});
+        }
+    }
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        if (!emitted[i])
+            order.push_back(i);
+    }
+    return order;
 }
 
 std::vector<Id> view_roots(const View& view) {

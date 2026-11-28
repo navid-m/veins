@@ -123,8 +123,7 @@ if(NOT TARGET BLAKE3::blake3)
     FetchContent_MakeAvailable(blake3)
 endif()
 
-add_executable(vn
-    src/main.cpp
+set(VN_CORE_SOURCES
     src/common.cpp
     src/object.cpp
     src/store.cpp
@@ -150,37 +149,71 @@ add_executable(vn
     src/cfg.cpp
 )
 
-target_include_directories(vn PRIVATE src)
-target_link_libraries(vn PRIVATE
-    BLAKE3::blake3
-    ${VN_ZSTD_TARGET}
-    OpenSSL::SSL
-    OpenSSL::Crypto
-    ZLIB::ZLIB
-    Threads::Threads
-)
-if(WIN32)
-    target_link_libraries(vn PRIVATE bcrypt ws2_32 crypt32)
-endif()
-target_compile_definitions(vn PRIVATE VN_VERSION="0.0.1")
+check_cxx_compiler_flag(-Wconversion VN_HAS_WCONVERSION)
 
-if(MSVC)
-    target_compile_options(vn PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
-    target_compile_definitions(vn PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN)
-else()
-    target_compile_options(vn PRIVATE -Wall -Wextra -Wpedantic)
-    check_cxx_compiler_flag(-Wconversion VN_HAS_WCONVERSION)
-    if(VN_HAS_WCONVERSION)
-        target_compile_options(vn PRIVATE -Wconversion -Wsign-conversion)
+function(vn_configure_target target)
+    target_include_directories(${target} PRIVATE src)
+    target_link_libraries(${target} PRIVATE
+        BLAKE3::blake3
+        ${VN_ZSTD_TARGET}
+        OpenSSL::SSL
+        OpenSSL::Crypto
+        ZLIB::ZLIB
+        Threads::Threads
+    )
+    if(WIN32)
+        target_link_libraries(${target} PRIVATE bcrypt ws2_32 crypt32)
     endif()
-endif()
+    target_compile_definitions(${target} PRIVATE VN_VERSION="0.0.1")
+
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+        target_compile_definitions(${target} PRIVATE
+            _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN
+        )
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        if(VN_HAS_WCONVERSION)
+            target_compile_options(${target} PRIVATE -Wconversion -Wsign-conversion)
+        endif()
+    endif()
+endfunction()
+
+add_library(vn_core STATIC ${VN_CORE_SOURCES})
+vn_configure_target(vn_core)
+
+add_executable(vn src/main.cpp)
+vn_configure_target(vn)
+target_link_libraries(vn PRIVATE vn_core)
 
 set_target_properties(vn PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
     OUTPUT_NAME "vn"
 )
 
-enable_testing()
-add_test(NAME vn-self-test COMMAND vn self-test)
+include(CTest)
+if(BUILD_TESTING)
+    add_executable(vn-unit-tests tests/unit_tests.cpp)
+    vn_configure_target(vn-unit-tests)
+    target_link_libraries(vn-unit-tests PRIVATE vn_core)
+    add_test(NAME vn-unit-tests COMMAND vn-unit-tests)
+
+    add_executable(vn-integration-tests tests/integration_tests.cpp)
+    vn_configure_target(vn-integration-tests)
+    target_link_libraries(vn-integration-tests PRIVATE vn_core)
+
+    add_test(NAME vn-self-test COMMAND vn self-test)
+
+    set(VN_INTEGRATION_SUITES
+        core worktree history refs config merge rebase git protocol errors
+    )
+    foreach(suite IN LISTS VN_INTEGRATION_SUITES)
+        add_test(
+            NAME "vn-integration-${suite}"
+            COMMAND vn-integration-tests --suite ${suite}
+        )
+        set_tests_properties("vn-integration-${suite}" PROPERTIES TIMEOUT 180)
+    endforeach()
+endif()
 
 install(TARGETS vn RUNTIME DESTINATION bin)

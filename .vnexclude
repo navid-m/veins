@@ -1,2 +1,4 @@
+**/Testing/Temporary/*
+*.pyc
 .vscode
 .DS_Store

@@ -205,11 +205,18 @@ struct LoadedCommit {
     std::vector<std::uint8_t> body;
 };
 
+struct LogOrderNode {
+    Id id{};
+    std::int64_t seconds = 0;
+    std::vector<Id> parents;
+};
+
 std::optional<LoadedCommit> load_commit(Store& store, const Id& id);
 bool has_changes(Store& store, const LoadedCommit& loaded);
 std::vector<Id> collect_commits(Store& store, std::span<const Id> start);
 std::vector<Id> all_commits(Store& store, const View& view);
 std::vector<Id> view_roots(const View& view);
+std::vector<std::size_t> order_log_nodes(const std::vector<LogOrderNode>& nodes);
 std::optional<Id> resolve_revision(Store& store, const View& view, std::string_view rev);
 std::optional<Id> working_copy_id(const View& view);
 

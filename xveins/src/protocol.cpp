@@ -14,9 +14,6 @@ namespace vn::proto {
 namespace {
 
 std::string connect_error;
-std::string& connect_error_slot() {
-    return connect_error;
-}
 
 void put_u16_be(ByteWriter& writer, std::uint16_t value) {
     writer.u8(static_cast<std::uint8_t>((value >> 8) & 255u));

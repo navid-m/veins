@@ -4,6 +4,7 @@
 #include "local_commands.h"
 #include "merge.h"
 #include "net_commands.h"
+#include "pathspec.h"
 #include "promisor.h"
 #include "store.h"
 #include "worktree.h"
@@ -13,6 +14,7 @@
 #include <iostream>
 #include <map>
 #include <set>
+#include <sstream>
 
 namespace vn {
 
@@ -438,8 +440,19 @@ bool contains_nul(Bytes data) {
 }
 
 void render_diff(Store& store, std::optional<Id> old_tree, std::optional<Id> new_tree,
-                 bool announce_no_diff) {
-    const auto changes = compare_trees(store, old_tree, new_tree);
+                 bool announce_no_diff, std::string_view path_filter = {}) {
+    auto changes = compare_trees(store, old_tree, new_tree);
+    if (!path_filter.empty()) {
+        changes.erase(std::remove_if(changes.begin(), changes.end(),
+                                     [&](const TreeChange& change) {
+                                         return change.path != path_filter &&
+                                                !(change.path.size() > path_filter.size() &&
+                                                  change.path.compare(0, path_filter.size(),
+                                                                      path_filter) == 0 &&
+                                                  change.path[path_filter.size()] == '/');
+                                     }),
+                      changes.end());
+    }
     for (const auto& change : changes) {
         if (change.new_kind == KIND_CONFLICT) {
             std::cout << "Conflict: " << change.path << "\n";
@@ -721,6 +734,7 @@ int run_log(const std::vector<std::string>& args) {
 
     struct Rec {
         Id id{};
+        std::vector<Id> parents;
         std::string change;
         std::int64_t seconds = 0;
         std::string message;
@@ -737,6 +751,7 @@ int run_log(const std::vector<std::string>& args) {
             continue;
         Rec rec;
         rec.id = id;
+        rec.parents = loaded->commit.parents;
         rec.change = base32_encode(loaded->commit.change_id);
         rec.seconds = loaded->commit.committer.seconds;
         rec.message = first_line(loaded->commit.message);
@@ -750,8 +765,16 @@ int run_log(const std::vector<std::string>& args) {
                 stack.push_back(parent);
         }
     }
-    std::stable_sort(recs.begin(), recs.end(),
-                     [](const Rec& a, const Rec& b) { return a.seconds > b.seconds; });
+    std::vector<LogOrderNode> nodes;
+    nodes.reserve(recs.size());
+    for (const auto& rec : recs)
+        nodes.push_back(LogOrderNode{rec.id, rec.seconds, rec.parents});
+    const auto order = order_log_nodes(nodes);
+    std::vector<Rec> ordered;
+    ordered.reserve(recs.size());
+    for (std::size_t index : order)
+        ordered.push_back(std::move(recs[index]));
+    recs = std::move(ordered);
 
     if (limit) {
         if (first) {
@@ -1077,25 +1100,29 @@ int run_ls(const std::vector<std::string>& args) {
 }
 
 int run_diff(const std::vector<std::string>& args) {
-    std::vector<std::string> revs;
+    std::vector<std::string> flag_revs;
+    std::vector<std::string> operands;
+    bool all = false;
     bool end_flags = false;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (!end_flags && arg == "--") {
             end_flags = true;
+        } else if (!end_flags && (arg == "-a" || arg == "-all" || arg == "--all")) {
+            all = true;
         } else if (!end_flags && (arg == "-r" || arg == "-rev")) {
             if (i + 1 >= args.size()) {
                 error_prefix();
                 std::cout << arg << " requires a revision\n";
                 return 1;
             }
-            revs.push_back(args[++i]);
+            flag_revs.push_back(args[++i]);
         } else if (!end_flags && is_flag(arg)) {
             error_prefix();
             std::cout << "unknown flag: " << arg << "\n";
             return 1;
         } else {
-            revs.push_back(arg);
+            operands.push_back(arg);
         }
     }
     const auto root = open_repo();
@@ -1111,6 +1138,52 @@ int run_diff(const std::vector<std::string>& args) {
         std::cout << "no operation state\n";
         return 1;
     }
+
+    std::vector<std::string> revs = flag_revs;
+    std::optional<std::string> path_filter;
+    if (!operands.empty()) {
+        if (!revs.empty()) {
+            if (operands.size() > 1) {
+                error_prefix();
+                std::cout << "too many arguments\n";
+                return 1;
+            }
+            path_filter = operands.front();
+        } else if (operands.size() >= 2) {
+            if (operands.size() > 2) {
+                error_prefix();
+                std::cout << "too many revisions\n";
+                return 1;
+            }
+            revs.push_back(operands[0]);
+            revs.push_back(operands[1]);
+        } else if (resolve_revision(store, *view, operands.front())) {
+            revs.push_back(operands.front());
+        } else {
+            path_filter = operands.front();
+        }
+    }
+    if (revs.size() > 2) {
+        error_prefix();
+        std::cout << "too many revisions\n";
+        return 1;
+    }
+    if (path_filter) {
+        const auto cwd_rel = cwd_relative(*root);
+        if (!cwd_rel) {
+            error_prefix();
+            std::cout << "cannot determine current directory\n";
+            return 1;
+        }
+        auto normalized = pathspec_normalize(*root, *cwd_rel, *path_filter);
+        if (!normalized || normalized->empty()) {
+            error_prefix();
+            std::cout << "path is outside the repository: " << *path_filter << "\n";
+            return 1;
+        }
+        path_filter = std::move(*normalized);
+    }
+
     std::optional<Id> old_tree;
     std::optional<Id> new_tree;
     bool failed = false;
@@ -1129,7 +1202,7 @@ int run_diff(const std::vector<std::string>& args) {
             return std::nullopt;
         return parent->commit.root_tree;
     };
-    if (revs.size() >= 2) {
+    if (revs.size() == 2) {
         auto a = resolve_revision(store, *view, revs[0]);
         auto b = resolve_revision(store, *view, revs[1]);
         if (!a || !b)
@@ -1158,7 +1231,17 @@ int run_diff(const std::vector<std::string>& args) {
         std::cout << "unknown revision\n";
         return 1;
     }
-    render_diff(store, old_tree, new_tree, true);
+
+    const std::string_view filter =
+        path_filter ? std::string_view(*path_filter) : std::string_view{};
+    std::ostringstream rendered;
+    auto* old_out = std::cout.rdbuf(rendered.rdbuf());
+    render_diff(store, old_tree, new_tree, true, filter);
+    std::cout.rdbuf(old_out);
+    if (!all && stdout_is_terminal())
+        (void)run_pager(*root, rendered.str());
+    else
+        std::cout << rendered.str();
     return 0;
 }
 
@@ -2033,7 +2116,7 @@ void usage() {
     std::cout << "  log          show commit history\n";
     std::cout << "  show         show a commit and its diff\n";
     std::cout << "  hash         print the commit hash for a revision\n";
-    std::cout << "  diff         show a unified diff\n";
+    std::cout << "  diff         show a unified diff, paged on a terminal\n";
     std::cout << "  merge        create a merge commit; never fails\n";
     std::cout << "  rebase       rewrite changes onto a new parent\n";
     std::cout << "  xs           list conflicted paths\n";
@@ -2128,8 +2211,11 @@ void show_hash() {
 }
 
 void show_diff() {
-    std::cout << "usage: vn diff [-rev <rev>] [<rev> <rev>]\n\n";
-    std::cout << "show a unified diff\n";
+    std::cout << "usage: vn diff [-a] [-rev <rev>] [<rev> <rev>] [<path>]\n\n";
+    std::cout << "show a unified diff, paged when stdout is a terminal\n\n";
+    std::cout << "options:\n";
+    std::cout << "  -a, -all                  print the whole diff at once\n";
+    std::cout << "  -rev <rev>                compare a revision with its parent\n";
 }
 
 void show_new() {
