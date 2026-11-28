@@ -878,7 +878,7 @@ int run_show(const std::vector<std::string>& args) {
                 return 1;
             }
             rev = args[++i];
-        } else if (!end_flags && (arg == "-a" || arg == "-all" || arg == "--all")) {
+        } else if (!end_flags && (arg == "-a" || arg == "-all")) {
             all = true;
         } else if (!end_flags && arg == "-no-col-titles") {
             col_titles = false;
@@ -1126,7 +1126,7 @@ int run_diff(const std::vector<std::string>& args) {
         const std::string& arg = args[i];
         if (!end_flags && arg == "--") {
             end_flags = true;
-        } else if (!end_flags && (arg == "-a" || arg == "-all" || arg == "--all")) {
+        } else if (!end_flags && (arg == "-a" || arg == "-all")) {
             all = true;
         } else if (!end_flags && (arg == "-r" || arg == "-rev")) {
             if (i + 1 >= args.size()) {

@@ -727,6 +727,8 @@ void history_diff_path_filter(test::Context& t) {
     const std::string all_diff = f.vn({"diff", "-a"}).out;
     t.expect_contains(all_diff, "+one changed");
     t.expect_contains(all_diff, "+two changed");
+    f.failed({"diff", "--all"}, "unknown flag");
+    f.failed({"show", "--all"}, "unknown flag");
 
     const fs::path subdir = f.repo / "sub";
     fs::create_directories(subdir);
@@ -897,10 +899,14 @@ void config_defaults(test::Context& t) {
     t.expect_contains(internal, "bookmark.current = (unset)");
     t.expect_contains(internal, "remote.<name>.url = (unset)");
     t.expect_contains(internal, "promisor = (unset)");
+    const std::string long_internal = f.vn({"cfg", "-internal", "-defaults"}).out;
+    t.expect_contains(long_internal, "bookmark.current = (unset)");
 
     f.failed({"cfg", "-d", "extra"}, "takes no operands");
     f.failed({"cfg", "-d", "-list"}, "takes no operands");
     f.failed({"cfg", "-i"}, "requires -d");
+    f.failed({"cfg", "--defaults"}, "unknown flag");
+    f.failed({"cfg", "--global"}, "unknown flag");
 }
 
 void config_pager(test::Context& t) {

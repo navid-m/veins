@@ -155,7 +155,7 @@ int cfg_unset(const fs::path* root, bool global, const std::string& key) {
 } // namespace
 
 int cfg_run(const std::vector<std::string>& args) {
-    if (args.size() == 3 && (args[2] == "help" || args[2] == "-h" || args[2] == "--help")) {
+    if (args.size() == 3 && (args[2] == "help" || args[2] == "-h" || args[2] == "-help")) {
         cfg_usage();
         return 0;
     }
@@ -170,15 +170,15 @@ int cfg_run(const std::vector<std::string>& args) {
         const std::string& arg = args[i];
         if (!end_flags && arg == "--") {
             end_flags = true;
-        } else if (!end_flags && (arg == "-global" || arg == "--global" || arg == "-g")) {
+        } else if (!end_flags && (arg == "-global" || arg == "-g")) {
             global = true;
-        } else if (!end_flags && (arg == "-list" || arg == "--list" || arg == "-l")) {
+        } else if (!end_flags && (arg == "-list" || arg == "-l")) {
             list = true;
-        } else if (!end_flags && (arg == "-unset" || arg == "--unset")) {
+        } else if (!end_flags && (arg == "-unset")) {
             unset = true;
-        } else if (!end_flags && (arg == "-d" || arg == "--defaults")) {
+        } else if (!end_flags && (arg == "-d" || arg == "-defaults")) {
             show_defaults = true;
-        } else if (!end_flags && (arg == "-i" || arg == "--internal")) {
+        } else if (!end_flags && (arg == "-i" || arg == "-internal")) {
             internal = true;
         } else if (!end_flags && cfg_is_flag(arg)) {
             error_prefix();
