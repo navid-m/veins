@@ -1,3 +1,4 @@
 *.html gen
 *.lock gen
-*.bin  gen
+*.bin gen
+*.py gen
