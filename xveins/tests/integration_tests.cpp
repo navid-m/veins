@@ -1210,6 +1210,7 @@ void protocol_clone_whoami(test::Context& t) {
     make_source_repository(f);
     const fs::path source = f.root / "source";
     const fs::path clone = f.root / "clone";
+    fs::create_directories(clone);
     f.vn({"clone", "file://" + source.string(), clone.string()}, f.root);
     t.expect_eq(f.read("a.txt", clone), "hello\n");
     t.expect_contains(f.vn({"log"}, clone).out, "initial");
@@ -1268,6 +1269,16 @@ void protocol_bad_inputs(test::Context& t) {
     f.init();
     f.failed({"clone", "not-a-url", "dest"}, "unsupported URL");
     f.failed({"clone", "file:///does/not/exist", "dest"}, "error:");
+
+    const fs::path occupied = f.root / "occupied";
+    fs::create_directories(occupied);
+    if (!write_file(occupied / "keep.txt", bytes_of("keep\n")))
+        throw test::Failure("cannot write occupied directory file");
+    const std::string source = "file://" + f.repo.string();
+    f.failed({"clone", source, occupied.string()}, "destination directory is not empty", f.root);
+    f.failed({"gg", source, occupied.string()}, "destination directory is not empty", f.root);
+    f.failed({"clone", source, (occupied / "keep.txt").string()},
+             "destination already exists and is not a directory", f.root);
 }
 
 void errors_bad_arguments(test::Context& t) {

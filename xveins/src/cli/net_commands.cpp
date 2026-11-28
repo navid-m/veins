@@ -593,7 +593,20 @@ int clone_run(const std::vector<std::string>& args) {
     }
     if (path.empty())
         path = last_segment(parsed->path);
-    auto repo = init_repo(path_from_bytes(path));
+    const fs::path destination = path_from_bytes(path);
+    if (path_exists(destination)) {
+        if (!path_is_dir(destination)) {
+            error_prefix();
+            std::cout << "destination already exists and is not a directory: " << path << "\n";
+            return 1;
+        }
+        if (!list_directory(destination).empty()) {
+            error_prefix();
+            std::cout << "destination directory is not empty: " << path << "\n";
+            return 1;
+        }
+    }
+    auto repo = init_repo(destination);
     if (!repo) {
         error_prefix();
         std::cout << "cannot create repository\n";
