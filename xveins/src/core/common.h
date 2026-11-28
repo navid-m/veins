@@ -42,6 +42,11 @@ constexpr std::size_t MAX_MANIFEST_ENTRIES = 1024;
 constexpr std::size_t MAX_TREE_ENTRIES = 1'000'000;
 constexpr std::size_t MAX_CONFLICT_TERMS = 64;
 constexpr std::size_t INLINE_THRESHOLD = 16u * 1024u;
+// Bound recursive tree walks so a hostile tree cannot exhaust the stack.
+constexpr std::size_t MAX_TREE_DEPTH = 512;
+// Packs are read into memory; refuse absurdly large ones instead of relying on
+// an allocation failure.
+constexpr std::uint64_t MAX_STORE_PACK_BYTES = 8ull * 1024ull * 1024ull * 1024ull;
 
 enum class ErrorKind {
     None,
@@ -416,8 +421,9 @@ fs::path path_from_bytes(std::string_view bytes);
 std::string path_to_bytes(const fs::path& p);
 std::string path_display(const fs::path& p);
 
-Result<std::vector<std::uint8_t>> read_file(const fs::path& p);
-std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p);
+Result<std::vector<std::uint8_t>> read_file(const fs::path& p, std::uint64_t max_size = 0);
+std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p,
+                                                       std::uint64_t max_size = 0);
 std::optional<std::vector<std::uint8_t>> read_file_range(const fs::path& p, std::uint64_t offset,
                                                          std::size_t length);
 bool write_file(const fs::path& p, Bytes data);

@@ -91,7 +91,7 @@ bool collect_chunks_any(Store& store, Txn* tx, const Id& id, std::vector<Id>& ou
 
 bool flatten_any(Store& store, Txn* tx, const Id& tree_id, std::string& prefix,
                  std::vector<FlatEntry>& out, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return false;
     auto body = read_body_any(store, tx, TYPE_TREE, tree_id);
     if (!body)
@@ -1429,7 +1429,7 @@ bool adjacent_config(const fs::path& root) {
 std::optional<Id> tree_edit_into(Txn& tx, Store& store, const Id& tree_id, std::string_view path,
                                  bool present, std::uint8_t kind, const Id& target,
                                  std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return std::nullopt;
     auto body = read_body_any(store, &tx, TYPE_TREE, tree_id);
     if (!body)

@@ -1082,7 +1082,7 @@ int run_hash(const std::vector<std::string>& args) {
 
 bool print_tree(const fs::path& root, Store& store, const Id& tree_id, const std::string& prefix,
                 std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return false;
     auto body = store.read_body(tree_id, TYPE_TREE);
     if (!body)

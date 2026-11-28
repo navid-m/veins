@@ -477,6 +477,7 @@ std::optional<Socket> tcp_connect(std::string_view host, int port) {
     if (connected == INVALID_SOCKET_VALUE)
         return std::nullopt;
     enable_tcp_nodelay(connected);
+    set_socket_timeout(connected, 120000);
     return std::optional<Socket>(connected);
 }
 
@@ -525,13 +526,35 @@ std::optional<Socket> tcp_accept(Socket listener) {
         return std::nullopt;
     const Socket socket = static_cast<Socket>(accepted);
     enable_tcp_nodelay(socket);
+    set_socket_timeout(socket, 120000);
     return socket;
 #else
     const int accepted = ::accept(static_cast<int>(listener), nullptr, nullptr);
     if (accepted < 0)
         return std::nullopt;
     enable_tcp_nodelay(accepted);
+    set_socket_timeout(accepted, 120000);
     return accepted;
+#endif
+}
+
+bool set_socket_timeout(Socket socket, std::uint32_t milliseconds) {
+#if defined(_WIN32)
+    DWORD timeout = milliseconds;
+    const bool recv_ok = setsockopt(static_cast<SOCKET>(socket), SOL_SOCKET, SO_RCVTIMEO,
+                                    reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == 0;
+    const bool send_ok = setsockopt(static_cast<SOCKET>(socket), SOL_SOCKET, SO_SNDTIMEO,
+                                    reinterpret_cast<const char*>(&timeout), sizeof(timeout)) == 0;
+    return recv_ok && send_ok;
+#else
+    timeval timeout{};
+    timeout.tv_sec = static_cast<time_t>(milliseconds / 1000);
+    timeout.tv_usec = static_cast<suseconds_t>((milliseconds % 1000) * 1000);
+    const bool recv_ok = setsockopt(static_cast<int>(socket), SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                                    sizeof(timeout)) == 0;
+    const bool send_ok = setsockopt(static_cast<int>(socket), SOL_SOCKET, SO_SNDTIMEO, &timeout,
+                                    sizeof(timeout)) == 0;
+    return recv_ok && send_ok;
 #endif
 }
 

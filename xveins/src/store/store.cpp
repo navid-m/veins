@@ -700,7 +700,7 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
             std::size_t voted = SIZE_MAX;
             std::size_t voted_count = 0;
             for (const auto& [candidate, count] : votes) {
-                if (count > voted_count) {
+                if (count > voted_count || (count == voted_count && candidate < voted)) {
                     voted_count = count;
                     voted = candidate;
                 }
@@ -989,8 +989,10 @@ static int write_pack_output(const fs::path& root, const PackOutput& output, std
         return 2;
     const fs::path pfinal = packs_dir(root) / (output.name + ".vpack");
     const fs::path ifinal = packs_dir(root) / (output.name + ".vidx");
-    const fs::path ptmp = tmp_dir(root) / (output.name + ".vpack.tmp");
-    const fs::path itmp = tmp_dir(root) / (output.name + ".vidx.tmp");
+    const std::string suffix =
+        "." + std::to_string(static_cast<unsigned long long>(random_u64())) + ".tmp";
+    const fs::path ptmp = tmp_dir(root) / (output.name + ".vpack" + suffix);
+    const fs::path itmp = tmp_dir(root) / (output.name + ".vidx" + suffix);
     if (!write_atomic(ptmp, pfinal, bytes_of(output.pack)))
         return 1;
     if (!write_atomic(itmp, ifinal, bytes_of(output.index))) {
@@ -1011,13 +1013,15 @@ int repack_repository(const fs::path& root, int level, bool verbose) {
     std::vector<RawObject> objects;
     std::set<Id> seen;
     std::uint64_t before = 0;
-    for (const auto& name : list_directory(source_dir)) {
+    auto names = list_directory(source_dir);
+    std::sort(names.begin(), names.end());
+    for (const auto& name : names) {
         if (name.size() <= 6 || name.compare(name.size() - 6, 6, ".vpack") != 0)
             continue;
         const std::string base = name.substr(0, name.size() - 6);
         if (!path_is_file(source_dir / path_from_bytes(base + ".vidx")))
             continue;
-        auto data = read_file_opt(source_dir / path_from_bytes(name));
+        auto data = read_file_opt(source_dir / path_from_bytes(name), MAX_STORE_PACK_BYTES);
         if (!data) {
             error_prefix();
             std::cout << "cannot read pack " << name << "\n";
@@ -1142,6 +1146,8 @@ static int handle_fd(StoreHandle& handle) {
 
 static std::optional<std::vector<std::uint8_t>>
 read_handle_range(StoreHandle& handle, std::uint64_t offset, std::size_t length) {
+    if (static_cast<std::uint64_t>(length) > MAX_STORE_PACK_BYTES)
+        return std::nullopt;
 #if !defined(_WIN32)
     const int fd = handle_fd(handle);
     if (fd < 0)
@@ -1174,7 +1180,7 @@ static bool handle_index(StoreHandle& handle) {
         return false;
     name.resize(name.size() - 6);
     const fs::path idx_path = handle.path.parent_path() / (name + ".vidx");
-    auto data = read_file_opt(idx_path);
+    auto data = read_file_opt(idx_path, MAX_STORE_PACK_BYTES);
     if (!data)
         return false;
     auto decoded = decode_index(std::move(*data));
@@ -1195,7 +1201,7 @@ bool Store::ensure_pack(StoreHandle& handle) {
         return true;
     if (!ensure_index(handle))
         return false;
-    auto data = read_file_opt(handle.path);
+    auto data = read_file_opt(handle.path, MAX_STORE_PACK_BYTES);
     if (!data)
         return false;
     auto decoded = decode_pack(std::move(*data));
@@ -1225,9 +1231,12 @@ Store Store::open_all(const fs::path& root) {
         handle.mtime_ns = handle_mtime(handle.path);
         store.handles_.push_back(std::move(handle));
     }
-    std::stable_sort(
-        store.handles_.begin(), store.handles_.end(),
-        [](const StoreHandle& a, const StoreHandle& b) { return a.mtime_ns >= b.mtime_ns; });
+    std::sort(store.handles_.begin(), store.handles_.end(),
+              [](const StoreHandle& a, const StoreHandle& b) {
+                  if (a.mtime_ns != b.mtime_ns)
+                      return a.mtime_ns > b.mtime_ns;
+                  return a.path < b.path;
+              });
     return store;
 }
 
@@ -1259,9 +1268,11 @@ void Store::refresh(const fs::path& root) {
             handles_.push_back(std::move(handle));
         }
     }
-    std::stable_sort(
-        handles_.begin(), handles_.end(),
-        [](const StoreHandle& a, const StoreHandle& b) { return a.mtime_ns >= b.mtime_ns; });
+    std::sort(handles_.begin(), handles_.end(), [](const StoreHandle& a, const StoreHandle& b) {
+        if (a.mtime_ns != b.mtime_ns)
+            return a.mtime_ns > b.mtime_ns;
+        return a.path < b.path;
+    });
 }
 
 static std::optional<Loc> read_record_loc_at(StoreHandle& handle, std::size_t pack_index,
@@ -1282,6 +1293,11 @@ static std::optional<Loc> read_record_loc_at(StoreHandle& handle, std::size_t pa
     if (!type_valid(*type) || *compression > 2 || *raw_len == 0)
         return std::nullopt;
     if (*raw_len > pack_type_limit(*type))
+        return std::nullopt;
+    // Compressed or delta-framed payloads may exceed the raw length by a small
+    // amount, but never by an unbounded amount. Refuse absurd stored lengths
+    // before the read allocates them.
+    if (*stored_len > static_cast<std::uint64_t>(pack_type_limit(*type)) + MAX_CHUNK_LEN)
         return std::nullopt;
     if (*compression == 0 && *raw_len != *stored_len)
         return std::nullopt;
@@ -1703,14 +1719,23 @@ bool delete_head(const fs::path& root, const Id& id) {
     return remove_file(op_heads_dir(root) / hex_encode(id));
 }
 
+static std::optional<View> load_view_for_head(Store& store, const Id& id);
+static void merge_view_into(View& dst, const View& src);
+
 std::optional<View> current_view(const fs::path& root, Store& store) {
     const auto heads = read_heads(root);
     if (heads.empty())
         return std::nullopt;
-    auto op = store.read_operation(heads.front());
-    if (!op)
+    auto base = load_view_for_head(store, heads.front());
+    if (!base)
         return std::nullopt;
-    return store.read_view(op->view);
+    for (std::size_t i = 1; i < heads.size(); ++i) {
+        auto extra = load_view_for_head(store, heads[i]);
+        if (extra)
+            merge_view_into(*base, *extra);
+    }
+    sort_view(*base);
+    return base;
 }
 
 static std::optional<View> load_view_for_head(Store& store, const Id& id) {
@@ -1782,7 +1807,6 @@ Result<Txn> Txn::begin(const fs::path& root, Store& store) {
             if (extra)
                 merge_view_into(*base, *extra);
         }
-        add_unique_head(*base, heads.front());
         tx.view_ = std::move(*base);
     }
     std::stable_sort(tx.view_.bookmarks.begin(), tx.view_.bookmarks.end(),
@@ -2124,7 +2148,7 @@ static void join_path(std::string& prefix, std::string_view name) {
 
 static bool flatten_into(Store& store, const Id& tree_id, std::string& prefix,
                          std::vector<FlatEntry>& out, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return false;
     auto body = store.read_body(tree_id, TYPE_TREE);
     if (!body)
@@ -2213,7 +2237,7 @@ static bool conflicted_into(Store& store, const Id& tree_id, std::size_t depth) 
     const auto cached = cache.find(tree_id);
     if (cached != cache.end())
         return cached->second;
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return true;
     auto body = store.read_body(tree_id, TYPE_TREE);
     if (!body)

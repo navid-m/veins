@@ -65,11 +65,13 @@ std::uint8_t kind_from_name(std::string_view name) {
     return 0;
 }
 
-std::optional<std::vector<std::uint8_t>> inflate_unknown(Bytes input);
+std::optional<std::vector<std::uint8_t>> inflate_unknown(Bytes input, std::size_t max_output);
 
 std::optional<std::vector<std::uint8_t>> inflate_exact(Bytes input, std::size_t expected) {
+    if (expected > MAX_GIT_OBJECT_BODY)
+        return std::nullopt;
     if (expected == 0) {
-        auto result = inflate_unknown(input);
+        auto result = inflate_unknown(input, MAX_GIT_OBJECT_BODY);
         if (!result || !result->empty())
             return std::nullopt;
         return result;
@@ -84,22 +86,39 @@ std::optional<std::vector<std::uint8_t>> inflate_exact(Bytes input, std::size_t 
     return out;
 }
 
-std::optional<std::vector<std::uint8_t>> inflate_unknown(Bytes input) {
+std::optional<std::vector<std::uint8_t>> inflate_unknown(Bytes input, std::size_t max_output) {
+    if (max_output == 0)
+        max_output = MAX_GIT_OBJECT_BODY;
     z_stream zs{};
     if (inflateInit(&zs) != Z_OK)
         return std::nullopt;
-    std::vector<std::uint8_t> out(4096);
+    std::vector<std::uint8_t> out(std::min<std::size_t>(4096, max_output));
     zs.next_in = const_cast<Bytef*>(input.data());
     zs.avail_in = static_cast<uInt>(input.size());
     int rc = Z_OK;
     for (;;) {
-        if (zs.total_out == out.size())
-            out.resize(out.size() * 2);
+        if (zs.total_out == out.size()) {
+            if (out.size() >= max_output) {
+                inflateEnd(&zs);
+                return std::nullopt;
+            }
+            const std::size_t grown =
+                std::min(max_output, out.size() > max_output / 2 ? max_output : out.size() * 2);
+            if (grown <= out.size()) {
+                inflateEnd(&zs);
+                return std::nullopt;
+            }
+            out.resize(grown);
+        }
         zs.next_out = out.data() + zs.total_out;
         zs.avail_out = static_cast<uInt>(out.size() - zs.total_out);
         rc = inflate(&zs, Z_NO_FLUSH);
         if (rc == Z_STREAM_END)
             break;
+        if (rc == Z_BUF_ERROR && zs.avail_in == 0) {
+            inflateEnd(&zs);
+            return std::nullopt;
+        }
         if (rc != Z_OK) {
             inflateEnd(&zs);
             return std::nullopt;
@@ -155,7 +174,7 @@ std::optional<std::vector<std::uint8_t>> apply_delta(Bytes base, Bytes delta) {
     if (!src_size || src_size->value != base.size())
         return std::nullopt;
     const auto dst_size = read_delta_varint(delta, src_size->next);
-    if (!dst_size || dst_size->value > 2147483648ull)
+    if (!dst_size || dst_size->value > MAX_GIT_OBJECT_BODY)
         return std::nullopt;
     const std::size_t cap = static_cast<std::size_t>(dst_size->value);
     std::vector<std::uint8_t> out(cap);
@@ -215,14 +234,14 @@ std::optional<std::size_t> find_oid(const Pack& pack, const Oid& oid) {
 
 std::optional<Object> read_at(Repo& repo, Pack& pack, std::uint64_t start, bool verify,
                               std::size_t depth) {
-    if (depth > 4096 || start >= pack.data.size())
+    if (depth > MAX_GIT_DELTA_DEPTH || start >= pack.data.size())
         return std::nullopt;
     Bytes data(pack.data.data(), pack.data.size());
     const std::size_t begin = static_cast<std::size_t>(start);
     const std::uint8_t c0 = data[begin];
     const std::uint8_t kind = static_cast<std::uint8_t>((c0 >> 4) & 7);
     const auto header = read_be_varint(data, begin);
-    if (!header || header->value > 2147483648ull)
+    if (!header || header->value > MAX_GIT_OBJECT_BODY)
         return std::nullopt;
     const std::size_t size = static_cast<std::size_t>(header->value);
     std::size_t pos = header->next;
@@ -245,6 +264,8 @@ std::optional<Object> read_at(Repo& repo, Pack& pack, std::uint64_t start, bool 
             more = (c & 0x80) != 0;
         }
         has_base_off = true;
+        if (acc > start)
+            return std::nullopt;
         base_off = start - acc;
     } else if (kind == KIND_REF_DELTA) {
         if (pos + 20 > data.size())
@@ -270,7 +291,7 @@ std::optional<Object> read_at(Repo& repo, Pack& pack, std::uint64_t start, bool 
             return std::nullopt;
         base = read_at(repo, pack, base_off, verify, depth + 1);
     } else if (has_base_oid) {
-        base = read_object(repo, base_oid, verify);
+        base = read_object(repo, base_oid, verify, depth + 1);
     }
     if (!base)
         return std::nullopt;
@@ -302,12 +323,15 @@ std::optional<Pack> parse_idx(Bytes data, std::size_t pack_count, Bytes pack_tra
     const std::size_t n = be32(data, fanout_off + 255 * 4);
     if (n != pack_count)
         return std::nullopt;
+    const std::size_t names_off = fanout_off + 1024;
+    const std::size_t min_entry = is_v2 ? 28 : 24;
+    if (n > (data.size() - 40 - names_off) / min_entry)
+        return std::nullopt;
 
     Pack pack;
     pack.oids.resize(n);
     pack.offsets.resize(n);
     if (is_v2) {
-        const std::size_t names_off = fanout_off + 1024;
         const std::size_t crcs_off = names_off + n * 20;
         const std::size_t offs_off = crcs_off + n * 4;
         const std::size_t large_off = offs_off + n * 4;
@@ -342,7 +366,7 @@ std::optional<Pack> parse_idx(Bytes data, std::size_t pack_count, Bytes pack_tra
 }
 
 std::optional<Pack> open_pack(const fs::path& pack_path, const fs::path& idx_path) {
-    auto pdata = read_file_opt(pack_path);
+    auto pdata = read_file_opt(pack_path, MAX_GIT_PACK_BYTES);
     if (!pdata || pdata->size() < 32)
         return std::nullopt;
     if (std::memcmp(pdata->data(), "PACK", 4) != 0)
@@ -356,7 +380,7 @@ std::optional<Pack> open_pack(const fs::path& pack_path, const fs::path& idx_pat
     if (std::memcmp(pack_trailer.data(), pdata->data() + trailer_off, 20) != 0)
         return std::nullopt;
 
-    auto idata = read_file_opt(idx_path);
+    auto idata = read_file_opt(idx_path, MAX_GIT_PACK_BYTES);
     if (!idata)
         return std::nullopt;
     auto parsed = parse_idx(bytes_of(*idata), count, Bytes(pdata->data() + trailer_off, 20));
@@ -371,10 +395,10 @@ std::optional<Object> read_loose(const Repo& repo, const Oid& oid, bool verify) 
     const std::string hex = oid_hex(oid);
     const fs::path path = repo.git_dir / "objects" / path_from_bytes(hex.substr(0, 2)) /
                           path_from_bytes(hex.substr(2));
-    auto compressed = read_file_opt(path);
+    auto compressed = read_file_opt(path, MAX_GIT_OBJECT_BODY);
     if (!compressed)
         return std::nullopt;
-    auto inflated = inflate_unknown(bytes_of(*compressed));
+    auto inflated = inflate_unknown(bytes_of(*compressed), MAX_GIT_OBJECT_BODY);
     if (!inflated)
         return std::nullopt;
     Bytes data(inflated->data(), inflated->size());
@@ -589,12 +613,14 @@ std::optional<Repo> open_repo(const fs::path& git_dir) {
     return repo;
 }
 
-std::optional<Object> read_object(Repo& repo, const Oid& oid, bool verify) {
+std::optional<Object> read_object(Repo& repo, const Oid& oid, bool verify, std::size_t depth) {
+    if (depth > MAX_GIT_DELTA_DEPTH)
+        return std::nullopt;
     for (auto& pack : repo.packs) {
         auto idx = find_oid(pack, oid);
         if (!idx)
             continue;
-        auto object = read_at(repo, pack, pack.offsets[*idx], verify, 0);
+        auto object = read_at(repo, pack, pack.offsets[*idx], verify, depth);
         if (!object)
             return std::nullopt;
         if (verify) {

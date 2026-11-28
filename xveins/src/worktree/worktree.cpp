@@ -229,7 +229,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
                             const AttributeRules& attributes, bool cache_valid, const Cache& cache,
                             std::vector<CacheEntry>& new_cache, std::int64_t now_ms,
                             BuildState& state, std::size_t depth) {
-    if (depth > 4096) {
+    if (depth > MAX_TREE_DEPTH) {
         state.failed = true;
         return std::nullopt;
     }

@@ -82,6 +82,7 @@ std::optional<Socket> tcp_connect(std::string_view host, int port);
 Socket tcp_listen(int port, int backlog = 64);
 std::optional<Socket> tcp_accept(Socket listener);
 void close_socket(Socket socket);
+bool set_socket_timeout(Socket socket, std::uint32_t milliseconds);
 
 void ignore_sigpipe();
 fs::path self_exe();

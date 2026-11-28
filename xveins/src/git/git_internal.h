@@ -15,6 +15,13 @@ namespace vn::git {
 
 using Oid = std::array<std::uint8_t, 20>;
 
+// A single git object is materialized in memory during import/export. Bound it
+// so a hostile pack or loose object cannot trigger an unbounded allocation.
+constexpr std::size_t MAX_GIT_OBJECT_BODY = 1ull * 1024ull * 1024ull * 1024ull;
+// Packs are currently read in full. Bound the file size for the same reason.
+constexpr std::uint64_t MAX_GIT_PACK_BYTES = 8ull * 1024ull * 1024ull * 1024ull;
+constexpr std::size_t MAX_GIT_DELTA_DEPTH = 128;
+
 struct OidLess {
     bool operator()(const Oid& a, const Oid& b) const {
         return std::memcmp(a.data(), b.data(), a.size()) < 0;
@@ -52,7 +59,8 @@ std::string oid_hex(const Oid& oid);
 std::optional<Oid> oid_from_hex(std::string_view hex);
 std::optional<Oid> object_hash(std::uint8_t kind, Bytes body);
 std::optional<Repo> open_repo(const fs::path& git_dir);
-std::optional<Object> read_object(Repo& repo, const Oid& oid, bool verify = false);
+std::optional<Object> read_object(Repo& repo, const Oid& oid, bool verify = false,
+                                  std::size_t depth = 0);
 std::shared_ptr<Repo> cached_repo(const fs::path& git_dir);
 
 struct RawTreeEntry {

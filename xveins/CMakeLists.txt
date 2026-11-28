@@ -21,12 +21,28 @@ include(CheckCXXCompilerFlag)
 
 set(BUILD_SHARED_LIBS OFF)
 
+option(VN_COMMIT_FROM_GIT
+    "Read VN_COMMIT from git at configure time (off for reproducible/offline builds)"
+    OFF)
+option(VN_STRIP_RELEASE
+    "Strip symbols and debug information from Release binaries"
+    ON)
+option(VN_HARDEN
+    "Enable cheap compiler hardening in Release (FORTIFY, stack protector, PIE)"
+    OFF)
+option(VN_STRICT "Treat compiler warnings as errors" OFF)
+set(VN_DEPS_MIRROR "" CACHE STRING
+    "Optional base URL for third-party source archives (same filenames as upstream)")
+
 find_package(Threads REQUIRED)
 
 ##########################################################################
 # OpenSSL: TLS 1.3, Ed25519, and cryptographic randomness for the native
-# protocol. Homebrew keeps OpenSSL keg-only on macOS, so try `brew` before 
-# the default search when the caller did not provide an explicit root.
+# protocol. This remains a system dependency because building OpenSSL from
+# source requires platform-specific toolchains (Perl/NASM on Windows) and is
+# substantially slower than the rest of the build. Homebrew keeps OpenSSL
+# keg-only on macOS, so try `brew` before the default search when the caller
+# did not provide an explicit root.
 ##########################################################################
 if(APPLE AND NOT OPENSSL_ROOT_DIR AND NOT DEFINED ENV{OPENSSL_ROOT_DIR})
     find_program(VN_BREW_EXECUTABLE brew)
@@ -45,75 +61,89 @@ if(APPLE AND NOT OPENSSL_ROOT_DIR AND NOT DEFINED ENV{OPENSSL_ROOT_DIR})
         endforeach()
     endif()
 endif()
-find_package(OpenSSL REQUIRED)
-find_package(ZLIB REQUIRED)
+find_package(OpenSSL 3.0 REQUIRED)
 
 ##########################################################################
-# zstd: prefer an installed package, otherwise a system library, otherwise
-# fetch a pinned release.
+# Third-party C libraries.
+#
+# These are fetched from pinned release archives and verified by SHA256, so
+# a build never picks up an arbitrary system version (zstd in particular
+# changes compressed bytes between releases, which breaks pack-output
+# reproducibility). Set VN_DEPS_MIRROR to an internal mirror, or point
+# FETCHCONTENT_SOURCE_DIR_<NAME> at an unpacked source tree for offline
+# builds.
 ##########################################################################
-find_package(zstd CONFIG QUIET)
-if(TARGET zstd::libzstd_static)
-    set(VN_ZSTD_TARGET zstd::libzstd_static)
-elseif(TARGET libzstd_static)
-    set(VN_ZSTD_TARGET libzstd_static)
+set(FETCHCONTENT_UPDATES_DISCONNECTED ON)
+
+if(VN_DEPS_MIRROR)
+    set(_vn_zstd_url "${VN_DEPS_MIRROR}/zstd-1.5.6.tar.gz")
+    set(_vn_blake3_url "${VN_DEPS_MIRROR}/BLAKE3-1.5.5.tar.gz")
+    set(_vn_zlib_url "${VN_DEPS_MIRROR}/zlib-1.3.1.tar.gz")
 else()
-    find_library(VN_ZSTD_LIBRARY NAMES libzstd.a zstd)
-    if(VN_ZSTD_LIBRARY)
-        find_path(VN_ZSTD_INCLUDE_DIR NAMES zstd.h)
-        add_library(vn_zstd UNKNOWN IMPORTED)
-        set_target_properties(vn_zstd PROPERTIES
-            IMPORTED_LOCATION "${VN_ZSTD_LIBRARY}"
-        )
-        if(VN_ZSTD_INCLUDE_DIR)
-            set_target_properties(vn_zstd PROPERTIES
-                INTERFACE_INCLUDE_DIRECTORIES "${VN_ZSTD_INCLUDE_DIR}"
-            )
-        endif()
-        set(VN_ZSTD_TARGET vn_zstd)
-    elseif(TARGET zstd::libzstd_shared)
-        set(VN_ZSTD_TARGET zstd::libzstd_shared)
-    elseif(TARGET libzstd)
-        set(VN_ZSTD_TARGET libzstd)
-    endif()
+    set(_vn_zstd_url
+        "https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz")
+    set(_vn_blake3_url
+        "https://github.com/BLAKE3-team/BLAKE3/archive/refs/tags/1.5.5.tar.gz")
+    set(_vn_zlib_url
+        "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz")
 endif()
 
-if(NOT VN_ZSTD_TARGET)
-    set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
-    set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
-    set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
-    set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
-    set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
-    set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
-    FetchContent_Declare(
-        zstd
-        GIT_REPOSITORY https://github.com/facebook/zstd.git
-        GIT_TAG v1.5.6
-        GIT_SHALLOW TRUE
-    )
-    FetchContent_MakeAvailable(zstd)
-    if(TARGET libzstd_static)
-        set(VN_ZSTD_TARGET libzstd_static)
-    else()
-        set(VN_ZSTD_TARGET libzstd)
-    endif()
+set(ZSTD_BUILD_PROGRAMS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_CONTRIB OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+set(ZSTD_BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(ZSTD_LEGACY_SUPPORT OFF CACHE BOOL "" FORCE)
+set(ZSTD_MULTITHREAD_SUPPORT OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(zstd
+    URL "${_vn_zstd_url}"
+    URL_HASH SHA256=8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR build/cmake
+)
+FetchContent_MakeAvailable(zstd)
+if(TARGET libzstd_static)
+    set(VN_ZSTD_TARGET libzstd_static)
+elseif(TARGET libzstd)
+    set(VN_ZSTD_TARGET libzstd)
+else()
+    message(FATAL_ERROR "zstd: no static library target was created")
 endif()
 
-find_package(blake3 CONFIG QUIET)
+FetchContent_Declare(blake3
+    URL "${_vn_blake3_url}"
+    URL_HASH SHA256=6feba0750efc1a99a79fb9a495e2628b5cd1603e15f56a06b1d6cb13ac55c618
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+    SOURCE_SUBDIR c
+)
+FetchContent_MakeAvailable(blake3)
 if(TARGET blake3 AND NOT TARGET BLAKE3::blake3)
     add_library(BLAKE3::blake3 ALIAS blake3)
 endif()
 if(NOT TARGET BLAKE3::blake3)
-    FetchContent_Declare(
-        blake3
-        GIT_REPOSITORY https://github.com/BLAKE3-team/BLAKE3.git
-        GIT_TAG 1.5.5
-        GIT_SHALLOW TRUE
-        SOURCE_SUBDIR c
-    )
-    FetchContent_MakeAvailable(blake3)
+    message(FATAL_ERROR "BLAKE3: no library target was created")
 endif()
+
+set(ZLIB_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ZLIB_BUILD_TESTING OFF CACHE BOOL "" FORCE)
+set(ZLIB_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(zlib
+    URL "${_vn_zlib_url}"
+    URL_HASH SHA256=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+)
+FetchContent_MakeAvailable(zlib)
+if(TARGET zlibstatic)
+    set(VN_ZLIB_TARGET zlibstatic)
+elseif(TARGET zlib)
+    set(VN_ZLIB_TARGET zlib)
+else()
+    message(FATAL_ERROR "zlib: no static library target was created")
+endif()
+
+message(STATUS
+    "veins dependencies: zstd 1.5.6, BLAKE3 1.5.5, zlib 1.3.1, "
+    "OpenSSL ${OPENSSL_VERSION}")
 
 set(VN_CORE_SOURCES
     src/core/common.cpp
@@ -144,10 +174,10 @@ set(VN_CORE_SOURCES
 
 check_cxx_compiler_flag(-Wconversion VN_HAS_WCONVERSION)
 set(VN_VERSION "${PROJECT_VERSION}" CACHE STRING "veins version")
-set(VN_COMMIT "" CACHE STRING "veins source commit hash (empty: detect from git)")
+set(VN_COMMIT "" CACHE STRING "veins source commit hash (empty: leave unset)")
 
 set(_VN_COMMIT "${VN_COMMIT}")
-if(NOT _VN_COMMIT)
+if(NOT _VN_COMMIT AND VN_COMMIT_FROM_GIT)
     execute_process(
         COMMAND git rev-parse --short=12 HEAD
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
@@ -166,9 +196,9 @@ function(vn_configure_target target)
     target_link_libraries(${target} PRIVATE
         BLAKE3::blake3
         ${VN_ZSTD_TARGET}
+        ${VN_ZLIB_TARGET}
         OpenSSL::SSL
         OpenSSL::Crypto
-        ZLIB::ZLIB
         Threads::Threads
     )
     if(WIN32)
@@ -181,14 +211,42 @@ function(vn_configure_target target)
 
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)
+        target_compile_options(${target} PRIVATE $<$<CONFIG:Release>:/Brepro>)
         target_compile_definitions(${target} PRIVATE
             _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN
         )
+        if(VN_STRICT)
+            target_compile_options(${target} PRIVATE /WX)
+        endif()
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
         if(VN_HAS_WCONVERSION)
             target_compile_options(${target} PRIVATE -Wconversion -Wsign-conversion)
         endif()
+        # Keep floating-point contraction off: pack delta selection compares
+        # ratios, and identical inputs must choose identical bases on every
+        # compiler/architecture.
+        target_compile_options(${target} PRIVATE -ffp-contract=off)
+        target_compile_options(${target} PRIVATE
+            $<$<CONFIG:Release>:-g0>
+            $<$<CONFIG:Release>:-ffile-prefix-map=${CMAKE_SOURCE_DIR}=.>
+        )
+        if(VN_STRIP_RELEASE)
+            target_link_options(${target} PRIVATE $<$<CONFIG:Release>:-s>)
+        endif()
+        if(VN_HARDEN)
+            target_compile_options(${target} PRIVATE
+                $<$<CONFIG:Release>:-fstack-protector-strong>
+                $<$<CONFIG:Release>:-U_FORTIFY_SOURCE>
+                $<$<CONFIG:Release>:-D_FORTIFY_SOURCE=3>
+                $<$<CONFIG:Release>:-fPIE>
+            )
+            target_link_options(${target} PRIVATE $<$<CONFIG:Release>:-pie>)
+        endif()
+        if(VN_STRICT)
+            target_compile_options(${target} PRIVATE -Werror)
+        endif()
+        target_compile_options(${target} PRIVATE $<$<CONFIG:Debug>:-D_GLIBCXX_ASSERTIONS>)
     endif()
 endfunction()
 

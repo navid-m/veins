@@ -1,6 +1,6 @@
 #include "cli/local_commands.h"
-#include "worktree/pathspec.h"
 #include "store/store.h"
+#include "worktree/pathspec.h"
 #include "worktree/worktree.h"
 
 #include <algorithm>
@@ -77,7 +77,7 @@ Id empty_tree_id(Txn& tx) {
 
 std::optional<Id> filter_tree(Txn& tx, Store& store, const Id& tree_id, std::string_view prefix,
                               const std::vector<std::string>& removes, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return tree_id;
     if (!subtree_affected(prefix, removes))
         return tree_id;

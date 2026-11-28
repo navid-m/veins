@@ -272,7 +272,7 @@ std::optional<Id> materialize_blob(MaterializeCtx& ctx, const Id& old_id) {
 std::optional<Id> materialize_tree(MaterializeCtx& ctx, const Id& old_id, std::size_t depth);
 
 std::optional<Id> materialize_conflict(MaterializeCtx& ctx, const Id& old_id, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return std::nullopt;
     auto existing = ctx.conflicts.find(old_id);
     if (existing != ctx.conflicts.end())
@@ -341,7 +341,7 @@ std::optional<Id> materialize_conflict(MaterializeCtx& ctx, const Id& old_id, st
 }
 
 std::optional<Id> materialize_tree(MaterializeCtx& ctx, const Id& old_id, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return std::nullopt;
     auto existing = ctx.trees.find(old_id);
     if (existing != ctx.trees.end())
@@ -448,7 +448,7 @@ void add_unique(std::vector<Id>& ids, const Id& id) {
 int import_tree_impl(Writer& writer, git::Repo& repo, IdMap& trees, IdMap& blobs, const Oid& oid,
                      std::vector<std::pair<Id, std::vector<std::uint8_t>>>& raw_saves,
                      std::size_t& new_trees, std::size_t& new_blobs, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return 1;
     if (auto existing = trees.get(oid)) {
         (void)existing;
@@ -518,7 +518,7 @@ std::optional<Id> import_tree(Writer& writer, Repo& repo, IdMap& trees, IdMap& b
 
 bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs, const Id& id,
                  Oid& out, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return false;
     if (auto existing = trees.reverse(id)) {
         out = *existing;
@@ -609,7 +609,7 @@ bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs,
 
 bool export_commit(const fs::path& root, Store& store, IdMap& commits, IdMap& trees, IdMap& blobs,
                    const std::vector<Id>& native, const Id& id, Oid& out, std::size_t depth) {
-    if (depth > 4096)
+    if (depth > MAX_TREE_DEPTH)
         return false;
     if (auto existing = commits.reverse(id)) {
         out = *existing;

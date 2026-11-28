@@ -951,7 +951,7 @@ std::string basename_string(const fs::path& p) {
     return path_to_bytes(p.filename());
 }
 
-std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p) {
+std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p, std::uint64_t max_size) {
 #if defined(_WIN32)
     std::ifstream in(p, std::ios::binary);
     if (!in)
@@ -959,6 +959,8 @@ std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p) {
     in.seekg(0, std::ios::end);
     const std::streamoff n = in.tellg();
     if (n < 0)
+        return std::nullopt;
+    if (max_size != 0 && static_cast<std::uint64_t>(n) > max_size)
         return std::nullopt;
     in.seekg(0, std::ios::beg);
     std::vector<std::uint8_t> data(static_cast<std::size_t>(n));
@@ -971,7 +973,8 @@ std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p) {
     if (fd < 0)
         return std::nullopt;
     struct stat st {};
-    if (::fstat(fd, &st) != 0 || st.st_size < 0) {
+    if (::fstat(fd, &st) != 0 || st.st_size < 0 ||
+        (max_size != 0 && static_cast<std::uint64_t>(st.st_size) > max_size)) {
         ::close(fd);
         return std::nullopt;
     }
@@ -1009,8 +1012,8 @@ std::optional<std::vector<std::uint8_t>> read_file_range(const fs::path& p, std:
     return data;
 }
 
-Result<std::vector<std::uint8_t>> read_file(const fs::path& p) {
-    auto data = read_file_opt(p);
+Result<std::vector<std::uint8_t>> read_file(const fs::path& p, std::uint64_t max_size) {
+    auto data = read_file_opt(p, max_size);
     if (!data)
         return fail_io("cannot read " + path_display(p));
     return *data;
@@ -1077,7 +1080,11 @@ bool write_file(const fs::path& p, Bytes data) {
     out.flush();
     return static_cast<bool>(out);
 #else
-    const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    int flags = O_WRONLY | O_CREAT | O_TRUNC;
+#if defined(O_NOFOLLOW)
+    flags |= O_NOFOLLOW;
+#endif
+    const int fd = ::open(p.c_str(), flags, 0644);
     if (fd < 0)
         return false;
     std::size_t done = 0;
@@ -1113,7 +1120,11 @@ bool append_file(const fs::path& p, Bytes data) {
     out.flush();
     return static_cast<bool>(out);
 #else
-    const int fd = ::open(p.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    int flags = O_WRONLY | O_CREAT | O_APPEND;
+#if defined(O_NOFOLLOW)
+    flags |= O_NOFOLLOW;
+#endif
+    const int fd = ::open(p.c_str(), flags, 0644);
     if (fd < 0)
         return false;
     std::size_t done = 0;
