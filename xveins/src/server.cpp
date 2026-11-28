@@ -734,9 +734,22 @@ std::optional<Id> first_target(const TargetSet& targets) {
     return targets.adds.front();
 }
 
+constexpr std::string_view TAG_REF_PREFIX = "refs/tags/";
+
+bool tag_ref(std::string_view name, std::string_view& tag_name) {
+    if (!name.starts_with(TAG_REF_PREFIX))
+        return false;
+    tag_name = name.substr(TAG_REF_PREFIX.size());
+    return !tag_name.empty();
+}
+
 bool ref_matches(const View& view, std::string_view name, const std::optional<Id>& expected) {
     std::optional<Id> current;
-    if (auto index = find_bookmark(view, name)) {
+    std::string_view tag_name;
+    if (tag_ref(name, tag_name)) {
+        if (auto index = find_tag(view, tag_name))
+            current = view.tags[*index].target;
+    } else if (auto index = find_bookmark(view, name)) {
         current = first_target(view.bookmarks[*index].targets);
     } else if (auto index = find_tag(view, name)) {
         current = view.tags[*index].target;
@@ -749,6 +762,21 @@ bool ref_matches(const View& view, std::string_view name, const std::optional<Id
 }
 
 void apply_ref(View& view, std::string_view name, const std::optional<Id>& target) {
+    std::string_view tag_name;
+    if (tag_ref(name, tag_name)) {
+        const auto index = find_tag(view, tag_name);
+        if (!target) {
+            if (index)
+                view.tags.erase(view.tags.begin() + static_cast<std::ptrdiff_t>(*index));
+            return;
+        }
+        if (index) {
+            view.tags[*index].target = *target;
+            return;
+        }
+        view.tags.push_back(TagRef{std::string(tag_name), *target});
+        return;
+    }
     if (!target) {
         if (auto index = find_bookmark(view, name))
             view.bookmarks.erase(view.bookmarks.begin() + static_cast<std::ptrdiff_t>(*index));

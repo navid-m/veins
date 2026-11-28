@@ -82,15 +82,9 @@ int cfg_defaults(bool internal) {
     const std::string pager_default = "less -R";
 #endif
     std::map<std::string, std::string> defaults = {
-        {"core.editor", "(unset)"},
-        {"core.pager", "(unset)"},
-        {"editor", editor_default},
-        {"log.default_amount", "20"},
-        {"merge.adjacent", "strict"},
-        {"pager", pager_default},
-        {"rename.autodetect", "similar"},
-        {"user.email", "(unset)"},
-        {"user.name", "(unset)"},
+        {"core.editor", "(unset)"},       {"core.pager", "(unset)"},    {"editor", editor_default},
+        {"log.default_amount", "20"},     {"merge.adjacent", "strict"}, {"pager", pager_default},
+        {"rename.autodetect", "similar"}, {"user.email", "(unset)"},    {"user.name", "(unset)"},
     };
     if (internal) {
         defaults["bookmark.current"] = "(unset)";

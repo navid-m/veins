@@ -415,8 +415,8 @@ void test_ignore_rules(test::Context& t) {
                 false);
 
     const TempDir temp;
-    t.expect(write_file(temp.path / ".vnexclude",
-                        bytes_of("*.tmp\nbuild/\n**/Testing/Temporary/*\n")));
+    t.expect(
+        write_file(temp.path / ".vnexclude", bytes_of("*.tmp\nbuild/\n**/Testing/Temporary/*\n")));
     t.expect(ignore_path_ignored(temp.path, "note.tmp"));
     t.expect(ignore_path_ignored(temp.path, "build/out.bin"));
     t.expect(ignore_path_ignored(temp.path, "xveins/tests/Testing/Temporary/CTest.log"));

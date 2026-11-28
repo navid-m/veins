@@ -885,6 +885,7 @@ int push_run(const std::vector<std::string>& args) {
     std::optional<Id> target;
     std::vector<Id> commits;
     std::vector<Id> objects;
+    std::vector<std::pair<std::string, Id>> tags;
     {
         Store store = Store::open_all(root);
         auto view = current_view(root, store);
@@ -896,7 +897,11 @@ int push_run(const std::vector<std::string>& args) {
             std::cout << "unknown bookmark: " << bookmark << "\n";
             return 1;
         }
-        const std::array<Id, 1> roots{*target};
+        std::vector<Id> roots{*target};
+        for (const auto& tag : current.tags) {
+            tags.emplace_back(tag.name, tag.target);
+            roots.push_back(tag.target);
+        }
         commits = collect_commits(store, roots);
         objects = objects_for_commits(store, commits);
     }
@@ -913,10 +918,27 @@ int push_run(const std::vector<std::string>& args) {
     }
     std::optional<Id> old;
     for (const auto& ref : refs) {
-        if (ref.name == bookmark)
+        if (ref.kind == 0 && ref.name == bookmark)
             old = ref.target;
     }
-    if (old && same_id(*old, *target)) {
+    std::vector<proto::UpdateRef> updates;
+    if (!old || !same_id(*old, *target))
+        updates.push_back(proto::UpdateRef{bookmark, old, target});
+    std::size_t tag_updates = 0;
+    for (const auto& [name, tag_target] : tags) {
+        std::optional<Id> tag_old;
+        for (const auto& ref : refs) {
+            if (ref.kind == 1 && ref.name == name) {
+                tag_old = ref.target;
+                break;
+            }
+        }
+        if (tag_old && same_id(*tag_old, tag_target))
+            continue;
+        updates.push_back(proto::UpdateRef{"refs/tags/" + name, tag_old, tag_target});
+        ++tag_updates;
+    }
+    if (updates.empty()) {
         info_prefix();
         std::cout << "nothing to push, everything is up to date\n";
         return 0;
@@ -925,14 +947,14 @@ int push_run(const std::vector<std::string>& args) {
         report_client_error(*client, "push failed");
         return 1;
     }
-    std::vector<proto::UpdateRef> updates;
-    updates.push_back(proto::UpdateRef{bookmark, old, target});
     if (!client->update_refs(updates)) {
         report_client_error(*client, "ref update rejected");
         return 1;
     }
     info_prefix();
     std::cout << "pushed " << bookmark << " to " << remote_name << "\n";
+    if (tag_updates > 0)
+        std::cout << "pushed " << tag_updates << " tag(s)\n";
     return 0;
 }
 
@@ -1350,6 +1372,7 @@ bool net_help(std::string_view command) {
         std::cout << "usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]\n\n";
         std::cout << "push a bookmark to a configured native remote\n\n";
         std::cout << "without <bookmark>, the current bookmark is pushed\n";
+        std::cout << "tags reachable from the pushed bookmark are pushed too\n";
         std::cout << "auth falls back to remote.<name>.key, then 'vn auth use'\n";
         return true;
     }

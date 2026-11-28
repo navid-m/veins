@@ -150,6 +150,7 @@ set(VN_CORE_SOURCES
 )
 
 check_cxx_compiler_flag(-Wconversion VN_HAS_WCONVERSION)
+set(VN_VERSION "${PROJECT_VERSION}" CACHE STRING "veins version")
 
 function(vn_configure_target target)
     target_include_directories(${target} PRIVATE src)
@@ -164,7 +165,7 @@ function(vn_configure_target target)
     if(WIN32)
         target_link_libraries(${target} PRIVATE bcrypt ws2_32 crypt32)
     endif()
-    target_compile_definitions(${target} PRIVATE VN_VERSION="0.0.1")
+    target_compile_definitions(${target} PRIVATE VN_VERSION="${VN_VERSION}")
 
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /permissive- /EHsc /Zc:__cplusplus)

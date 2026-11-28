@@ -1653,7 +1653,8 @@ bool run_pager(const fs::path& repo_root, std::string_view text) {
         std::cout << text;
         return false;
     }
-    const std::string command = pager_command(repo_root) + " " + shell_quote_arg(path_to_bytes(file));
+    const std::string command =
+        pager_command(repo_root) + " " + shell_quote_arg(path_to_bytes(file));
     const bool ok = std::system(command.c_str()) == 0;
     (void)remove_file(file);
     if (!ok)

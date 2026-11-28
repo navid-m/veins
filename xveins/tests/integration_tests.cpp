@@ -1176,6 +1176,11 @@ void protocol_push_fetch(test::Context& t) {
     t.expect_contains(f.vn({"log"}, source).out, "clone a change");
     t.expect_contains(f.vn({"whoami", "origin"}, clone_a).out, "role: write");
 
+    f.vn({"tag", "set", "v0.0.1"}, clone_a);
+    const CommandResult tag_pushed = f.vn({"push", "origin", "master"}, clone_a);
+    t.expect_contains(tag_pushed.out, "pushed 1 tag(s)");
+    t.expect_contains(f.vn({"tag", "ls"}, source).out, "v0.0.1");
+
     const fs::path clone_b = f.root / "clone-b";
     f.vn({"clone", "file://" + source.string(), clone_b.string()}, f.root);
     f.vn({"cfg", "remote.origin.key", "integration"}, clone_b);
