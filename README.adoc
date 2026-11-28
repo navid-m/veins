@@ -6,4 +6,4 @@ It includes a merge/conflict-handling model that does NOT involve placing marker
 
 '''
 
-&copy; Navid M. - GPL-3.0-only.
+(C) Navid M. - GPL-3.0-only.
