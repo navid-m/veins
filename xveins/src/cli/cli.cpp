@@ -698,6 +698,7 @@ int run_log(const std::vector<std::string>& args) {
     std::string rev;
     bool col_titles = true;
     bool end_flags = false;
+    bool all = false;
     std::optional<std::size_t> limit;
     bool first = false;
     auto parse_count = [](std::string_view text, std::size_t& out) -> bool {
@@ -727,6 +728,8 @@ int run_log(const std::vector<std::string>& args) {
             rev = args[++i];
         } else if (!end_flags && arg == "-no-col-titles") {
             col_titles = false;
+        } else if (!end_flags && (arg == "-a" || arg == "-all")) {
+            all = true;
         } else if (!end_flags && (arg == "-l" || arg == "-f")) {
             if (i + 1 >= args.size()) {
                 error_prefix();
@@ -767,7 +770,9 @@ int run_log(const std::vector<std::string>& args) {
             rev = arg;
         }
     }
-    if (!limit) {
+    if (all) {
+        limit.reset();
+    } else if (!limit) {
         std::size_t amount = 20;
         if (auto configured = user_config_value("log.default_amount")) {
             if (!parse_count(*configured, amount))
@@ -2414,14 +2419,15 @@ void show_inf() {
 }
 
 void show_log() {
-    std::cout << "usage: vn log [-rev <revset>] [-lN | -fN] [-no-col-titles]\n\n";
+    std::cout << "usage: vn log [-a] [-rev <revset>] [-lN | -fN] [-no-col-titles]\n\n";
     std::cout << "show commit history, newest first\n\n";
     std::cout << "options:\n";
+    std::cout << "  -a, -all                  show the entire history\n";
     std::cout << "  -rev <revset>             show only the given revision set\n";
     std::cout << "  -lN, -l <N>               show the last N commits (newest N)\n";
     std::cout << "  -fN, -f <N>               show the first N commits (oldest N)\n";
     std::cout << "  -no-col-titles            omit column titles\n\n";
-    std::cout << "without -l or -f, the last log.default_amount commits are shown\n";
+    std::cout << "without -a, -l or -f, the last log.default_amount commits are shown\n";
     std::cout << "(global config, default 20)\n";
 }
 
