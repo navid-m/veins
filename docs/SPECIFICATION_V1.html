@@ -472,7 +472,11 @@ body.book #toc,body.book #preamble,body.book h1.sect0,body.book .sect1>h2{page-b
 <li><a href="#sec-storage">4. Storage</a>
 <ul class="sectlevel2">
 <li><a href="#_repository_layout">4.1. Repository layout</a></li>
-<li><a href="#_pack_files">4.2. Pack files</a></li>
+<li><a href="#_pack_files">4.2. Pack files</a>
+<ul class="sectlevel3">
+<li><a href="#sec-pack-deltas">4.2.1. Delta records</a></li>
+</ul>
+</li>
 <li><a href="#_index_files">4.3. Index files</a></li>
 <li><a href="#_writing_and_durability">4.4. Writing and durability</a></li>
 <li><a href="#_reading_and_verification">4.5. Reading and verification</a></li>
@@ -653,7 +657,7 @@ This is a draft. Items marked <strong>(review)</strong> should be confirmed. <a 
 <p>Replacing git as an ecosystem. Pull requests, issues, and CI remain git-hosted, and veins interoperates with them through the bridge.</p>
 </li>
 <li>
-<p>Delta compression. veins trades some store size for random access and fast reads (see <a href="#sec-perf">Performance requirements</a>).</p>
+<p>General delta compression across unrelated objects. veins uses only bounded-depth chunk deltas between successive versions of the same file, so random access stays predictable (see <a href="#sec-pack-deltas">Delta records</a>).</p>
 </li>
 <li>
 <p>Semantic (AST-level) merging in v1. The merge engine is designed so a structural layer can be added later.</p>
@@ -1387,7 +1391,7 @@ target_set = { list&lt;opt&lt;id&gt;&gt; adds, list&lt;opt&lt;id&gt;&gt; removes
 <div class="sect2">
 <h3 id="_pack_files">4.2. Pack files</h3>
 <div class="paragraph">
-<p>veins has no loose objects and no deltas. Objects are stored in pack files that are written once and never modified.</p>
+<p>veins has no loose objects. Objects are stored in pack files that are written once and never modified.</p>
 </div>
 <div class="listingblock">
 <div class="content">
@@ -1401,17 +1405,39 @@ target_set = { list&lt;opt&lt;id&gt;&gt; adds, list&lt;opt&lt;id&gt;&gt; removes
 record:
   id        object ID (32 bytes)
   u8        type_byte
-  u8        compression (0 = none, 1 = zstd)
+  u8        compression (0 = none, 1 = zstd, 2 = zstd delta)
   varint    raw_length
   varint    stored_length
   bytes     stored data (stored_length bytes, no length prefix)</code></pre>
 </div>
 </div>
 <div class="paragraph">
-<p>Each record is compressed independently, so any object can be read with one seek and one decompression. Chunks SHOULD be compressed with zstd (level 3 by default). Records that do not shrink SHOULD be stored uncompressed.</p>
+<p>Records with compression 0 or 1 are read with one seek and one decompression. Chunks SHOULD be compressed with zstd (level 3 by default). Records that do not shrink SHOULD be stored uncompressed.</p>
 </div>
 <div class="paragraph">
-<p>Records carry their IDs, so an index can be rebuilt by scanning headers without decompressing or rehashing. This is why there is no "resolving deltas" phase.</p>
+<p>Records carry their IDs, so an index can be rebuilt by scanning headers without decompressing or rehashing. Records with compression 2 add a bounded number of base lookups, not a git-style walk of an unbounded delta chain.</p>
+</div>
+<div class="sect3">
+<h4 id="sec-pack-deltas">4.2.1. Delta records</h4>
+<div class="paragraph">
+<p>Compression 2 stores a zstd frame whose dictionary is another record&#8217;s raw body:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="text">compression 2 payload:
+  varint    base_record_offset
+  bytes     zstd frame, dictionary = raw body of the base record</code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p><code>raw_length</code> is the length of the reconstructed object. <code>base_record_offset</code> MUST point at a record earlier in the same pack; offsets therefore decrease strictly and cycles are impossible. All object IDs and hashes are computed over the reconstructed body, so a delta record is transparent above the pack layer.</p>
+</div>
+<div class="paragraph">
+<p>Writers SHOULD use delta records only for chunks, against the chunk at the corresponding position in a previous version of the same file. Writers MUST bound chain depth with a small constant. The reference implementation caps chains at 4 links and stores deeper objects independently, so reading a chunk costs at most five dictionary decompressions.</p>
+</div>
+<div class="paragraph">
+<p>Readers MUST accept records compressed with 0, 1, and 2. A reader MUST also cap the number of links it follows (the reference implementation uses 32 as a safety limit). A pack written before delta records were introduced contains only 0 and 1 and MUST remain readable. Implementations that predate compression 2 MUST reject such a pack as unsupported rather than returning wrong bytes.</p>
+</div>
 </div>
 </div>
 <div class="sect2">
@@ -1476,6 +1502,12 @@ record:
 </li>
 <li>
 <p><code>vn gc</code> computes the set of objects reachable from every operation in the operation log that has not been expired, and rewrites packs to drop everything else. The default expiry for operations is 90 days (configurable). Unreachable objects younger than 24 hours MUST NOT be deleted, to protect in-flight writes.</p>
+</li>
+<li>
+<p><code>vn repack</code> rewrites every indexed pack into one delta-compressed pack. It preserves every object and does not expire operations. The reference implementation provides <code>vn gc</code> as an alias for this conservative repack until operation expiry is implemented.</p>
+</li>
+<li>
+<p>Repacking MUST write the new pack and index before deleting the source packs, and MUST NOT delete promised-object records. It MUST take the repository lock.</p>
 </li>
 <li>
 <p>gc MUST NOT delete promised-object records, and MUST take the repository lock.</p>
@@ -1969,7 +2001,7 @@ record:
 <div class="sect2">
 <h3 id="_path_policies">7.11. Path policies</h3>
 <div class="paragraph">
-<p>A tracked <code>.vnmergedata</code> file assigns merge behavior to paths, with one <code>glob attr=value</code> rule per line (later rules override earlier ones). <code>.veinsattributes</code> is not read. A tracked <code>.vnattribs</code> file classifies paths for generation, binary detection, and line-ending normalization using <code>glob attr...</code> rules; generated paths are excluded from <code>vn inf</code> unless <code>-inc-gen</code> is passed.</p>
+<p>A tracked <code>.vnmergedata</code> file assigns merge behavior to paths, with one <code>glob attr=value</code> rule per line (later rules override earlier ones). <code>.veinsattributes</code> is not read.</p>
 </div>
 <table class="tableblock frame-all grid-all stretch">
 <colgroup>
@@ -1995,12 +2027,54 @@ record:
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>merge=regenerate</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">On conflict, take <code>ours</code>, record no conflict, and mark the path as <strong>needing regeneration</strong>.</p></td>
 </tr>
+</tbody>
+</table>
+<div class="paragraph">
+<p>A tracked <code>.vnattribs</code> file classifies paths for generation, binary detection, and line-ending normalization. Rules use <code>glob attr&#8230;&#8203;</code> syntax; later matching rules override individual attributes.</p>
+</div>
+<table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 40%;">
+<col style="width: 60%;">
+</colgroup>
+<thead>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>generated=true</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Informational (hides from review diffs by default).</p></td>
+<th class="tableblock halign-left valign-top">Attribute</th>
+<th class="tableblock halign-left valign-top">Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>gen</code> / <code>-gen</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Mark or unmark a path as generated. Generated files are excluded from <code>vn inf</code> totals unless <code>-inc-gen</code> is passed.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>txt</code> / <code>bin</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Force text or binary classification.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>eol:lf</code>, <code>eol:crlf</code>, <code>eol:cr</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Normalize a text file to LF in the store and write the requested ending on checkout.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>-eol</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Clear an inherited EOL policy.</p></td>
 </tr>
 </tbody>
 </table>
+<div class="paragraph">
+<p>Example:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code>*.c txt eol:lf
+*.cmd txt eol:crlf
+*.ssa gen
+**/generated/* gen
+*.bin bin
+*.exe bin</code></pre>
+</div>
+</div>
 <div class="paragraph">
 <p>For <code>merge=regenerate</code>, <code>vn status</code> lists paths that need regeneration. If the local config defines <code>regenerate.&lt;glob&gt; = &lt;command&gt;</code>, <code>vn regenerate</code> runs that command and snapshots the result. A commit that contains a path still marked as needing regeneration triggers a warning. Commands are only read from local config (<code>.veins/config</code>), never from tracked files.</p>
 </div>
@@ -2947,6 +3021,10 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Show history, newest first, flagging conflicted and divergent changes.</p></td>
 </tr>
 <tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn inf [-inc-gen]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Show repository, language and author statistics; generated paths are excluded unless <code>-inc-gen</code> is passed.</p></td>
+</tr>
+<tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn show &lt;rev&gt;</code>, <code>vn diff [-rev &lt;rev&gt;]</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Display a commit or a diff.</p></td>
 </tr>
@@ -3019,8 +3097,8 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Report the role and key fingerprint the server grants.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn fsck [-verbose]</code>, <code>vn gc</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Verification and garbage collection.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn fsck [-verbose]</code>, <code>vn repack [-level:&lt;n&gt;]</code>, <code>vn gc</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Verification, pack compaction, and garbage collection.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn config</code>, <code>vn cfg</code></p></td>
@@ -3125,7 +3203,7 @@ AUTH_OK (server -&gt; client):
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock">P8</p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Store size on W1 SHOULD be no more than 2x that of the same history in an aggressively repacked git repository. This is a soft target. Chunking compresses less well than delta chains. This trade-off is accepted.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Store size on W1 SHOULD be no more than 2x that of the same history in an aggressively repacked git repository. Delta-compressed chunks recover most of git&#8217;s delta benefit while preserving random access; bounded chains keep the read cost constant.</p></td>
 </tr>
 </tbody>
 </table>
@@ -3429,7 +3507,7 @@ AUTH_OK (server -&gt; client):
 <div id="footer">
 <div id="footer-text">
 Version 0.1-draft<br>
-Last updated 2026-11-28 01:19:24 UTC
+Last updated 2026-11-28 19:16:07 UTC
 </div>
 </div>
 </body>

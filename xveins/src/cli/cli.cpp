@@ -1,16 +1,17 @@
 #include "cli/cli.h"
-#include "git/git.h"
 #include "cli/local_commands.h"
-#include "merge/merge.h"
 #include "cli/net_commands.h"
-#include "worktree/pathspec.h"
+#include "git/git.h"
+#include "merge/merge.h"
 #include "protocol/promisor.h"
 #include "store/store.h"
 #include "worktree/attributes.h"
+#include "worktree/pathspec.h"
 #include "worktree/worktree.h"
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <map>
@@ -185,10 +186,6 @@ std::string short_change_id(const std::vector<std::string>& ids, std::size_t ind
     }
     return target.substr(0, len);
 }
-
-// ---------------------------------------------------------------------------
-// Diff rendering
-// ---------------------------------------------------------------------------
 
 struct DiffOp {
     char tag = ' ';
@@ -502,10 +499,6 @@ std::size_t render_diff(Store& store, std::optional<Id> old_tree, std::optional<
     }
     return changes.size();
 }
-
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
 
 int run_init(const std::vector<std::string>& args) {
     std::string path = ".";
@@ -1748,6 +1741,47 @@ int run_fsck(const std::vector<std::string>& args) {
     return fsck_repository(*root, verbose);
 }
 
+int run_repack(const std::vector<std::string>& args) {
+    std::string path = ".";
+    bool verbose = false;
+    int level = 6;
+    bool end_flags = false;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (!end_flags && arg == "--") {
+            end_flags = true;
+        } else if (!end_flags && (arg == "-v" || arg == "-verbose")) {
+            verbose = true;
+        } else if (!end_flags && arg.starts_with("-level:")) {
+            const std::string value = arg.substr(7);
+            if (value.empty()) {
+                error_prefix();
+                std::cout << "-level: requires a value (1-19)\n";
+                return 1;
+            }
+            level = std::atoi(value.c_str());
+            if (level < 1 || level > 19) {
+                error_prefix();
+                std::cout << "compression level must be between 1 and 19\n";
+                return 1;
+            }
+        } else if (!end_flags && is_flag(arg)) {
+            error_prefix();
+            std::cout << "unknown flag: " << arg << "\n";
+            return 1;
+        } else {
+            path = arg;
+        }
+    }
+    const auto root = discover_repo(path_from_bytes(path));
+    if (!root) {
+        error_prefix();
+        std::cout << "not a veins repository: " << path << "\n";
+        return 1;
+    }
+    return repack_repository(*root, level, verbose);
+}
+
 int run_self_test() {
     auto fail = [](std::string_view why) {
         error_prefix();
@@ -1790,6 +1824,44 @@ int run_self_test() {
         return fail("index decode");
     if (decoded_index->ids.size() != 1)
         return fail("index count");
+
+    std::vector<std::uint8_t> left(96 * 1024);
+    for (std::size_t i = 0; i < left.size(); ++i)
+        left[i] = static_cast<std::uint8_t>((i * 31 + (i / 97) * 7) % 251);
+    std::vector<std::uint8_t> right = left;
+    for (std::size_t i = 48 * 1024; i < 48 * 1024 + 64; ++i)
+        right[i] = static_cast<std::uint8_t>((right[i] + 19) % 251);
+    std::vector<RawObject> delta_objects;
+    auto append_version = [&](const std::vector<std::uint8_t>& data) {
+        BlobBuild version = build_blob(bytes_of(data));
+        for (auto& object : version.objects) {
+            const Id id = object.id ? *object.id : object_id(object.type, bytes_of(object.body));
+            delta_objects.push_back(RawObject{object.type, std::move(object.body), id});
+        }
+    };
+    append_version(left);
+    append_version(right);
+    PackOutput delta_pack = encode_pack(delta_objects);
+    auto delta_decoded = decode_pack(delta_pack.pack);
+    if (!delta_decoded)
+        return fail("delta pack decode");
+    bool saw_delta = false;
+    for (std::size_t i = 0; i < delta_decoded->records.size(); ++i) {
+        const auto& record = delta_decoded->records[i];
+        if (record.compression == 2)
+            saw_delta = true;
+        auto body = delta_decoded->get(i);
+        if (!body)
+            return fail("delta pack body");
+        const Id computed = object_id(record.type, bytes_of(*body));
+        if (std::memcmp(computed.data(), record.id.data(), ID_LEN) != 0)
+            return fail("delta pack hash");
+    }
+    if (!saw_delta)
+        return fail("delta pack compression");
+    auto delta_index = decode_index(delta_pack.index, delta_decoded->trailer);
+    if (!delta_index || delta_index->ids.size() != delta_decoded->records.size())
+        return fail("delta index");
 
     info_prefix();
     std::cout << "self-test: ok\n";
@@ -1967,8 +2039,8 @@ int run_inf(const std::vector<std::string>& args) {
         const std::string& arg = args[i];
         if (!end_flags && arg == "--")
             end_flags = true;
-        else if (!end_flags && (arg == "-inc-gen" || arg == "-include-generated" ||
-                                arg == "--include-generated"))
+        else if (!end_flags &&
+                 (arg == "-inc-gen" || arg == "-include-generated" || arg == "--include-generated"))
             include_generated = true;
         else if (!end_flags && is_flag(arg)) {
             error_prefix();
@@ -2031,10 +2103,9 @@ int run_inf(const std::vector<std::string>& args) {
                 result.ext = ext_of(job.entry->path);
                 if (auto data = read_blob(store, job.entry->target)) {
                     result.bytes = data->size();
-                    const bool binary =
-                        job.attributes.text == AttributeText::Binary ||
-                        (job.attributes.text == AttributeText::Auto &&
-                         looks_binary(bytes_of(*data)));
+                    const bool binary = job.attributes.text == AttributeText::Binary ||
+                                        (job.attributes.text == AttributeText::Auto &&
+                                         looks_binary(bytes_of(*data)));
                     if (!binary)
                         result.lines = count_nonblank(bytes_of(*data));
                 }
@@ -2247,6 +2318,8 @@ void usage() {
     std::cout << "  undo         restore the previous operation view\n";
     std::cout << "  op           operation log commands\n";
     std::cout << "  fsck         verify repository integrity\n";
+    std::cout << "  repack       rewrite packs into one delta-compressed pack; "
+                 "alias: gc\n";
     std::cout << "  self-test    run the format self-tests\n";
     std::cout << "  version      print version information\n";
     std::cout << "  bench-import compare lazy import metadata; requires git\n";
@@ -2376,6 +2449,16 @@ void show_fsck() {
     std::cout << "  [path]                    repository to check (default: .)\n\n";
     std::cout << "options:\n";
     std::cout << "  -v, -verbose              print verbose output\n";
+}
+
+void show_repack() {
+    std::cout << "usage: vn repack [path] [-level:<n>] [-verbose]\n\n";
+    std::cout << "rewrite all packs into one delta-compressed pack\n\n";
+    std::cout << "arguments:\n";
+    std::cout << "  [path]                    repository to rewrite (default: .)\n\n";
+    std::cout << "options:\n";
+    std::cout << "  -level:<n>                zstd level, 1-19 (default: 6)\n";
+    std::cout << "  -v, -verbose              print the size change\n";
 }
 
 void show_selftest() {
@@ -2594,6 +2677,8 @@ int run_help(const std::vector<std::string>& args) {
         show_checkout();
     else if (cmd == "fsck")
         show_fsck();
+    else if (cmd == "repack" || cmd == "gc")
+        show_repack();
     else if (cmd == "bmk")
         show_bmk();
     else if (cmd == "tag")
@@ -2724,6 +2809,8 @@ int cli_run(const std::vector<std::string>& args) {
         return resolve_run(args);
     if (cmd == "fsck")
         return run_fsck(args);
+    if (cmd == "repack" || cmd == "gc")
+        return run_repack(args);
     if (cmd == "self-test")
         return run_self_test();
     if (cmd == "version" || cmd == "-version") {

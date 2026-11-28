@@ -88,11 +88,13 @@ struct PackOutput {
     std::size_t count = 0;
 };
 
-PackOutput encode_pack(const std::vector<RawObject>& objects);
+PackOutput encode_pack(const std::vector<RawObject>& objects, int level = 3);
 std::vector<std::uint8_t> encode_index(const std::vector<RecordMeta>& records,
                                        const std::array<std::uint8_t, 32>& trailer);
 
-int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std::uint64_t limit);
+int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std::uint64_t limit,
+               int level = 3);
+int repack_repository(const fs::path& root, int level, bool verbose);
 
 // ---------------------------------------------------------------------------
 // Store

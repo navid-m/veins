@@ -39,7 +39,7 @@ veins exists because git has three properties that are painful for the primary u
 === Non-goals
 
 * Replacing git as an ecosystem. Pull requests, issues, and CI remain git-hosted, and veins interoperates with them through the bridge.
-* Delta compression. veins trades some store size for random access and fast reads (see <<sec-perf,Performance requirements>>).
+* General delta compression across unrelated objects. veins uses only bounded-depth chunk deltas between successive versions of the same file, so random access stays predictable (see <<sec-pack-deltas>>).
 * Semantic (AST-level) merging in v1. The merge engine is designed so a structural layer can be added later.
 * User accounts, passwords, groups, per-bookmark or per-path permissions, or other hosting features in the server. Access control in v1 is per repository and per key (see <<sec-auth,Authentication and authorization>>).
 * Multi-writer concurrency beyond what the operation log provides (see <<sec-oplog,Operation log>>).
@@ -382,7 +382,7 @@ Implementations MUST enforce at least the following limits (a stricter limit MAY
 
 === Pack files
 
-veins has no loose objects and no deltas. Objects are stored in pack files that are written once and never modified.
+veins has no loose objects. Objects are stored in pack files that are written once and never modified.
 
 [source,text]
 ----
@@ -396,15 +396,33 @@ vpack file:
 record:
   id        object ID (32 bytes)
   u8        type_byte
-  u8        compression (0 = none, 1 = zstd)
+  u8        compression (0 = none, 1 = zstd, 2 = zstd delta)
   varint    raw_length
   varint    stored_length
   bytes     stored data (stored_length bytes, no length prefix)
 ----
 
-Each record is compressed independently, so any object can be read with one seek and one decompression. Chunks SHOULD be compressed with zstd (level 3 by default). Records that do not shrink SHOULD be stored uncompressed.
+Records with compression 0 or 1 are read with one seek and one decompression. Chunks SHOULD be compressed with zstd (level 3 by default). Records that do not shrink SHOULD be stored uncompressed.
 
-Records carry their IDs, so an index can be rebuilt by scanning headers without decompressing or rehashing. This is why there is no "resolving deltas" phase.
+Records carry their IDs, so an index can be rebuilt by scanning headers without decompressing or rehashing. Records with compression 2 add a bounded number of base lookups, not a git-style walk of an unbounded delta chain.
+
+[[sec-pack-deltas]]
+==== Delta records
+
+Compression 2 stores a zstd frame whose dictionary is another record's raw body:
+
+[source,text]
+----
+compression 2 payload:
+  varint    base_record_offset
+  bytes     zstd frame, dictionary = raw body of the base record
+----
+
+`raw_length` is the length of the reconstructed object. `base_record_offset` MUST point at a record earlier in the same pack; offsets therefore decrease strictly and cycles are impossible. All object IDs and hashes are computed over the reconstructed body, so a delta record is transparent above the pack layer.
+
+Writers SHOULD use delta records only for chunks, against the chunk at the corresponding position in a previous version of the same file. Writers MUST bound chain depth with a small constant. The reference implementation caps chains at 4 links and stores deeper objects independently, so reading a chunk costs at most five dictionary decompressions.
+
+Readers MUST accept records compressed with 0, 1, and 2. A reader MUST also cap the number of links it follows (the reference implementation uses 32 as a safety limit). A pack written before delta records were introduced contains only 0 and 1 and MUST remain readable. Implementations that predate compression 2 MUST reject such a pack as unsupported rather than returning wrong bytes.
 
 === Index files
 
@@ -439,6 +457,8 @@ Lookup is a fanout jump plus binary search, performed over a memory-mapped index
 
 * When more than 32 packs exist, the implementation SHOULD merge small packs into a larger one. Merging writes a new pack and index before deleting the sources.
 * `vn gc` computes the set of objects reachable from every operation in the operation log that has not been expired, and rewrites packs to drop everything else. The default expiry for operations is 90 days (configurable). Unreachable objects younger than 24 hours MUST NOT be deleted, to protect in-flight writes.
+* `vn repack` rewrites every indexed pack into one delta-compressed pack. It preserves every object and does not expire operations. The reference implementation provides `vn gc` as an alias for this conservative repack until operation expiry is implemented.
+* Repacking MUST write the new pack and index before deleting the source packs, and MUST NOT delete promised-object records. It MUST take the repository lock.
 * gc MUST NOT delete promised-object records, and MUST take the repository lock.
 
 === Promised objects
@@ -1124,7 +1144,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn key generate\|list\|show\|import` | Manage client keys.
 | `vn access add\|list\|remove\|anonymous` | Manage a served repository's access file (server side, local only).
 | `vn whoami [<remote>]` | Report the role and key fingerprint the server grants.
-| `vn fsck [-verbose]`, `vn gc` | Verification and garbage collection.
+| `vn fsck [-verbose]`, `vn repack [-level:<n>]`, `vn gc` | Verification, pack compaction, and garbage collection.
 | `vn config`, `vn cfg` | Read and write configuration.
 | `vn help [<command>]`, `vn -help`, `vn version`, `vn -version` | Show usage or version information.
 |===
@@ -1166,7 +1186,7 @@ All commands that change state MUST be atomic with respect to the operation log:
 | P5 | `vn status` with an unchanged working copy of 100,000 files SHOULD complete within 200 ms (warm cache).
 | P6 | Exporting one new commit to git SHOULD complete within 1 s (excluding the network).
 | P7 | Checkout of a large file MUST use bounded memory (chunk-sized buffers).
-| P8 | Store size on W1 SHOULD be no more than 2x that of the same history in an aggressively repacked git repository. This is a soft target. Chunking compresses less well than delta chains. This trade-off is accepted.
+| P8 | Store size on W1 SHOULD be no more than 2x that of the same history in an aggressively repacked git repository. Delta-compressed chunks recover most of git's delta benefit while preserving random access; bounded chains keep the read cost constant.
 |===
 
 *Go/no-go gate.* At milestone M1 (see <<sec-milestones,Milestones>>), measure P2 on W1 and W2. If veins is less than 2x faster than git on the clone of W1, stop and reconsider the design (or use jj with a tuned git repack) before building further.
