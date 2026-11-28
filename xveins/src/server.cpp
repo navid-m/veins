@@ -156,8 +156,9 @@ std::string change_id_of(Session &session, const Id &id) {
   auto loaded = load_commit(session.store, id);
   if (!loaded)
     return {};
-  return std::string(reinterpret_cast<const char *>(loaded->commit.change_id.data()),
-                     loaded->commit.change_id.size());
+  return std::string(
+      reinterpret_cast<const char *>(loaded->commit.change_id.data()),
+      loaded->commit.change_id.size());
 }
 
 bool send_record(Session &session, std::uint32_t request_id,
@@ -236,8 +237,8 @@ void collect_object(Session &session, std::uint32_t request_id,
     failed = true;
     return;
   }
-  if (send && !send_record(session, request_id, hasher, id, kind,
-                           bytes_of(*body))) {
+  if (send &&
+      !send_record(session, request_id, hasher, id, kind, bytes_of(*body))) {
     failed = true;
   }
   if (kind == TYPE_BLOB) {
@@ -361,8 +362,7 @@ bool handle_auth(Session &session, const wire::Frame &frame) {
   PublicKey public_key{};
   const bool key_well_formed = auth->public_key.size() == public_key.size();
   if (key_well_formed) {
-    std::memcpy(public_key.data(), auth->public_key.data(),
-                public_key.size());
+    std::memcpy(public_key.data(), auth->public_key.data(), public_key.size());
   }
   std::uint8_t role = auth::ROLE_UNKNOWN;
   if (key_well_formed && session.repo_present && session.access.valid)
@@ -396,8 +396,8 @@ bool handle_auth(Session &session, const wire::Frame &frame) {
   auth_ok.role = role;
   auth_ok.fingerprint = session.fingerprint;
   const auto body = proto::encode_auth_ok(auth_ok);
-  const bool wrote = wire::write_frame(session.stream, wire::AUTH_OK,
-                                       frame.request_id, body);
+  const bool wrote =
+      wire::write_frame(session.stream, wire::AUTH_OK, frame.request_id, body);
   log_outcome(session, "auth-ok");
   return wrote;
 }
@@ -470,11 +470,10 @@ bool handle_negotiate(Session &session, const wire::Frame &frame) {
     known.push_back(found ? 1 : 0);
     any_known = any_known || found;
   }
-  const std::uint8_t enough =
-      (session.haves.empty() || any_known) ? 1 : 0;
+  const std::uint8_t enough = (session.haves.empty() || any_known) ? 1 : 0;
   const auto body = proto::encode_negotiate_ok(known, enough);
-  return wire::write_frame(session.stream, wire::NEGOTIATE_OK,
-                           frame.request_id, body);
+  return wire::write_frame(session.stream, wire::NEGOTIATE_OK, frame.request_id,
+                           body);
 }
 
 bool handle_fetch(Session &session, const wire::Frame &frame) {
@@ -530,8 +529,7 @@ bool handle_fetch(Session &session, const wire::Frame &frame) {
 bool handle_get_chunks(Session &session, const wire::Frame &frame) {
   if (deny(session, frame.request_id, false))
     return true;
-  auto ids = proto::decode_ids(bytes_of(frame.payload),
-                               MAX_CHUNKS_PER_REQUEST);
+  auto ids = proto::decode_ids(bytes_of(frame.payload), MAX_CHUNKS_PER_REQUEST);
   if (!ids) {
     wire::write_error(session.stream, frame.request_id, wire::ERR_BAD_FRAME,
                       "bad chunk list");
@@ -580,8 +578,8 @@ bool handle_have_query(Session &session, const wire::Frame &frame) {
   for (const auto &id : *ids)
     bits.push_back(session.store.find(id).has_value() ? 1 : 0);
   const auto body = proto::encode_bitmap(bits);
-  return wire::write_frame(session.stream, wire::HAVE_BITMAP,
-                           frame.request_id, body);
+  return wire::write_frame(session.stream, wire::HAVE_BITMAP, frame.request_id,
+                           body);
 }
 
 bool object_exists(Session &session, const Id &id) {
@@ -741,7 +739,8 @@ bool handle_put_records(Session &session, const wire::Frame &frame) {
   if (status != 0) {
     wire::write_error(session.stream, frame.request_id,
                       status == 2 ? wire::ERR_QUOTA : wire::ERR_INTERNAL,
-                      status == 2 ? "storage quota exceeded" : "pack write failed");
+                      status == 2 ? "storage quota exceeded"
+                                  : "pack write failed");
     return true;
   }
   open_session_store(session);
@@ -794,8 +793,7 @@ void apply_ref(View &view, std::string_view name,
       view.bookmarks.erase(view.bookmarks.begin() +
                            static_cast<std::ptrdiff_t>(*index));
     if (auto index = find_tag(view, name))
-      view.tags.erase(view.tags.begin() +
-                      static_cast<std::ptrdiff_t>(*index));
+      view.tags.erase(view.tags.begin() + static_cast<std::ptrdiff_t>(*index));
     return;
   }
   if (auto index = find_bookmark(view, name)) {

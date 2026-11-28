@@ -127,7 +127,8 @@ std::optional<std::string> authority_of(std::string_view input) {
   if (start >= input.size())
     return std::nullopt;
   const auto slash = input.find('/', start);
-  const std::size_t end = slash == std::string_view::npos ? input.size() : slash;
+  const std::size_t end =
+      slash == std::string_view::npos ? input.size() : slash;
   if (end <= start)
     return std::nullopt;
   const std::string_view raw = input.substr(start, end - start);
@@ -498,7 +499,8 @@ bool remove_access(const fs::path &repo_root, std::string_view fingerprint,
   kept.reserve(access.entries.size());
   for (const auto &entry : access.entries) {
     const bool match_fingerprint =
-        !fingerprint.empty() && key_fingerprint(entry.public_key) == fingerprint;
+        !fingerprint.empty() &&
+        key_fingerprint(entry.public_key) == fingerprint;
     const bool match_name = !name.empty() && entry.name == name;
     if (match_fingerprint || match_name) {
       removed = true;

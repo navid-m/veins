@@ -14,13 +14,11 @@ namespace vn {
 namespace {
 
 std::string_view cfg_trim(std::string_view text) {
-  while (!text.empty() &&
-         (text.front() == ' ' || text.front() == '\t' ||
-          text.front() == '\r' || text.front() == '\n'))
+  while (!text.empty() && (text.front() == ' ' || text.front() == '\t' ||
+                           text.front() == '\r' || text.front() == '\n'))
     text.remove_prefix(1);
-  while (!text.empty() &&
-         (text.back() == ' ' || text.back() == '\t' ||
-          text.back() == '\r' || text.back() == '\n'))
+  while (!text.empty() && (text.back() == ' ' || text.back() == '\t' ||
+                           text.back() == '\r' || text.back() == '\n'))
     text.remove_suffix(1);
   return text;
 }
@@ -148,11 +146,11 @@ int cfg_run(const std::vector<std::string> &args) {
     const std::string &arg = args[i];
     if (!end_flags && arg == "--") {
       end_flags = true;
-    } else if (!end_flags && (arg == "-global" || arg == "--global" ||
-                              arg == "-g")) {
+    } else if (!end_flags &&
+               (arg == "-global" || arg == "--global" || arg == "-g")) {
       global = true;
-    } else if (!end_flags && (arg == "-list" || arg == "--list" ||
-                              arg == "-l")) {
+    } else if (!end_flags &&
+               (arg == "-list" || arg == "--list" || arg == "-l")) {
       list = true;
     } else if (!end_flags && (arg == "-unset" || arg == "--unset")) {
       unset = true;
@@ -216,8 +214,7 @@ int cfg_run(const std::vector<std::string> &args) {
     return cfg_list(root ? &*root : nullptr, global);
   if (positional.size() == 1)
     return cfg_get(root ? &*root : nullptr, global, positional[0]);
-  return cfg_set(root ? &*root : nullptr, global, positional[0],
-                 positional[1]);
+  return cfg_set(root ? &*root : nullptr, global, positional[0], positional[1]);
 }
 
 } // namespace vn

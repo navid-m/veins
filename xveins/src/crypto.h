@@ -27,7 +27,8 @@ std::string key_fingerprint(const PublicKey &public_key);
 std::string base32_text(Bytes raw);
 // Unpadded base64url.
 std::string base64url_encode(Bytes raw);
-std::optional<std::vector<std::uint8_t>> base64url_decode(std::string_view text);
+std::optional<std::vector<std::uint8_t>>
+base64url_decode(std::string_view text);
 
 std::string format_public_key(const PublicKey &public_key);
 std::optional<PublicKey> parse_public_key(std::string_view text);

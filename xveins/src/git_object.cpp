@@ -151,8 +151,7 @@ std::optional<Varint> read_delta_varint(Bytes data, std::size_t start) {
   }
 }
 
-std::optional<std::vector<std::uint8_t>> apply_delta(Bytes base,
-                                                     Bytes delta) {
+std::optional<std::vector<std::uint8_t>> apply_delta(Bytes base, Bytes delta) {
   const auto src_size = read_delta_varint(delta, 0);
   if (!src_size || src_size->value != base.size())
     return std::nullopt;
@@ -209,8 +208,10 @@ std::optional<std::vector<std::uint8_t>> apply_delta(Bytes base,
 }
 
 std::optional<std::size_t> find_oid(const Pack &pack, const Oid &oid) {
-  auto it = std::lower_bound(pack.oids.begin(), pack.oids.end(), oid, OidLess{});
-  if (it == pack.oids.end() || std::memcmp(it->data(), oid.data(), oid.size()) != 0)
+  auto it =
+      std::lower_bound(pack.oids.begin(), pack.oids.end(), oid, OidLess{});
+  if (it == pack.oids.end() ||
+      std::memcmp(it->data(), oid.data(), oid.size()) != 0)
     return std::nullopt;
   return static_cast<std::size_t>(it - pack.oids.begin());
 }
@@ -295,8 +296,8 @@ std::optional<Pack> parse_idx(Bytes data, std::size_t pack_count,
       std::memcmp(data.data() + data.size() - 40, pack_trailer.data(), 20) != 0)
     return std::nullopt;
 
-  const bool is_v2 = data.size() >= 4 && data[0] == 0xff &&
-                     data[1] == 0x74 && data[2] == 0x4f && data[3] == 0x63;
+  const bool is_v2 = data.size() >= 4 && data[0] == 0xff && data[1] == 0x74 &&
+                     data[2] == 0x4f && data[3] == 0x63;
   const std::size_t fanout_off = is_v2 ? 8 : 0;
   if (is_v2 && be32(data, 4) != 2)
     return std::nullopt;
@@ -363,8 +364,7 @@ std::optional<Pack> open_pack(const fs::path &pack_path,
   auto idata = read_file_opt(idx_path);
   if (!idata)
     return std::nullopt;
-  auto parsed = parse_idx(bytes_of(*idata),
-                          count,
+  auto parsed = parse_idx(bytes_of(*idata), count,
                           Bytes(pdata->data() + trailer_off, 20));
   if (!parsed)
     return std::nullopt;
@@ -376,9 +376,9 @@ std::optional<Pack> open_pack(const fs::path &pack_path,
 std::optional<Object> read_loose(const Repo &repo, const Oid &oid,
                                  bool verify) {
   const std::string hex = oid_hex(oid);
-  const fs::path path =
-      repo.git_dir / "objects" / path_from_bytes(hex.substr(0, 2)) /
-      path_from_bytes(hex.substr(2));
+  const fs::path path = repo.git_dir / "objects" /
+                        path_from_bytes(hex.substr(0, 2)) /
+                        path_from_bytes(hex.substr(2));
   auto compressed = read_file_opt(path);
   if (!compressed)
     return std::nullopt;
@@ -393,8 +393,7 @@ std::optional<Object> read_loose(const Repo &repo, const Oid &oid,
     ++nul;
   if (space == 0 || nul >= data.size())
     return std::nullopt;
-  const std::uint8_t kind =
-      kind_from_name(str_of(data.first(space)));
+  const std::uint8_t kind = kind_from_name(str_of(data.first(space)));
   if (kind == 0)
     return std::nullopt;
   std::uint64_t declared = 0;
@@ -489,9 +488,8 @@ void read_ref_dir(const fs::path &base, std::string_view rel,
       auto content = read_file_opt(child);
       if (!content)
         continue;
-      const std::string line =
-          trim_line(std::string_view(reinterpret_cast<const char *>(content->data()),
-                                     content->size()));
+      const std::string line = trim_line(std::string_view(
+          reinterpret_cast<const char *>(content->data()), content->size()));
       if (auto oid = oid_from_hex(line))
         replace_ref(refs, child_rel, *oid);
     }
@@ -504,9 +502,8 @@ std::optional<Oid> resolve_head(const fs::path &git_dir,
   auto data = read_file_opt(git_dir / "HEAD");
   if (!data)
     return std::nullopt;
-  const std::string line =
-      trim_line(std::string_view(reinterpret_cast<const char *>(data->data()),
-                                 data->size()));
+  const std::string line = trim_line(std::string_view(
+      reinterpret_cast<const char *>(data->data()), data->size()));
   if (line.starts_with("ref: ")) {
     std::string_view name(line.data() + 5, line.size() - 5);
     if (name.starts_with("refs/heads/"))
@@ -627,8 +624,8 @@ std::optional<Object> read_object(Repo &repo, const Oid &oid, bool verify) {
 
 std::shared_ptr<Repo> cached_repo(const fs::path &git_dir) {
   static std::mutex mutex;
-  static std::map<std::string, std::pair<fs::file_time_type,
-                                         std::shared_ptr<Repo>>>
+  static std::map<std::string,
+                  std::pair<fs::file_time_type, std::shared_ptr<Repo>>>
       cache;
   std::error_code ec;
   const fs::path pack_dir = git_dir / "objects" / "pack";
@@ -769,8 +766,8 @@ std::optional<ParsedCommit> parse_commit(Bytes body) {
       if (last_extra < 0) {
         out.canonical = false;
       } else {
-        out.extras[static_cast<std::size_t>(last_extra)].value =
-            std::string(text.substr(last_extra_start, line_end - last_extra_start));
+        out.extras[static_cast<std::size_t>(last_extra)].value = std::string(
+            text.substr(last_extra_start, line_end - last_extra_start));
       }
     } else {
       last_extra = -1;
@@ -858,8 +855,9 @@ std::optional<ParsedTree> parse_tree(Bytes body) {
       out.canonical = false;
       break;
     }
-    const std::string mode(reinterpret_cast<const char *>(body.data() + mode_start),
-                           pos - mode_start);
+    const std::string mode(
+        reinterpret_cast<const char *>(body.data() + mode_start),
+        pos - mode_start);
     ++pos;
     const std::size_t name_start = pos;
     while (pos < body.size() && body[pos] != 0)
@@ -972,8 +970,7 @@ bool load_map(const fs::path &root, std::string_view name, IdMap &out) {
   auto data = read_file_opt(map_path(root, name));
   if (!data)
     return true;
-  if (data->size() < 9 ||
-      std::memcmp(data->data(), "VMAP1", 5) != 0)
+  if (data->size() < 9 || std::memcmp(data->data(), "VMAP1", 5) != 0)
     return false;
   const std::uint32_t count = static_cast<std::uint32_t>((*data)[5]) |
                               (static_cast<std::uint32_t>((*data)[6]) << 8) |
@@ -1008,7 +1005,8 @@ bool save_map(const fs::path &root, std::string_view name, const IdMap &map) {
 }
 
 bool save_raw(const fs::path &root, const Id &id, Bytes body) {
-  const fs::path path = git_map_dir(root) / "raw" / path_from_bytes(hex_encode(id));
+  const fs::path path =
+      git_map_dir(root) / "raw" / path_from_bytes(hex_encode(id));
   return write_atomic(path, body);
 }
 
@@ -1045,8 +1043,7 @@ std::optional<Oid> lazy_blob_oid(const Id &id) {
 
 bool ensure_mirror(const fs::path &root) {
   const fs::path dir = git_dir(root);
-  if (!ensure_directory(dir) ||
-      !ensure_directory(dir / "objects") ||
+  if (!ensure_directory(dir) || !ensure_directory(dir / "objects") ||
       !ensure_directory(dir / "refs" / "heads") ||
       !ensure_directory(dir / "refs" / "tags"))
     return false;
@@ -1056,8 +1053,8 @@ bool ensure_mirror(const fs::path &root) {
       return false;
   }
   if (!path_is_file(dir / "config")) {
-    const std::string body =
-        "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = true\n";
+    const std::string body = "[core]\n\trepositoryformatversion = "
+                             "0\n\tfilemode = true\n\tbare = true\n";
     if (!write_file(dir / "config", bytes_of(body)))
       return false;
   }
@@ -1079,9 +1076,9 @@ int prepare_mirror(const fs::path &root, const fs::path &source) {
 bool write_loose(const fs::path &git_dir, std::uint8_t kind, const Oid &oid,
                  Bytes body) {
   const std::string hex = oid_hex(oid);
-  const fs::path final_path =
-      git_dir / "objects" / path_from_bytes(hex.substr(0, 2)) /
-      path_from_bytes(hex.substr(2));
+  const fs::path final_path = git_dir / "objects" /
+                              path_from_bytes(hex.substr(0, 2)) /
+                              path_from_bytes(hex.substr(2));
   if (path_is_file(final_path))
     return true;
   std::string header = kind_name(kind);
@@ -1100,8 +1097,7 @@ bool write_loose(const fs::path &git_dir, std::uint8_t kind, const Oid &oid,
   if (rc != Z_OK)
     return false;
   compressed.resize(dest_len);
-  return write_atomic(final_path,
-                      Bytes(compressed.data(), compressed.size()));
+  return write_atomic(final_path, Bytes(compressed.data(), compressed.size()));
 }
 
 bool write_ref(const fs::path &git_dir, std::string_view name, const Oid &oid) {

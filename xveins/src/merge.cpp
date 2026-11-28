@@ -22,9 +22,8 @@ bool same_id(const Id &a, const Id &b) {
   return std::memcmp(a.data(), b.data(), ID_LEN) == 0;
 }
 
-std::optional<std::vector<std::uint8_t>> read_body_any(Store &store, Txn *tx,
-                                                       std::uint8_t type,
-                                                       const Id &id) {
+std::optional<std::vector<std::uint8_t>>
+read_body_any(Store &store, Txn *tx, std::uint8_t type, const Id &id) {
   if (tx) {
     if (auto cached = tx->writer().find_cached(type, id))
       return cached;
@@ -247,9 +246,8 @@ std::vector<DiffOp> build_ops(const std::vector<std::string> &a,
       ops.push_back(DiffOp{' ', oi - 1, oj - 1});
       --oi;
       --oj;
-    } else if (oj > 0 &&
-               (oi == 0 || dp[oi * cols + (oj - 1)] >=
-                               dp[(oi - 1) * cols + oj])) {
+    } else if (oj > 0 && (oi == 0 || dp[oi * cols + (oj - 1)] >=
+                                         dp[(oi - 1) * cols + oj])) {
       ops.push_back(DiffOp{'+', 0, oj - 1});
       --oj;
     } else {
@@ -601,7 +599,8 @@ std::vector<Rename> detect_renames(Store &store, Txn *tx,
       if (used_new[ai])
         continue;
       if (same_id(deleted[di].target, added[ai].target)) {
-        out.push_back(Rename{parent_index, 0, deleted[di].path, added[ai].path});
+        out.push_back(
+            Rename{parent_index, 0, deleted[di].path, added[ai].path});
         used_old[di] = 1;
         used_new[ai] = 1;
         break;
@@ -615,10 +614,10 @@ std::vector<Rename> detect_renames(Store &store, Txn *tx,
       if (used_old[di] || (deleted[di].kind != KIND_FILE &&
                            deleted[di].kind != KIND_EXECUTABLE))
         continue;
-      for (std::size_t ai = 0; ai < added.size() && pairs.size() < candidate_limit;
-           ++ai) {
-        if (used_new[ai] || (added[ai].kind != KIND_FILE &&
-                             added[ai].kind != KIND_EXECUTABLE))
+      for (std::size_t ai = 0;
+           ai < added.size() && pairs.size() < candidate_limit; ++ai) {
+        if (used_new[ai] ||
+            (added[ai].kind != KIND_FILE && added[ai].kind != KIND_EXECUTABLE))
           continue;
         RenamePair pair;
         pair.old_path = deleted[di].path;
@@ -632,8 +631,7 @@ std::vector<Rename> detect_renames(Store &store, Txn *tx,
       std::ptrdiff_t best_i = -1;
       std::size_t best = 0;
       for (std::size_t i = 0; i < pairs.size(); ++i) {
-        if (!pairs[i].old_used && !pairs[i].new_used &&
-            pairs[i].score > best) {
+        if (!pairs[i].old_used && !pairs[i].new_used && pairs[i].score > best) {
           best = pairs[i].score;
           best_i = static_cast<std::ptrdiff_t>(i);
         }
@@ -646,11 +644,12 @@ std::vector<Rename> detect_renames(Store &store, Txn *tx,
       out.push_back(Rename{parent_index, 0, pair.old_path, pair.new_path});
     }
   }
-  std::stable_sort(out.begin(), out.end(), [](const Rename &a, const Rename &b) {
-    if (a.parent_index != b.parent_index)
-      return a.parent_index < b.parent_index;
-    return compare(bytes_of(a.to_path), bytes_of(b.to_path)) < 0;
-  });
+  std::stable_sort(
+      out.begin(), out.end(), [](const Rename &a, const Rename &b) {
+        if (a.parent_index != b.parent_index)
+          return a.parent_index < b.parent_index;
+        return compare(bytes_of(a.to_path), bytes_of(b.to_path)) < 0;
+      });
   return out;
 }
 
@@ -974,8 +973,8 @@ void resolution_record(const fs::path &repo, Bytes body, const Id &blob) {
   (void)write_file(resolutions_dir(repo) / key, bytes_of(hex_encode(blob)));
 }
 
-Id build_level(Txn &tx, const std::vector<OutEntry> &entries,
-               std::size_t start, std::size_t end, std::size_t prefix_len) {
+Id build_level(Txn &tx, const std::vector<OutEntry> &entries, std::size_t start,
+               std::size_t end, std::size_t prefix_len) {
   std::vector<TreeEntry> out;
   std::size_t i = start;
   while (i < end) {
@@ -991,9 +990,8 @@ Id build_level(Txn &tx, const std::vector<OutEntry> &entries,
       std::size_t j = i + 1;
       while (j < end) {
         const std::size_t other_end = entries[j].path.find('/', prefix_len);
-        const std::size_t other_cut = other_end == std::string::npos
-                                          ? entries[j].path.size()
-                                          : other_end;
+        const std::size_t other_cut =
+            other_end == std::string::npos ? entries[j].path.size() : other_end;
         if (other_cut != cut ||
             entries[j].path.compare(prefix_len, cut - prefix_len, name) != 0)
           break;
@@ -1017,8 +1015,8 @@ Id build_from_entries(Txn &tx, std::vector<OutEntry> &entries) {
   return build_level(tx, entries, 0, entries.size(), 0);
 }
 
-Id build_subtree(Txn &tx, const std::vector<OrigEntry> &canon,
-                 std::size_t term, std::string_view prefix) {
+Id build_subtree(Txn &tx, const std::vector<OrigEntry> &canon, std::size_t term,
+                 std::string_view prefix) {
   std::vector<OutEntry> rels;
   for (const auto &entry : canon) {
     if (entry.term != term)
@@ -1026,9 +1024,8 @@ Id build_subtree(Txn &tx, const std::vector<OrigEntry> &canon,
     if (entry.path.size() > prefix.size() &&
         entry.path.compare(0, prefix.size(), prefix) == 0 &&
         entry.path[prefix.size()] == '/')
-      rels.push_back(
-          OutEntry{entry.path.substr(prefix.size() + 1), entry.kind,
-                   entry.target});
+      rels.push_back(OutEntry{entry.path.substr(prefix.size() + 1), entry.kind,
+                              entry.target});
   }
   return build_from_entries(tx, rels);
 }
@@ -1039,8 +1036,8 @@ bool has_prefix(std::string_view path, std::string_view prefix) {
          path[prefix.size()] == '/';
 }
 
-std::optional<OutEntry> merge_entry(const fs::path &repo, Txn &tx,
-                                    Store &store, const std::string &path,
+std::optional<OutEntry> merge_entry(const fs::path &repo, Txn &tx, Store &store,
+                                    const std::string &path,
                                     const std::vector<EntryTerm> &terms,
                                     bool adjacent, std::size_t &rerere) {
   std::vector<ConflictValue> adds;
@@ -1065,17 +1062,17 @@ std::optional<OutEntry> merge_entry(const fs::path &repo, Txn &tx,
   if (all_files(sum) && sum.adds.size() == 2 && sum.removes.size() == 1 &&
       sum.adds[0].kind != 0 && sum.adds[1].kind != 0 &&
       sum.removes[0].kind != 0 && !merge_binary(repo, path)) {
-    auto merged = merge_blobs(store, &tx, *sum.removes[0].target,
-                              *sum.adds[0].target, *sum.adds[1].target,
-                              adjacent);
+    auto merged =
+        merge_blobs(store, &tx, *sum.removes[0].target, *sum.adds[0].target,
+                    *sum.adds[1].target, adjacent);
     if (merged && !merged->conflicted) {
       const Id blob = add_blob(tx, bytes_of(merged->data));
       const int mode = merge_mode(sum);
       if (mode >= 0)
-        return OutEntry{path,
-                        static_cast<std::uint8_t>(mode == 1 ? KIND_EXECUTABLE
-                                                            : KIND_FILE),
-                        blob};
+        return OutEntry{
+            path,
+            static_cast<std::uint8_t>(mode == 1 ? KIND_EXECUTABLE : KIND_FILE),
+            blob};
     }
   }
   const auto body = encode_conflict(sum);
@@ -1100,8 +1097,8 @@ MergeOutcome treemerge(const fs::path &repo, Txn &tx, Store &store,
       orig.push_back(OrigEntry{t, entry.path, entry.kind, entry.target});
   }
 
-  auto canonical_targets =
-      [&](const std::string &path) -> std::vector<std::pair<std::size_t, std::string>> {
+  auto canonical_targets = [&](const std::string &path)
+      -> std::vector<std::pair<std::size_t, std::string>> {
     std::vector<std::pair<std::size_t, std::string>> out;
     for (std::size_t i = 0; i < maps.size(); ++i) {
       auto dest = rename_lookup(maps[i], path);
@@ -1449,8 +1446,8 @@ Id make_commit(Txn &tx, Store &store, const fs::path &repo,
   if (renames_state == RENAMES_RECORDED) {
     for (std::size_t i = 0; i < parents.size(); ++i) {
       auto parent_tree = tree_of(store, parents[i]);
-      auto detected =
-          detect_renames(store, &tx, parent_tree, std::optional<Id>{root}, 0, i);
+      auto detected = detect_renames(store, &tx, parent_tree,
+                                     std::optional<Id>{root}, 0, i);
       for (auto &rename : detected)
         commit.renames.push_back(std::move(rename));
     }
@@ -1510,9 +1507,9 @@ std::optional<Id> tree_edit_into(Txn &tx, Store &store, const Id &tree_id,
       if (present)
         entries.push_back(TreeEntry{entry.name, kind, target});
     } else if (entry.kind == KIND_SUBTREE) {
-      auto child = tree_edit_into(tx, store, entry.target,
-                                  path.substr(cut_pos + 1), present, kind,
-                                  target, depth + 1);
+      auto child =
+          tree_edit_into(tx, store, entry.target, path.substr(cut_pos + 1),
+                         present, kind, target, depth + 1);
       if (child && !tree_empty_any(store, &tx, *child))
         entries.push_back(TreeEntry{entry.name, KIND_SUBTREE, *child});
     } else {
@@ -1527,8 +1524,7 @@ std::optional<Id> tree_edit_into(Txn &tx, Store &store, const Id &tree_id,
 std::optional<Id> tree_edit_replace(Txn &tx, Store &store, const Id &root,
                                     std::string_view path, bool present,
                                     std::uint8_t kind, const Id &target) {
-  auto edited =
-      tree_edit_into(tx, store, root, path, present, kind, target, 0);
+  auto edited = tree_edit_into(tx, store, root, path, present, kind, target, 0);
   if (!edited)
     return std::nullopt;
   return edited;
@@ -1565,8 +1561,8 @@ void print_range(std::size_t a, std::size_t b) {
     std::cout << a + 1 << "-" << b;
 }
 
-std::optional<EditResult> conflict_ranges(Store &store, const Conflict &conflict,
-                                          bool adjacent) {
+std::optional<EditResult>
+conflict_ranges(Store &store, const Conflict &conflict, bool adjacent) {
   if (conflict.adds.size() != 2 || conflict.removes.size() != 1)
     return std::nullopt;
   const auto &ours = conflict.adds[0];
@@ -1577,8 +1573,8 @@ std::optional<EditResult> conflict_ranges(Store &store, const Conflict &conflict
   if (ours.kind == KIND_SUBTREE || theirs.kind == KIND_SUBTREE ||
       base.kind == KIND_SUBTREE)
     return std::nullopt;
-  return merge_blobs(store, nullptr, *base.target, *ours.target,
-                     *theirs.target, adjacent);
+  return merge_blobs(store, nullptr, *base.target, *ours.target, *theirs.target,
+                     adjacent);
 }
 
 std::vector<FlatEntry> flatten_store(Store &store, const Id &tree) {
@@ -1643,12 +1639,11 @@ int merge_command(const std::vector<std::string> &revs) {
 
   const auto old_root = tree_of(store, *wc);
   const bool adjacent = adjacent_config(*root);
-  MergeOutcome outcome =
-      merge_many(*root, *tx, store, parents, adjacent);
+  MergeOutcome outcome = merge_many(*root, *tx, store, parents, adjacent);
   const Sig author = identity_signature(*root);
-  const Id new_id = make_commit(
-      *tx, store, *root, parents, outcome.tree, random_change_id(), author, "",
-      RENAMES_RECORDED, {});
+  const Id new_id =
+      make_commit(*tx, store, *root, parents, outcome.tree, random_change_id(),
+                  author, "", RENAMES_RECORDED, {});
 
   remove_head(tx->view(), *wc);
   move_bookmarks(tx->view(), *wc, new_id);
@@ -1766,21 +1761,18 @@ int rebase_command(const std::string &source, const std::string &dest) {
       new_parent_trees.push_back(tree_of(store, *dst).value_or(Id{}));
     }
 
-    MergeOutcome outcome =
-        rewrite_tree(*root, *tx, store, chosen, loaded->commit.root_tree,
-                     loaded->commit.parents, new_parents, new_parent_trees,
-                     adjacent);
+    MergeOutcome outcome = rewrite_tree(
+        *root, *tx, store, chosen, loaded->commit.root_tree,
+        loaded->commit.parents, new_parents, new_parent_trees, adjacent);
     rerere_total += outcome.rerere;
-    const Id new_id =
-        make_commit(*tx, store, *root, new_parents, outcome.tree,
-                    loaded->commit.change_id, loaded->commit.author,
-                    loaded->commit.message, loaded->commit.renames_state,
-                    loaded->commit.extra);
+    const Id new_id = make_commit(
+        *tx, store, *root, new_parents, outcome.tree, loaded->commit.change_id,
+        loaded->commit.author, loaded->commit.message,
+        loaded->commit.renames_state, loaded->commit.extra);
     old_ids.push_back(chosen);
     new_ids.push_back(new_id);
     new_tree_ids.push_back(outcome.tree);
-    remaining.erase(remaining.begin() +
-                    static_cast<std::ptrdiff_t>(ready_idx));
+    remaining.erase(remaining.begin() + static_cast<std::ptrdiff_t>(ready_idx));
   }
 
   auto remap = [&](std::optional<Id> &id) {
@@ -1812,9 +1804,8 @@ int rebase_command(const std::string &source, const std::string &dest) {
       workspace.target = *target;
   }
   rebuild_heads(tx->view());
-  const auto status =
-      tx->finish("rebase " + source + " onto " + dest +
-                 rerere_suffix(rerere_total));
+  const auto status = tx->finish("rebase " + source + " onto " + dest +
+                                 rerere_suffix(rerere_total));
   if (!status)
     return 1;
   for (const auto &id : new_ids)
@@ -1876,15 +1867,13 @@ int xs_command(bool porcelain) {
         for (std::size_t i = 0; i < ranges->ranges.size(); ++i) {
           if (i > 0)
             std::cout << ",";
-          print_range(ranges->ranges[i].base_start,
-                      ranges->ranges[i].base_end);
+          print_range(ranges->ranges[i].base_start, ranges->ranges[i].base_end);
         }
         std::cout << "\t";
         for (std::size_t i = 0; i < ranges->ranges.size(); ++i) {
           if (i > 0)
             std::cout << ",";
-          print_range(ranges->ranges[i].ours_start,
-                      ranges->ranges[i].ours_end);
+          print_range(ranges->ranges[i].ours_start, ranges->ranges[i].ours_end);
         }
         std::cout << "\t";
         for (std::size_t i = 0; i < ranges->ranges.size(); ++i) {
@@ -1905,11 +1894,9 @@ int xs_command(bool porcelain) {
           if (i > 0)
             std::cout << ", ";
           std::cout << "base ";
-          print_range(ranges->ranges[i].base_start,
-                      ranges->ranges[i].base_end);
+          print_range(ranges->ranges[i].base_start, ranges->ranges[i].base_end);
           std::cout << ", ours ";
-          print_range(ranges->ranges[i].ours_start,
-                      ranges->ranges[i].ours_end);
+          print_range(ranges->ranges[i].ours_start, ranges->ranges[i].ours_end);
           std::cout << ", theirs ";
           print_range(ranges->ranges[i].theirs_start,
                       ranges->ranges[i].theirs_end);
@@ -2075,8 +2062,7 @@ int resolve_command(std::string_view take, std::string_view tool,
       if (new_kind == KIND_FILE || new_kind == KIND_EXECUTABLE) {
         if (auto conflict_body =
                 store.read_body(entry->target, TYPE_CONFLICT)) {
-          resolution_record(*root, bytes_of(*conflict_body),
-                            *new_target);
+          resolution_record(*root, bytes_of(*conflict_body), *new_target);
         }
       }
     }

@@ -180,8 +180,7 @@ int materialize_working_copy(const fs::path &root, Store &store) {
                                      commit->root_tree);
 }
 
-std::vector<Id> ordered_commits(Store &store,
-                                const std::vector<Id> &roots) {
+std::vector<Id> ordered_commits(Store &store, const std::vector<Id> &roots) {
   struct Mark {
     Id id{};
     bool expanded = false;
@@ -260,8 +259,8 @@ std::optional<Id> materialize_blob(MaterializeCtx &ctx, const Id &old_id) {
   if (build.root == Id{})
     return std::nullopt;
   for (auto &object : build.objects) {
-    const Id id = object.id ? *object.id
-                            : object_id(object.type, bytes_of(object.body));
+    const Id id =
+        object.id ? *object.id : object_id(object.type, bytes_of(object.body));
     (void)ctx.writer.add_known(object.type, id, std::move(object.body));
   }
   ctx.blobs[old_id] = build.root;
@@ -337,8 +336,7 @@ std::optional<Id> materialize_conflict(MaterializeCtx &ctx, const Id &old_id,
     ctx.conflicts[old_id] = old_id;
     return old_id;
   }
-  const Id new_id =
-      ctx.writer.add(TYPE_CONFLICT, encode_conflict(*conflict));
+  const Id new_id = ctx.writer.add(TYPE_CONFLICT, encode_conflict(*conflict));
   ctx.conflicts[old_id] = new_id;
   ctx.changed = true;
   return new_id;
@@ -443,8 +441,8 @@ bool configure_mirror(const fs::path &root, std::string_view remote,
   if (!path_is_dir(dir))
     return false;
   (void)run_git(dir, {"remote", "remove", std::string(remote)});
-  return run_git(dir, {"remote", "add", std::string(remote), std::string(url)}) ==
-         0;
+  return run_git(dir,
+                 {"remote", "add", std::string(remote), std::string(url)}) == 0;
 }
 
 void add_unique(std::vector<Id> &ids, const Id &id) {
@@ -465,12 +463,12 @@ int import_tree_impl(
   auto object = git::read_object(repo, oid);
   if (!object || object->kind != git::KIND_TREE)
     return 1;
-  auto parsed = git::parse_tree(Bytes(object->body.data(), object->body.size()));
+  auto parsed =
+      git::parse_tree(Bytes(object->body.data(), object->body.size()));
   if (!parsed)
     return 1;
   std::stable_sort(parsed->entries.begin(), parsed->entries.end(),
-                   [](const git::RawTreeEntry &a,
-                      const git::RawTreeEntry &b) {
+                   [](const git::RawTreeEntry &a, const git::RawTreeEntry &b) {
                      return compare(bytes_of(a.name), bytes_of(b.name)) < 0;
                    });
   std::vector<TreeEntry> entries;
@@ -515,18 +513,19 @@ int import_tree_impl(
 
 namespace git {
 
-std::optional<Id> import_tree(
-    Writer &writer, Repo &repo, IdMap &trees, IdMap &blobs, const Oid &oid,
-    std::vector<std::pair<Id, std::vector<std::uint8_t>>> &raw_saves,
-    std::size_t &new_trees, std::size_t &new_blobs, std::size_t depth) {
+std::optional<Id>
+import_tree(Writer &writer, Repo &repo, IdMap &trees, IdMap &blobs,
+            const Oid &oid,
+            std::vector<std::pair<Id, std::vector<std::uint8_t>>> &raw_saves,
+            std::size_t &new_trees, std::size_t &new_blobs, std::size_t depth) {
   if (import_tree_impl(writer, repo, trees, blobs, oid, raw_saves, new_trees,
                        new_blobs, depth) != 0)
     return std::nullopt;
   return trees.get(oid);
 }
 
-bool export_tree(const fs::path &root, Store &store, IdMap &trees,
-                 IdMap &blobs, const Id &id, Oid &out, std::size_t depth) {
+bool export_tree(const fs::path &root, Store &store, IdMap &trees, IdMap &blobs,
+                 const Id &id, Oid &out, std::size_t depth) {
   if (depth > 4096)
     return false;
   if (auto existing = trees.reverse(id)) {
@@ -582,8 +581,8 @@ bool export_tree(const fs::path &root, Store &store, IdMap &trees,
         auto data = read_blob(store, entry.target);
         if (!data)
           return false;
-        auto hash = object_hash(git::KIND_BLOB,
-                                Bytes(data->data(), data->size()));
+        auto hash =
+            object_hash(git::KIND_BLOB, Bytes(data->data(), data->size()));
         if (!hash || !write_loose(mirror, git::KIND_BLOB, *hash,
                                   Bytes(data->data(), data->size())))
           return false;
@@ -612,10 +611,10 @@ bool export_tree(const fs::path &root, Store &store, IdMap &trees,
     git_body.push_back(0);
     git_body.insert(git_body.end(), entry.oid.begin(), entry.oid.end());
   }
-  auto oid = object_hash(git::KIND_TREE, Bytes(git_body.data(), git_body.size()));
-  if (!oid ||
-      !write_loose(mirror, git::KIND_TREE, *oid,
-                   Bytes(git_body.data(), git_body.size())))
+  auto oid =
+      object_hash(git::KIND_TREE, Bytes(git_body.data(), git_body.size()));
+  if (!oid || !write_loose(mirror, git::KIND_TREE, *oid,
+                           Bytes(git_body.data(), git_body.size())))
     return false;
   trees.put(*oid, id);
   out = *oid;
@@ -623,9 +622,8 @@ bool export_tree(const fs::path &root, Store &store, IdMap &trees,
 }
 
 bool export_commit(const fs::path &root, Store &store, IdMap &commits,
-                   IdMap &trees, IdMap &blobs,
-                   const std::vector<Id> &native, const Id &id, Oid &out,
-                   std::size_t depth) {
+                   IdMap &trees, IdMap &blobs, const std::vector<Id> &native,
+                   const Id &id, Oid &out, std::size_t depth) {
   if (depth > 4096)
     return false;
   if (auto existing = commits.reverse(id)) {
@@ -651,8 +649,7 @@ bool export_commit(const fs::path &root, Store &store, IdMap &commits,
   std::vector<std::uint8_t> body;
   bool used_raw = false;
   if (auto raw = load_raw(root, id)) {
-    if (auto parsed =
-            parse_commit(Bytes(raw->data(), raw->size()))) {
+    if (auto parsed = parse_commit(Bytes(raw->data(), raw->size()))) {
       bool matches = std::memcmp(parsed->tree.data(), tree_oid.data(),
                                  tree_oid.size()) == 0 &&
                      parsed->parents.size() == parents.size();
@@ -674,10 +671,10 @@ bool export_commit(const fs::path &root, Store &store, IdMap &commits,
     parsed.message = loaded->commit.message;
     parsed.extras = loaded->commit.extra;
     if (is_native(native, id)) {
-      parsed.extras.push_back(KeyValue{
-          "veins-change-id",
-          hex_encode(Bytes(loaded->commit.change_id.data(),
-                           loaded->commit.change_id.size()))});
+      parsed.extras.push_back(
+          KeyValue{"veins-change-id",
+                   hex_encode(Bytes(loaded->commit.change_id.data(),
+                                    loaded->commit.change_id.size()))});
     }
     body = serialize_commit(parsed);
   }
@@ -803,8 +800,8 @@ int git_import(const fs::path &root) {
         git::parse_commit(Bytes(object->body.data(), object->body.size()));
     if (!parsed)
       continue;
-    records.push_back(CommitRecord{oid, std::move(object->body),
-                                   std::move(*parsed)});
+    records.push_back(
+        CommitRecord{oid, std::move(object->body), std::move(*parsed)});
     for (const auto &parent : records.back().parsed.parents)
       stack.push_back(parent);
   }
@@ -880,9 +877,8 @@ int git_import(const fs::path &root) {
       if (build_failed)
         break;
       commit.root_tree = *tree;
-      commit.change_id = record.parsed.change_id
-                             ? *record.parsed.change_id
-                             : derive_change_id(record.oid);
+      commit.change_id = record.parsed.change_id ? *record.parsed.change_id
+                                                 : derive_change_id(record.oid);
       commit.author = record.parsed.author;
       commit.committer = record.parsed.committer;
       commit.message = record.parsed.message;
@@ -1002,8 +998,8 @@ int git_import(const fs::path &root) {
     const int checkout_status = materialize_working_copy(root, store);
     if (checkout_status != 0) {
       error_prefix();
-      std::cout << "imported history; checkout failed (code "
-                << checkout_status << ")\n";
+      std::cout << "imported history; checkout failed (code " << checkout_status
+                << ")\n";
       return 1;
     }
   }
@@ -1037,8 +1033,8 @@ int git_materialize(const fs::path &root) {
     std::cout << "cannot load repository state\n";
     return 1;
   }
-  MaterializeCtx ctx{root, store, tx->writer(), {}, {}, {}, {}, {}, 0, 0, 0,
-                     false};
+  MaterializeCtx ctx{root, store, tx->writer(), {}, {}, {}, {}, {}, 0,
+                     0,    0,     false};
   const auto roots = view_roots(*view);
   const auto ordered = ordered_commits(store, roots);
   for (const auto &old_id : ordered) {
@@ -1238,9 +1234,8 @@ int git_export(const fs::path &root) {
       if (item.bookmark.targets.adds.empty())
         continue;
       auto oid = commits.reverse(*item.bookmark.targets.adds.front());
-      if (oid &&
-          !git::write_ref(git_dir(root), "refs/heads/" + item.bookmark.name,
-                          *oid))
+      if (oid && !git::write_ref(git_dir(root),
+                                 "refs/heads/" + item.bookmark.name, *oid))
         status = 1;
     }
     for (const auto &item : resolved_tags) {
@@ -1306,8 +1301,7 @@ int git_push(const fs::path &root, std::string_view remote,
     return exported;
   const std::string refspec = "refs/heads/" + std::string(bookmark) +
                               ":refs/heads/" + std::string(bookmark);
-  if (run_git(git_dir(root),
-              {"push", std::string(remote), refspec}) != 0) {
+  if (run_git(git_dir(root), {"push", std::string(remote), refspec}) != 0) {
     error_prefix();
     std::cout << "git push failed\n";
     return 1;
@@ -1320,8 +1314,8 @@ int git_prepare_mirror(const fs::path &root, std::string_view source) {
   return git::prepare_mirror(root, path_from_bytes(source));
 }
 
-std::optional<std::vector<std::uint8_t>> git_read_lazy_blob(const fs::path &root,
-                                                            const Id &id) {
+std::optional<std::vector<std::uint8_t>>
+git_read_lazy_blob(const fs::path &root, const Id &id) {
   const auto oid = git::lazy_blob_oid(id);
   if (!oid)
     return std::nullopt;
@@ -1371,8 +1365,8 @@ int git_import_cli(const std::vector<std::string> &args) {
                   << " is not a git repository root (expected the directory "
                      "containing .git)\n";
       } else {
-        std::cout << "cannot prepare git mirror from " << *source
-                  << " (code " << prepared << ")\n";
+        std::cout << "cannot prepare git mirror from " << *source << " (code "
+                  << prepared << ")\n";
       }
       return 1;
     }

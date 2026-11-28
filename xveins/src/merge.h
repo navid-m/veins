@@ -8,8 +8,8 @@
 
 namespace vn {
 
-// Detect renames between two trees. `tx` may be provided so trees and blobs that
-// have only been added to the pending transaction are visible. Results are
+// Detect renames between two trees. `tx` may be provided so trees and blobs
+// that have only been added to the pending transaction are visible. Results are
 // sorted by (parent_index, to_path).
 std::vector<Rename> detect_renames(Store &store, Txn *tx,
                                    std::optional<Id> old_tree,

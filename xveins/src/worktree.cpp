@@ -844,19 +844,18 @@ int snapshot_run(const fs::path &root, Store &store) {
     renames = old_commit->renames;
   if (old_tree &&
       std::memcmp(old_tree->data(), new_root->data(), ID_LEN) != 0) {
-    auto detected = detect_renames(
-        tx->store(), &*tx, old_tree, std::optional<Id>{*new_root},
-        rename_similar_pct(root), 0);
+    auto detected = detect_renames(tx->store(), &*tx, old_tree,
+                                   std::optional<Id>{*new_root},
+                                   rename_similar_pct(root), 0);
     for (auto &rename : detected)
       renames.push_back(std::move(rename));
   }
-  std::stable_sort(renames.begin(), renames.end(),
-                   [](const Rename &a, const Rename &b) {
-                     if (a.parent_index != b.parent_index)
-                       return a.parent_index < b.parent_index;
-                     return compare(bytes_of(a.to_path), bytes_of(b.to_path)) <
-                            0;
-                   });
+  std::stable_sort(
+      renames.begin(), renames.end(), [](const Rename &a, const Rename &b) {
+        if (a.parent_index != b.parent_index)
+          return a.parent_index < b.parent_index;
+        return compare(bytes_of(a.to_path), bytes_of(b.to_path)) < 0;
+      });
 
   Commit commit;
   commit.version = 1;

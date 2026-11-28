@@ -13,6 +13,9 @@ namespace vn::proto {
 
 namespace {
 
+std::string connect_error;
+std::string &connect_error_slot() { return connect_error; }
+
 void put_u16_be(ByteWriter &writer, std::uint16_t value) {
   writer.u8(static_cast<std::uint8_t>((value >> 8) & 255u));
   writer.u8(static_cast<std::uint8_t>(value & 255u));
@@ -110,9 +113,8 @@ Authority parse_authority(std::string_view authority, int default_port,
   return out;
 }
 
-std::optional<net::Stream> connect_stream(const Url &url,
-                                          std::string_view tls_pin,
-                                          std::string &binding) {
+std::optional<net::Stream>
+connect_stream(const Url &url, std::string_view tls_pin, std::string &binding) {
   if (url.ssh) {
     std::vector<std::string> remote = {"vn", "serve", "-stdio", url.path};
     const std::string remote_command = net::build_shell_command(remote);
@@ -123,21 +125,29 @@ std::optional<net::Stream> connect_stream(const Url &url,
     }
     argv.push_back(url.host);
     argv.push_back(remote_command);
-    return net::Stream::spawn_argv(argv);
+    auto stream = net::Stream::spawn_argv(argv);
+    if (!stream)
+      connect_error = "cannot start the SSH transport";
+    return stream;
   }
   if (url.tls) {
     auto fd = net::tcp_connect(url.host, url.port);
-    if (!fd)
+    if (!fd) {
+      connect_error =
+          "cannot connect: host refused the connection or is unreachable";
       return std::nullopt;
+    }
     void *ctx = net::tls_client_ctx(!tls_pin.empty());
     if (!ctx) {
       net::close_socket(*fd);
+      connect_error = "cannot initialize TLS";
       return std::nullopt;
     }
     void *ssl = net::tls_connect(ctx, *fd, url.host);
     net::tls_ctx_free(ctx);
     if (!ssl) {
       net::close_socket(*fd);
+      connect_error = "TLS handshake failed";
       return std::nullopt;
     }
     std::array<std::uint8_t, 32> exported{};
@@ -151,6 +161,7 @@ std::optional<net::Stream> connect_stream(const Url &url,
       if (!got || !net::hex_equal(hex, tls_pin)) {
         net::close_socket(*fd);
         net::tls_free(ssl);
+        connect_error = "TLS certificate pin mismatch";
         return std::nullopt;
       }
     }
@@ -158,7 +169,10 @@ std::optional<net::Stream> connect_stream(const Url &url,
   }
   std::vector<std::string> argv = {path_to_bytes(net::self_exe()), "serve",
                                    "-stdio", url.path};
-  return net::Stream::spawn_argv(argv);
+  auto stream = net::Stream::spawn_argv(argv);
+  if (!stream)
+    connect_error = "cannot start the local vn server";
+  return stream;
 }
 
 std::string id_text(const Id &id) { return hex_encode(id); }
@@ -489,7 +503,8 @@ std::optional<std::vector<UpdateRef>> decode_update_refs(Bytes data) {
 }
 
 std::string auth_message(std::uint16_t version, std::string_view repo,
-                         Bytes server_nonce, Bytes client_nonce, Bytes binding) {
+                         Bytes server_nonce, Bytes client_nonce,
+                         Bytes binding) {
   ByteWriter writer(128);
   writer.raw(std::string_view("veins-auth/1"));
   writer.u8(0);
@@ -519,7 +534,8 @@ std::optional<Url> parse_url(std::string_view url) {
   constexpr std::string_view ssh_prefix = "ssh://";
   constexpr std::string_view veins_prefix = "veins://";
   if (url.starts_with(file_prefix))
-    return Url{false, false, {}, 0, std::string(url.substr(file_prefix.size()))};
+    return Url{
+        false, false, {}, 0, std::string(url.substr(file_prefix.size()))};
   if (url.starts_with(ssh_prefix)) {
     std::string_view rest = url.substr(ssh_prefix.size());
     const auto slash = rest.find('/');
@@ -586,26 +602,34 @@ std::optional<wire::Frame> Client::request(std::uint8_t kind, Bytes payload) {
   return frame;
 }
 
+const std::string &Client::last_connect_error() { return connect_error; }
+
 std::optional<Client> Client::connect(std::string_view url,
                                       std::string_view key_name,
                                       std::string_view repo_name,
                                       std::string_view tls_pin) {
+  connect_error.clear();
   auto parsed = parse_url(url);
-  if (!parsed)
+  if (!parsed) {
+    connect_error = "invalid remote URL";
     return std::nullopt;
+  }
   std::string binding;
   auto stream = connect_stream(*parsed, tls_pin, binding);
-  if (!stream)
+  if (!stream) {
+    if (connect_error.empty())
+      connect_error = "cannot establish a connection";
     return std::nullopt;
+  }
 
   const auto nonce_bytes = secure_random(32);
   if (nonce_bytes.size() != 32) {
     stream->close();
+    connect_error = "cannot generate a secure nonce";
     return std::nullopt;
   }
-  const std::string client_nonce(reinterpret_cast<const char *>(
-                                     nonce_bytes.data()),
-                                 nonce_bytes.size());
+  const std::string client_nonce(
+      reinterpret_cast<const char *>(nonce_bytes.data()), nonce_bytes.size());
 
   Hello hello;
   hello.capabilities = {"zstd-records", "lazy-chunks", "push", "auth-ed25519"};
@@ -614,16 +638,19 @@ std::optional<Client> Client::connect(std::string_view url,
   const auto hello_body = encode_hello(hello);
   if (!wire::write_frame(*stream, wire::HELLO, 1, hello_body)) {
     stream->close();
+    connect_error = "connection closed during the protocol handshake";
     return std::nullopt;
   }
   auto hello_frame = wire::read_frame(*stream);
   if (!hello_frame || hello_frame->kind != wire::HELLO_OK) {
     stream->close();
+    connect_error = "server rejected the protocol handshake";
     return std::nullopt;
   }
   auto hello_ok = decode_hello_ok(hello_frame->payload);
   if (!hello_ok) {
     stream->close();
+    connect_error = "server sent an invalid protocol handshake";
     return std::nullopt;
   }
 
@@ -648,18 +675,17 @@ std::optional<Client> Client::connect(std::string_view url,
                 client_nonce.size()),
           Bytes(reinterpret_cast<const std::uint8_t *>(client.binding_.data()),
                 client.binding_.size()));
-      auto signature = ed25519_sign(Bytes(key->seed.data(), key->seed.size()),
-                                    Bytes(reinterpret_cast<const std::uint8_t *>(
-                                              message.data()),
-                                          message.size()));
+      auto signature = ed25519_sign(
+          Bytes(key->seed.data(), key->seed.size()),
+          Bytes(reinterpret_cast<const std::uint8_t *>(message.data()),
+                message.size()));
       if (signature) {
         Auth auth;
         auth.public_key.assign(
             reinterpret_cast<const char *>(key->public_key.data()),
             key->public_key.size());
-        auth.signature.assign(
-            reinterpret_cast<const char *>(signature->data()),
-            signature->size());
+        auth.signature.assign(reinterpret_cast<const char *>(signature->data()),
+                              signature->size());
         const auto body = encode_auth(auth);
         if (wire::write_frame(client.stream_, wire::AUTH, 2, body)) {
           auto reply = wire::read_frame(client.stream_);
@@ -677,9 +703,14 @@ std::optional<Client> Client::connect(std::string_view url,
   }
 
   if (hello_ok->auth_required != 0 && !client.authed_) {
+    connect_error = selected_key.empty()
+                        ? "authentication required but no key is configured"
+                        : "authentication failed: the key is missing or not "
+                          "authorized";
     client.stream_.close();
     return std::nullopt;
   }
+  connect_error.clear();
   return client;
 }
 
@@ -750,8 +781,7 @@ bool Client::receive_stream(const fs::path &repo) {
     if (!record) {
       good = false;
     } else {
-      const Id computed =
-          object_id(record->kind, bytes_of(record->body));
+      const Id computed = object_id(record->kind, bytes_of(record->body));
       if (std::memcmp(computed.data(), record->id.data(), ID_LEN) != 0) {
         good = false;
       } else {

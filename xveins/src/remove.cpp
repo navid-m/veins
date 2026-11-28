@@ -102,7 +102,8 @@ std::optional<Id> filter_tree(Txn &tx, Store &store, const Id &tree_id,
     if (path_removed(full, removes))
       continue;
     if (entry.kind == KIND_SUBTREE && subtree_affected(full, removes)) {
-      auto child = filter_tree(tx, store, entry.target, full, removes, depth + 1);
+      auto child =
+          filter_tree(tx, store, entry.target, full, removes, depth + 1);
       if (child)
         entries.push_back(TreeEntry{entry.name, entry.kind, *child});
     } else {
@@ -147,7 +148,8 @@ void prune_empty_parents(const fs::path &root, std::string_view rel) {
   }
 }
 
-int delete_paths(const fs::path &root, const std::vector<std::string> &removes) {
+int delete_paths(const fs::path &root,
+                 const std::vector<std::string> &removes) {
   std::size_t failed = 0;
   for (const auto &rel : removes) {
     if (!delete_one(root, rel))
@@ -213,19 +215,22 @@ int run_removal(const fs::path &root, const std::vector<std::string> &operands,
     for (const auto &rel : removes) {
       if (!ignore_path_ignored(root, rel)) {
         warning_prefix();
-        std::cout << rel
-                  << " is not ignored and will be re-added on the next snapshot\n";
+        std::cout
+            << rel
+            << " is not ignored and will be re-added on the next snapshot\n";
       }
     }
   }
 
-  auto new_root = filter_tree(*tx, store, loaded->commit.root_tree, "", removes, 0);
+  auto new_root =
+      filter_tree(*tx, store, loaded->commit.root_tree, "", removes, 0);
   Id root_id{};
   if (new_root)
     root_id = *new_root;
   else
     root_id = empty_tree_id(*tx);
-  if (std::memcmp(root_id.data(), loaded->commit.root_tree.data(), ID_LEN) == 0) {
+  if (std::memcmp(root_id.data(), loaded->commit.root_tree.data(), ID_LEN) ==
+      0) {
     error_prefix();
     std::cout << "no tracked paths to remove\n";
     return 1;

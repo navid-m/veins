@@ -32,8 +32,8 @@ bool valid_bookmark_name(std::string_view name) {
     const auto c = static_cast<unsigned char>(raw);
     if (c == 0 || c == ' ' || c < 32 || c == 127)
       return false;
-    if (c == '~' || c == '^' || c == ':' || c == '?' || c == '*' ||
-        c == '[' || c == '\\')
+    if (c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' ||
+        c == '\\')
       return false;
   }
   if (bmk_contains(name, "..") || bmk_contains(name, "@{") ||
@@ -151,8 +151,8 @@ int bmk_set(const std::vector<std::string> &args, std::size_t start) {
   if (!changed) {
     (void)set_current_bookmark(*root, name);
     info_prefix();
-    std::cout << "bookmark " << name << " is already at " << short_commit(*target)
-              << "\n";
+    std::cout << "bookmark " << name << " is already at "
+              << short_commit(*target) << "\n";
     return 0;
   }
 
@@ -212,8 +212,7 @@ int bmk_delete(const std::vector<std::string> &args, std::size_t start) {
     return 1;
   }
   auto &bookmarks = tx->view().bookmarks;
-  bookmarks.erase(bookmarks.begin() +
-                  static_cast<std::ptrdiff_t>(*existing));
+  bookmarks.erase(bookmarks.begin() + static_cast<std::ptrdiff_t>(*existing));
   rebuild_heads(tx->view());
   const auto status = tx->finish("bookmark delete " + name);
   if (!status)
@@ -327,7 +326,8 @@ void bmk_usage() {
   std::cout << "manage named, movable pointers to commits (branches)\n";
   std::cout << "\n";
   std::cout << "subcommands:\n";
-  std::cout << "  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n";
+  std::cout
+      << "  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n";
   std::cout << "  mv <name> [-rev <rev>]    alias of set\n";
   std::cout << "  ls [-no-col-titles]       list bookmarks\n";
   std::cout << "  rm <name>                 delete a bookmark\n";

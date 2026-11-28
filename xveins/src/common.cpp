@@ -1449,12 +1449,10 @@ static bool update_user_config(std::string_view key,
       continue;
     }
     const std::string_view k = trim_view(t.substr(0, eq));
-    const bool remove_name =
-        (in_user && want_name && k == "name") ||
-        (!in_user && want_name && k == "user.name");
-    const bool remove_email =
-        (in_user && want_email && k == "email") ||
-        (!in_user && want_email && k == "user.email");
+    const bool remove_name = (in_user && want_name && k == "name") ||
+                             (!in_user && want_name && k == "user.name");
+    const bool remove_email = (in_user && want_email && k == "email") ||
+                              (!in_user && want_email && k == "user.email");
     if (!remove_name && !remove_email)
       out.push_back(line);
   }

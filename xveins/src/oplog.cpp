@@ -39,13 +39,13 @@ std::vector<OpRec> collect_operations(Store &store,
 }
 
 void sort_operations(std::vector<OpRec> &recs) {
-  std::stable_sort(recs.begin(), recs.end(), [](const OpRec &a, const OpRec &b) {
-    return a.op.end.ms > b.op.end.ms;
-  });
+  std::stable_sort(
+      recs.begin(), recs.end(),
+      [](const OpRec &a, const OpRec &b) { return a.op.end.ms > b.op.end.ms; });
 }
 
-std::optional<std::size_t> resolve_operation(
-    const std::vector<OpRec> &recs, std::string_view text) {
+std::optional<std::size_t> resolve_operation(const std::vector<OpRec> &recs,
+                                             std::string_view text) {
   std::optional<std::size_t> found;
   std::size_t count = 0;
   for (std::size_t i = 0; i < recs.size(); ++i) {
@@ -99,8 +99,7 @@ int op_log(const std::vector<std::string> &) {
   sort_operations(recs);
   for (const auto &rec : recs) {
     const std::string marker = contains_id(heads, rec.id) ? "@" : " ";
-    const std::string stamp =
-        format_utc(rec.op.end.ms / 1000);
+    const std::string stamp = format_utc(rec.op.end.ms / 1000);
     std::cout << marker << " " << hex_encode(rec.id).substr(0, 12) << " "
               << stamp << " " << rec.op.description << "\n";
   }

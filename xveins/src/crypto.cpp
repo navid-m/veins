@@ -71,9 +71,8 @@ bool ed25519_verify(const PublicKey &public_key, Bytes message,
                     Bytes signature) {
   if (signature.size() != 64)
     return false;
-  EVP_PKEY *pkey =
-      EVP_PKEY_new_raw_public_key(EVP_PKEY_ED25519, nullptr,
-                                  public_key.data(), public_key.size());
+  EVP_PKEY *pkey = EVP_PKEY_new_raw_public_key(
+      EVP_PKEY_ED25519, nullptr, public_key.data(), public_key.size());
   if (!pkey)
     return false;
   EVP_MD_CTX *ctx = EVP_MD_CTX_new();
@@ -83,8 +82,8 @@ bool ed25519_verify(const PublicKey &public_key, Bytes message,
   }
   bool ok = false;
   if (EVP_DigestVerifyInit(ctx, nullptr, nullptr, nullptr, pkey) == 1 &&
-      EVP_DigestVerify(ctx, signature.data(), signature.size(),
-                       message.data(), message.size()) == 1) {
+      EVP_DigestVerify(ctx, signature.data(), signature.size(), message.data(),
+                       message.size()) == 1) {
     ok = true;
   }
   EVP_MD_CTX_free(ctx);
@@ -95,8 +94,7 @@ bool ed25519_verify(const PublicKey &public_key, Bytes message,
 FingerprintBytes key_fingerprint_bytes(const PublicKey &public_key) {
   blake3_hasher hasher;
   blake3_hasher_init(&hasher);
-  blake3_hasher_update(&hasher, FINGERPRINT_DOMAIN,
-                       sizeof(FINGERPRINT_DOMAIN));
+  blake3_hasher_update(&hasher, FINGERPRINT_DOMAIN, sizeof(FINGERPRINT_DOMAIN));
   blake3_hasher_update(&hasher, public_key.data(), public_key.size());
   std::array<std::uint8_t, 32> digest{};
   blake3_hasher_finalize(&hasher, digest.data(), digest.size());

@@ -33,8 +33,8 @@ bool valid_tag_name(std::string_view name) {
     const auto c = static_cast<unsigned char>(raw);
     if (c == 0 || c == ' ' || c < 32 || c == 127)
       return false;
-    if (c == '~' || c == '^' || c == ':' || c == '?' || c == '*' ||
-        c == '[' || c == '\\')
+    if (c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' ||
+        c == '\\')
       return false;
   }
   if (tag_contains(name, "..") || tag_contains(name, "@{") ||
@@ -386,7 +386,8 @@ void tag_usage() {
   std::cout << "manage named pointers to commits (tags)\n";
   std::cout << "\n";
   std::cout << "subcommands:\n";
-  std::cout << "  set <name> [-rev <rev>]   create or move a tag (default: @)\n";
+  std::cout
+      << "  set <name> [-rev <rev>]   create or move a tag (default: @)\n";
   std::cout << "  ls [-no-col-titles]       list tags\n";
   std::cout << "  rm <name>                 delete a tag\n";
   std::cout << "  latest                    print the latest tag name\n";

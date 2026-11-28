@@ -23,13 +23,22 @@ namespace vn {
 namespace {
 
 bool starts_with(std::string_view text, std::string_view prefix) {
-  return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
+  return text.size() >= prefix.size() &&
+         text.substr(0, prefix.size()) == prefix;
 }
 
-bool is_flag(std::string_view arg) { return !arg.empty() && arg.front() == '-'; }
+bool is_flag(std::string_view arg) {
+  return !arg.empty() && arg.front() == '-';
+}
 
 std::string arg_at(const std::vector<std::string> &args, std::size_t index) {
   return index < args.size() ? args[index] : std::string();
+}
+
+void report_connect_failure(std::string_view fallback) {
+  error_prefix();
+  const std::string &detail = proto::Client::last_connect_error();
+  std::cout << (detail.empty() ? std::string(fallback) : detail) << "\n";
 }
 
 std::string trim_text(std::string_view text) {
@@ -367,10 +376,12 @@ void print_key(const auth::Key &key) {
 
 void auth_usage() {
   std::cout << "usage: vn auth <use|list|remove> ...\n";
-  std::cout << "  vn auth use <key> [<host|url>]   set the default or host key\n";
+  std::cout
+      << "  vn auth use <key> [<host|url>]   set the default or host key\n";
   std::cout << "  vn auth list                     show stored key mappings\n";
-  std::cout << "  vn auth remove [<host|url>]      remove a mapping (default if "
-               "omitted)\n";
+  std::cout
+      << "  vn auth remove [<host|url>]      remove a mapping (default if "
+         "omitted)\n";
 }
 
 std::optional<PublicKey> read_public_key(std::string_view arg) {
@@ -379,9 +390,8 @@ std::optional<PublicKey> read_public_key(std::string_view arg) {
   auto data = read_file_opt(path_from_bytes(arg));
   if (!data)
     return std::nullopt;
-  const std::string text = trim_text(
-      std::string_view(reinterpret_cast<const char *>(data->data()),
-                       data->size()));
+  const std::string text = trim_text(std::string_view(
+      reinterpret_cast<const char *>(data->data()), data->size()));
   return parse_public_key(text);
 }
 
@@ -578,8 +588,7 @@ int clone_run(const std::vector<std::string> &args) {
   const std::string repo_name = proto::url_repo_name(url);
   auto client = proto::Client::connect(url, key_name, repo_name, tls_pin);
   if (!client) {
-    error_prefix();
-    std::cout << "cannot connect or authenticate\n";
+    report_connect_failure("cannot connect or authenticate");
     return 1;
   }
   std::vector<proto::RefInfo> refs;
@@ -710,14 +719,14 @@ int fetch_run(const std::vector<std::string> &args) {
   std::string pin;
   if (!explicit_pin.empty()) {
     pin = explicit_pin;
-  } else if (auto configured = config_value(root, remote_key(remote_name, "tls-pin"))) {
+  } else if (auto configured =
+                 config_value(root, remote_key(remote_name, "tls-pin"))) {
     pin = *configured;
   }
   const std::string repo_name = proto::url_repo_name(*url);
   auto client = proto::Client::connect(*url, key, repo_name, pin);
   if (!client) {
-    error_prefix();
-    std::cout << "cannot connect or authenticate\n";
+    report_connect_failure("cannot connect or authenticate");
     return 1;
   }
   std::vector<proto::RefInfo> refs;
@@ -832,7 +841,8 @@ int push_run(const std::vector<std::string> &args) {
   std::string pin;
   if (!explicit_pin.empty()) {
     pin = explicit_pin;
-  } else if (auto configured = config_value(root, remote_key(remote_name, "tls-pin"))) {
+  } else if (auto configured =
+                 config_value(root, remote_key(remote_name, "tls-pin"))) {
     pin = *configured;
   }
 
@@ -857,8 +867,7 @@ int push_run(const std::vector<std::string> &args) {
   const std::string repo_name = proto::url_repo_name(*url);
   auto client = proto::Client::connect(*url, key, repo_name, pin);
   if (!client) {
-    error_prefix();
-    std::cout << "cannot connect or authenticate\n";
+    report_connect_failure("cannot connect or authenticate");
     return 1;
   }
   std::vector<proto::RefInfo> refs;
@@ -975,8 +984,7 @@ int key_run(const std::vector<std::string> &args) {
   const std::string sub = arg_at(args, 2);
   if (sub.empty()) {
     error_prefix();
-    std::cout
-        << "expected key subcommand (generate, list, show, import)\n";
+    std::cout << "expected key subcommand (generate, list, show, import)\n";
     return 1;
   }
   if (sub == "generate") {
@@ -1046,8 +1054,7 @@ int auth_run(const std::vector<std::string> &args) {
     }
     if (!auth::load_key(name)) {
       error_prefix();
-      std::cout << "key not found or has unsafe permissions: " << name
-                << "\n";
+      std::cout << "key not found or has unsafe permissions: " << name << "\n";
       return 1;
     }
     const std::string target = auth::normalize_target(arg_at(args, 4));
@@ -1248,8 +1255,7 @@ int whoami_run(const std::vector<std::string> &args) {
   }
   auto client = proto::Client::connect(url, key, repo_name, pin);
   if (!client) {
-    error_prefix();
-    std::cout << "cannot authenticate\n";
+    report_connect_failure("cannot authenticate");
     return 1;
   }
   std::uint8_t role = 0;
@@ -1282,8 +1288,10 @@ bool net_help(std::string_view command) {
     std::cout << "  remove <name>             remove a remote\n\n";
     std::cout << "an empty -key: or -pin: value clears that setting\n\n";
     std::cout << "examples:\n";
-    std::cout << "  vn remote add origin veins://127.0.0.1:7419/navid-m/veins2\n";
-    std::cout << "  vn remote set-url origin veins://example/repo -key:my-key\n";
+    std::cout
+        << "  vn remote add origin veins://127.0.0.1:7419/navid-m/veins2\n";
+    std::cout
+        << "  vn remote set-url origin veins://example/repo -key:my-key\n";
     return true;
   }
   if (command == "clone") {
@@ -1302,7 +1310,8 @@ bool net_help(std::string_view command) {
     return true;
   }
   if (command == "push") {
-    std::cout << "usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]\n\n";
+    std::cout
+        << "usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]\n\n";
     std::cout << "push a bookmark to a configured native remote\n\n";
     std::cout << "without <bookmark>, the current bookmark is pushed\n";
     std::cout << "auth falls back to remote.<name>.key, then 'vn auth use'\n";
@@ -1312,7 +1321,8 @@ bool net_help(std::string_view command) {
     std::cout << "usage: vn serve -stdio <repo> [-quota <bytes>]\n";
     std::cout << "       vn serve -listen <addr:port> -root <dir> -tls-cert "
                  "<file> -tls-key <file> [-quota <bytes>]\n\n";
-    std::cout << "run the native server over standard input/output or TLS 1.3\n";
+    std::cout
+        << "run the native server over standard input/output or TLS 1.3\n";
     std::cout << "-quota limits stored pack and index bytes per top-level "
                  "namespace\n";
     return true;
@@ -1327,7 +1337,8 @@ bool net_help(std::string_view command) {
     std::cout << "remember which key clone/fetch/push should use\n\n";
     std::cout << "  vn auth use <key> [<host|url>]   set the default or host "
                  "key\n";
-    std::cout << "  vn auth list                     show stored key mappings\n";
+    std::cout
+        << "  vn auth list                     show stored key mappings\n";
     std::cout << "  vn auth remove [<host|url>]      remove a mapping\n";
     return true;
   }

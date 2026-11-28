@@ -203,8 +203,14 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
             c = x
         }
         none => {
+            val detail: bytes.Bytes = client.last_connect_error()
             cmsg.error_prefix()
-            stdio.eprint("cannot connect or authenticate\n", {})
+            if detail.len > 0 {
+                stdio.eprint("{s}\n", {str.view(detail.ptr, detail.len as i64)})
+            } else {
+                stdio.eprint("cannot connect or authenticate\n", {})
+            }
+            bytes.free_owned(detail)
             transfer.free_id_bytes(commits)
             transfer.free_id_bytes(objects)
             layout.free_repo(repo)

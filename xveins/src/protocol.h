@@ -79,14 +79,16 @@ std::vector<std::uint8_t> encode_negotiate(const std::vector<Id> &wants,
                                            const std::vector<Id> &haves);
 std::optional<Negotiate> decode_negotiate(Bytes data);
 
-std::vector<std::uint8_t> encode_negotiate_ok(const std::vector<std::uint8_t> &known,
-                                              std::uint8_t enough);
+std::vector<std::uint8_t>
+encode_negotiate_ok(const std::vector<std::uint8_t> &known,
+                    std::uint8_t enough);
 std::optional<std::vector<std::uint8_t>> decode_negotiate_ok(Bytes data);
 
 std::vector<std::uint8_t> encode_bitmap(const std::vector<std::uint8_t> &bits);
 std::optional<std::vector<std::uint8_t>> decode_bitmap(Bytes data);
 
-std::vector<std::uint8_t> encode_update_refs(const std::vector<UpdateRef> &updates);
+std::vector<std::uint8_t>
+encode_update_refs(const std::vector<UpdateRef> &updates);
 std::optional<std::vector<UpdateRef>> decode_update_refs(Bytes data);
 
 // The bytes signed in AUTH.
@@ -128,6 +130,7 @@ public:
                                        std::string_view key_name,
                                        std::string_view repo_name,
                                        std::string_view tls_pin = {});
+  static const std::string &last_connect_error();
 
   bool list_refs(std::vector<RefInfo> &refs);
   bool negotiate(const std::vector<Id> &wants, const std::vector<Id> &haves);

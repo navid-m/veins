@@ -2,11 +2,11 @@ Generated 2026-11-27 by `bench/core_bench.py`.
 
 ### Environment
 
-| Implementation | Binary |
-|:---|:---|
-| Rust | `veins-rust v0.1.0 (veins-store 1)` |
-| C++ | `veins v0.0.1 (veins-store 1)` |
-| Spectre | `veins v0.0.1 (veins-store 1)` |
+| Implementation | Binary                              |
+| :------------- | :---------------------------------- |
+| Rust           | `veins-rust v0.1.0 (veins-store 1)` |
+| C++            | `veins v0.0.1 (veins-store 1)`      |
+| Spectre        | `veins v0.0.1 (veins-store 1)`      |
 
 ```
 host:        Darwin arm64
@@ -32,11 +32,11 @@ The subset does not implement merge/conflict objects, rebase/undo, the git bridg
 
 ### Summary
 
-| Metric | Rust | C++ | Spectre | C++ / Rust | Spectre / Rust |
-|:---|---:|---:|---:|---:|---:|
-| Commit total [s] | 0.252 (0.250-0.262) | 0.280 (0.279-0.291) | 0.310 (0.309-0.330) | 1.11x | 1.23x |
-| Checkout total [s] | 0.162 (0.161-0.165) | 0.175 (0.172-0.179) | 0.181 (0.179-0.196) | 1.08x | 1.12x |
-| Store size [MiB] | 8.28 (8.28-8.37) | 8.28 (8.28-8.37) | 10.60 (10.60-10.69) | 1.00x | 1.28x |
+| Metric             |                Rust |                 C++ |             Spectre | C++ / Rust | Spectre / Rust |
+| :----------------- | ------------------: | ------------------: | ------------------: | ---------: | -------------: |
+| Commit total [s]   | 0.252 (0.250-0.262) | 0.280 (0.279-0.291) | 0.310 (0.309-0.330) |      1.11x |          1.23x |
+| Checkout total [s] | 0.162 (0.161-0.165) | 0.175 (0.172-0.179) | 0.181 (0.179-0.196) |      1.08x |          1.12x |
+| Store size [MiB]   |    8.28 (8.28-8.37) |    8.28 (8.28-8.37) | 10.60 (10.60-10.69) |      1.00x |          1.28x |
 
 Each cell is the median with the observed min-max range in parentheses.
 A ratio above 1 means the other implementation took longer or used more space than Rust.
@@ -44,12 +44,12 @@ A ratio above 1 means the other implementation took longer or used more space th
 ### Repeats
 
 | Repeat | Rust commit [s] | C++ commit [s] | Spectre commit [s] | Rust checkout [s] | C++ checkout [s] | Spectre checkout [s] |
-|:---|---:|---:|---:|---:|---:|---:|
-| 1 | 0.262 | 0.291 | 0.330 | 0.165 | 0.172 | 0.195 |
-| 2 | 0.250 | 0.280 | 0.310 | 0.162 | 0.172 | 0.196 |
-| 3 | 0.252 | 0.281 | 0.309 | 0.161 | 0.179 | 0.179 |
-| 4 | 0.252 | 0.279 | 0.309 | 0.162 | 0.175 | 0.179 |
-| 5 | 0.257 | 0.280 | 0.311 | 0.165 | 0.177 | 0.181 |
+| :----- | --------------: | -------------: | -----------------: | ----------------: | ---------------: | -------------------: |
+| 1      |           0.262 |          0.291 |              0.330 |             0.165 |            0.172 |                0.195 |
+| 2      |           0.250 |          0.280 |              0.310 |             0.162 |            0.172 |                0.196 |
+| 3      |           0.252 |          0.281 |              0.309 |             0.161 |            0.179 |                0.179 |
+| 4      |           0.252 |          0.279 |              0.309 |             0.162 |            0.175 |                0.179 |
+| 5      |           0.257 |          0.280 |              0.311 |             0.165 |            0.177 |                0.181 |
 
 ### Notes
 

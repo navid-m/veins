@@ -35,6 +35,29 @@ pub type WhoAmI = {
     fingerprint: mut bytes.Bytes
 }
 
+val connect_error: mut bytes.Bytes = @zeroed
+
+fn set_connect_error(text: ref u8) void = trust {
+    if connect_error.ptr != none {
+        bytes.free_ptr(connect_error.ptr)
+    }
+    connect_error = bytes.Bytes.dup(bytes.from_cstr(text))
+}
+
+fn clear_connect_error() void = trust {
+    if connect_error.ptr != none {
+        bytes.free_ptr(connect_error.ptr)
+    }
+    connect_error = bytes.empty()
+}
+
+pub fn last_connect_error() bytes.Bytes = trust {
+    if connect_error.ptr == none {
+        return bytes.empty()
+    }
+    return bytes.Bytes.dup(connect_error)
+}
+
 type Url = {
     tls: mut bool
     host: mut bytes.Bytes
@@ -194,6 +217,9 @@ fn connect_stream(u: Url, tls_pin: bytes.Bytes) option[stream.Stream] = trust {
         free_parts(parts)
         val res = stream.spawn(cmd)
         bytes.free_owned(cmd)
+        if res is none {
+            set_connect_error(c"cannot start the SSH transport")
+        }
         return res
     }
     if u.tls {
@@ -201,6 +227,7 @@ fn connect_stream(u: Url, tls_pin: bytes.Bytes) option[stream.Stream] = trust {
         val fd: i32 = tls.tcp_connect(host_z2, u.port)
         if fd < 0 {
             @free(host_z2 as ref void)
+            set_connect_error(c"cannot connect: host refused the connection or is unreachable")
             return none
         }
         val ctx: mut ref void = tls.client_ctx()
@@ -210,6 +237,7 @@ fn connect_stream(u: Url, tls_pin: bytes.Bytes) option[stream.Stream] = trust {
         if ctx == none {
             @free(host_z2 as ref void)
             native_close(fd)
+            set_connect_error(c"cannot initialize TLS")
             return none
         }
         val ssl: ref void = tls.connect(ctx, fd, host_z2)
@@ -217,6 +245,7 @@ fn connect_stream(u: Url, tls_pin: bytes.Bytes) option[stream.Stream] = trust {
         @free(host_z2 as ref void)
         if ssl == none {
             native_close(fd)
+            set_connect_error(c"TLS handshake failed")
             return none
         }
         return some stream.tls_stream(fd, ssl)
@@ -231,6 +260,9 @@ fn connect_stream(u: Url, tls_pin: bytes.Bytes) option[stream.Stream] = trust {
     free_parts(parts2)
     val res2 = stream.spawn(cmd2)
     bytes.free_owned(cmd2)
+    if res2 is none {
+        set_connect_error(c"cannot start the local vn server")
+    }
     return res2
 }
 
@@ -268,6 +300,7 @@ pub fn connect_pinned(
     repo_name: bytes.Bytes,
     tls_pin: bytes.Bytes
 ) option[Client] = trust {
+    clear_connect_error()
     val u_opt = parse_url(url)
     val u: mut Url = Url{
         tls: false,
@@ -281,6 +314,7 @@ pub fn connect_pinned(
             u = v
         }
         none => {
+            set_connect_error(c"invalid remote URL")
             return none
         }
     }
@@ -320,6 +354,7 @@ pub fn connect_pinned(
                 if binding.ptr != none {
                     @free(binding.ptr as ref void)
                 }
+                set_connect_error(c"TLS certificate pin mismatch")
                 return none
             }
         }
@@ -348,6 +383,7 @@ pub fn connect_pinned(
         if binding.ptr != none {
             bytes.free_owned(binding)
         }
+        set_connect_error(c"connection closed during the protocol handshake")
         return none
     }
     val f_opt = wire.read_frame(st)
@@ -367,6 +403,7 @@ pub fn connect_pinned(
             if binding.ptr != none {
                 bytes.free_owned(binding)
             }
+            set_connect_error(c"server closed the connection during the protocol handshake")
             return none
         }
     }
@@ -377,6 +414,7 @@ pub fn connect_pinned(
         if binding.ptr != none {
             bytes.free_owned(binding)
         }
+        set_connect_error(c"server rejected the protocol handshake")
         return none
     }
     val hd = msg.decode_hello_ok(f.payload)
@@ -402,6 +440,7 @@ pub fn connect_pinned(
         if binding.ptr != none {
             bytes.free_owned(binding)
         }
+        set_connect_error(c"server sent an invalid protocol handshake")
         return none
     }
     val key_sel: mut bytes.Bytes = key_name
@@ -462,9 +501,15 @@ pub fn connect_pinned(
     msg.free_hello_ok(hok)
     bytes.free_owned(client_nonce)
     if auth_req && !c.authed {
+        if key_sel.len == 0 {
+            set_connect_error(c"authentication required but no key is configured")
+        } else {
+            set_connect_error(c"authentication failed: the key is missing or not authorized")
+        }
         free_client(c)
         return none
     }
+    clear_connect_error()
     return some c
 }
 

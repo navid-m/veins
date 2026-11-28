@@ -166,9 +166,8 @@ std::optional<IncomingRecord> parse_record(Bytes data) {
     return record;
   }
   record.body.resize(static_cast<std::size_t>(*raw_len));
-  const std::size_t result =
-      ZSTD_decompress(record.body.data(), record.body.size(), stored->data(),
-                      stored->size());
+  const std::size_t result = ZSTD_decompress(
+      record.body.data(), record.body.size(), stored->data(), stored->size());
   if (ZSTD_isError(result) || result != record.body.size())
     return std::nullopt;
   return record;

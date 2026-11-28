@@ -131,18 +131,15 @@ bool write_ref(const fs::path &git_dir, std::string_view name, const Oid &oid);
 std::string remote_key(std::string_view remote, std::string_view field);
 std::vector<std::string> list_remotes(const fs::path &root);
 
-std::optional<Id> import_tree(Writer &writer, Repo &repo, IdMap &trees,
-                              IdMap &blobs, const Oid &oid,
-                              std::vector<std::pair<Id, std::vector<std::uint8_t>>>
-                                  &raw_saves,
-                              std::size_t &new_trees, std::size_t &new_blobs,
-                              std::size_t depth = 0);
+std::optional<Id> import_tree(
+    Writer &writer, Repo &repo, IdMap &trees, IdMap &blobs, const Oid &oid,
+    std::vector<std::pair<Id, std::vector<std::uint8_t>>> &raw_saves,
+    std::size_t &new_trees, std::size_t &new_blobs, std::size_t depth = 0);
 
-bool export_tree(const fs::path &root, Store &store, IdMap &trees,
-                 IdMap &blobs, const Id &id, Oid &out, std::size_t depth = 0);
+bool export_tree(const fs::path &root, Store &store, IdMap &trees, IdMap &blobs,
+                 const Id &id, Oid &out, std::size_t depth = 0);
 bool export_commit(const fs::path &root, Store &store, IdMap &commits,
-                   IdMap &trees, IdMap &blobs,
-                   const std::vector<Id> &native, const Id &id, Oid &out,
-                   std::size_t depth = 0);
+                   IdMap &trees, IdMap &blobs, const std::vector<Id> &native,
+                   const Id &id, Oid &out, std::size_t depth = 0);
 
 } // namespace vn::git

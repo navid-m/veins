@@ -580,8 +580,7 @@ int run_log(const std::vector<std::string> &args) {
   bool end_flags = false;
   std::optional<std::size_t> limit;
   bool first = false;
-  auto parse_count = [](std::string_view text,
-                        std::size_t &out) -> bool {
+  auto parse_count = [](std::string_view text, std::size_t &out) -> bool {
     if (text.empty())
       return false;
     std::size_t value = 0;
@@ -2044,8 +2043,10 @@ void show_log() {
   std::cout << "show commit history, newest first\n\n";
   std::cout << "options:\n";
   std::cout << "  -rev <revset>             show only the given revision set\n";
-  std::cout << "  -lN, -l <N>               show the last N commits (newest N)\n";
-  std::cout << "  -fN, -f <N>               show the first N commits (oldest N)\n";
+  std::cout
+      << "  -lN, -l <N>               show the last N commits (newest N)\n";
+  std::cout
+      << "  -fN, -f <N>               show the first N commits (oldest N)\n";
   std::cout << "  -no-col-titles            omit column titles\n";
 }
 
@@ -2143,7 +2144,8 @@ void show_bmk() {
   std::cout << "usage: vn bmk <set|mv|ls|rm> ...\n\n";
   std::cout << "manage named, movable pointers to commits (branches)\n\n";
   std::cout << "subcommands:\n";
-  std::cout << "  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n";
+  std::cout
+      << "  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n";
   std::cout << "  mv <name> [-rev <rev>]    alias of set\n";
   std::cout << "  ls [-no-col-titles]       list bookmarks\n";
   std::cout << "  rm <name>                 delete a bookmark\n\n";
@@ -2157,7 +2159,8 @@ void show_tag() {
   std::cout << "usage: vn tag <set|ls|rm|latest> ...\n\n";
   std::cout << "manage named pointers to commits (tags)\n\n";
   std::cout << "subcommands:\n";
-  std::cout << "  set <name> [-rev <rev>]   create or move a tag (default: @)\n";
+  std::cout
+      << "  set <name> [-rev <rev>]   create or move a tag (default: @)\n";
   std::cout << "  ls [-no-col-titles]       list tags\n";
   std::cout << "  rm <name>                 delete a tag\n";
   std::cout << "  latest                    print the latest tag name\n\n";
@@ -2181,14 +2184,15 @@ void show_cfg() {
 void show_rm() {
   std::cout << "usage: vn rm [-delete] <path>...\n\n";
   std::cout << "remove paths from the working-copy tree\n\n";
-  std::cout
-      << "files stay on disk by default. Arguments may be paths or globs and are\n";
-  std::cout
-      << "resolved relative to the current directory. Supported wildcards are\n";
-  std::cout << "'*', '?', and '**'; '*' and '?' do not cross directory separators.\n\n";
+  std::cout << "files stay on disk by default. Arguments may be paths or globs "
+               "and are\n";
+  std::cout << "resolved relative to the current directory. Supported "
+               "wildcards are\n";
+  std::cout << "'*', '?', and '**'; '*' and '?' do not cross directory "
+               "separators.\n\n";
   std::cout << "options:\n";
-  std::cout
-      << "  -delete                   delete matching files from disk after untracking\n";
+  std::cout << "  -delete                   delete matching files from disk "
+               "after untracking\n";
 }
 
 void show_mv() {
@@ -2200,10 +2204,10 @@ void show_mv() {
 void show_ex() {
   std::cout << "usage: vn ex <pattern>...\n\n";
   std::cout << "append ignore patterns to the repository root .vnexclude\n\n";
-  std::cout
-      << "patterns use gitignore syntax and are resolved relative to the current\n";
-  std::cout
-      << "directory. Quote wildcard patterns so the shell does not expand them:\n";
+  std::cout << "patterns use gitignore syntax and are resolved relative to the "
+               "current\n";
+  std::cout << "directory. Quote wildcard patterns so the shell does not "
+               "expand them:\n";
   std::cout << "  vn ex '*.dSYM'\n";
 }
 
@@ -2220,16 +2224,16 @@ void show_op() {
 
 void show_merge() {
   std::cout << "usage: vn merge <rev>...\n\n";
-  std::cout
-      << "create a merge commit from the working-copy commit and the revisions\n";
+  std::cout << "create a merge commit from the working-copy commit and the "
+               "revisions\n";
   std::cout
       << "the merge never fails; conflicts are stored as conflict values\n";
 }
 
 void show_rebase() {
   std::cout << "usage: vn rebase -s <rev> -d <rev>\n\n";
-  std::cout
-      << "rewrite the source change and its descendants onto the destination\n\n";
+  std::cout << "rewrite the source change and its descendants onto the "
+               "destination\n\n";
   std::cout << "options:\n";
   std::cout << "  -s, -source <rev>         first change to rewrite\n";
   std::cout << "  -d, -destination <rev>    new parent\n";
@@ -2237,8 +2241,8 @@ void show_rebase() {
 
 void show_xs() {
   std::cout << "usage: vn xs [-porcelain]\n\n";
-  std::cout
-      << "list conflicted paths and, for text conflicts, conflicting line ranges\n\n";
+  std::cout << "list conflicted paths and, for text conflicts, conflicting "
+               "line ranges\n\n";
   std::cout << "porcelain columns (tab-separated):\n";
   std::cout << "  path, kind, base-ranges, ours-ranges, theirs-ranges\n";
 }
@@ -2247,10 +2251,10 @@ void show_resolve() {
   std::cout
       << "usage: vn resolve [-take ours|theirs|base] [-tool <cmd>] <path>...\n";
   std::cout << "       vn resolve -list\n\n";
-  std::cout
-      << "resolve conflicted paths. Without -take, the current file content is\n";
-  std::cout
-      << "recorded as the resolution. -tool substitutes $BASE, $OURS, $THEIRS,\n";
+  std::cout << "resolve conflicted paths. Without -take, the current file "
+               "content is\n";
+  std::cout << "recorded as the resolution. -tool substitutes $BASE, $OURS, "
+               "$THEIRS,\n";
   std::cout << "and $OUTPUT in the command.\n";
 }
 
@@ -2258,10 +2262,14 @@ void show_git() {
   std::cout << "usage: vn git <subcommand> [arguments]\n\n";
   std::cout << "git bridge commands:\n";
   std::cout << "  import [-source:<gitdir>] [path]\n";
-  std::cout << "                            import reachable git commits and refs\n";
-  std::cout << "  export [path]             export commits into the git mirror\n";
-  std::cout << "  materialize [path]        replace lazy git blobs with stored blobs\n";
-  std::cout << "  fetch [<remote>] [path]   git fetch into the mirror, then import\n";
+  std::cout
+      << "                            import reachable git commits and refs\n";
+  std::cout
+      << "  export [path]             export commits into the git mirror\n";
+  std::cout << "  materialize [path]        replace lazy git blobs with stored "
+               "blobs\n";
+  std::cout
+      << "  fetch [<remote>] [path]   git fetch into the mirror, then import\n";
   std::cout << "  push [<remote>] <bookmark> [path]\n";
   std::cout << "                            export and git push a bookmark\n";
   std::cout << "  remote <add|list|remove>  manage git remotes\n\n";
@@ -2275,13 +2283,15 @@ void show_git_import() {
   std::cout << "arguments:\n";
   std::cout << "  [path]                    veins repository (default: .)\n\n";
   std::cout << "options:\n";
-  std::cout << "  -source:<gitdir>          source git root to mirror (a directory "
-               "containing .git)\n";
+  std::cout
+      << "  -source:<gitdir>          source git root to mirror (a directory "
+         "containing .git)\n";
 }
 
 void show_git_export() {
   std::cout << "usage: vn git export [path]\n\n";
-  std::cout << "export commits reachable from bookmarks and tags into .veins/git\n";
+  std::cout
+      << "export commits reachable from bookmarks and tags into .veins/git\n";
 }
 
 void show_git_materialize() {

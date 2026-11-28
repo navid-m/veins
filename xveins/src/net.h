@@ -37,8 +37,7 @@ public:
   static Stream tls_stream(Socket fd, void *ssl);
   static std::optional<Stream> spawn_argv(const std::vector<std::string> &argv);
 
-  friend std::optional<Stream>
-  spawn_argv(const std::vector<std::string> &argv);
+  friend std::optional<Stream> spawn_argv(const std::vector<std::string> &argv);
 
   [[nodiscard]] Kind kind() const { return kind_; }
   [[nodiscard]] void *ssl() const { return ssl_; }

@@ -106,7 +106,13 @@ pub fn run(args: list[ref u8], start: usize) i32 = trust {
         bytes.free_ptr(v.fingerprint.ptr)
         return 0
     }
+    val detail: bytes.Bytes = client.last_connect_error()
     cmsg.error_prefix()
-    stdio.eprint("cannot authenticate\n", {})
+    if detail.len > 0 {
+        stdio.eprint("{s}\n", {str.view(detail.ptr, detail.len as i64)})
+    } else {
+        stdio.eprint("cannot authenticate\n", {})
+    }
+    bytes.free_owned(detail)
     return 1
 }

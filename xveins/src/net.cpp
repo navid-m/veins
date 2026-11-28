@@ -12,10 +12,10 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <io.h>
+#include <windows.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <windows.h>
-#include <io.h>
 #endif
 
 #include <openssl/err.h>
@@ -55,8 +55,8 @@ void ensure_winsock() {
 std::wstring widen_utf8(std::string_view text) {
   if (text.empty())
     return {};
-  const int len = MultiByteToWideChar(CP_UTF8, 0, text.data(),
-                                      static_cast<int>(text.size()), nullptr, 0);
+  const int len = MultiByteToWideChar(
+      CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
   std::wstring out(static_cast<std::size_t>(len), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()),
                       out.data(), len);
@@ -91,8 +91,7 @@ std::wstring quote_windows_arg(std::wstring_view arg) {
   return out;
 }
 
-std::wstring build_windows_command_line(
-    const std::vector<std::string> &argv) {
+std::wstring build_windows_command_line(const std::vector<std::string> &argv) {
   std::wstring out;
   for (std::size_t i = 0; i < argv.size(); ++i) {
     if (i != 0)
@@ -154,10 +153,8 @@ Stream Stream::stdio_stream() {
   Stream stream;
   stream.kind_ = Kind::Stdio;
 #if defined(_WIN32)
-  stream.fd_in_ =
-      reinterpret_cast<Socket>(GetStdHandle(STD_INPUT_HANDLE));
-  stream.fd_out_ =
-      reinterpret_cast<Socket>(GetStdHandle(STD_OUTPUT_HANDLE));
+  stream.fd_in_ = reinterpret_cast<Socket>(GetStdHandle(STD_INPUT_HANDLE));
+  stream.fd_out_ = reinterpret_cast<Socket>(GetStdHandle(STD_OUTPUT_HANDLE));
 #else
   stream.fd_in_ = 0;
   stream.fd_out_ = 1;
@@ -212,8 +209,7 @@ std::int64_t Stream::read(void *buffer, std::size_t count) {
       return -1;
     return static_cast<std::int64_t>(got);
   }
-  const int n = recv(static_cast<SOCKET>(fd_in_),
-                     static_cast<char *>(buffer),
+  const int n = recv(static_cast<SOCKET>(fd_in_), static_cast<char *>(buffer),
                      static_cast<int>(std::min<std::size_t>(
                          count, static_cast<std::size_t>(INT_MAX))),
                      0);
@@ -236,11 +232,10 @@ bool Stream::write_all(Bytes data) {
     const std::size_t remaining = data.size() - offset;
     std::int64_t written = -1;
     if (kind_ == Kind::Tls) {
-      const int n = SSL_write(
-          static_cast<SSL *>(ssl_), data.data() + offset,
-          static_cast<int>(std::min<std::size_t>(remaining,
-                                                 static_cast<std::size_t>(
-                                                     INT_MAX))));
+      const int n =
+          SSL_write(static_cast<SSL *>(ssl_), data.data() + offset,
+                    static_cast<int>(std::min<std::size_t>(
+                        remaining, static_cast<std::size_t>(INT_MAX))));
       written = n;
     }
 #if defined(_WIN32)
@@ -253,12 +248,11 @@ bool Stream::write_all(Bytes data) {
         return false;
       written = static_cast<std::int64_t>(count);
     } else {
-      const int n = send(
-          static_cast<SOCKET>(fd_out_),
-          reinterpret_cast<const char *>(data.data() + offset),
-          static_cast<int>(std::min<std::size_t>(
-              remaining, static_cast<std::size_t>(INT_MAX))),
-          0);
+      const int n = send(static_cast<SOCKET>(fd_out_),
+                         reinterpret_cast<const char *>(data.data() + offset),
+                         static_cast<int>(std::min<std::size_t>(
+                             remaining, static_cast<std::size_t>(INT_MAX))),
+                         0);
       written = n;
     }
 #else
@@ -459,7 +453,8 @@ std::optional<Socket> tcp_connect(std::string_view host, int port) {
     }
     closesocket(socket);
 #else
-    const int socket = ::socket(it->ai_family, it->ai_socktype, it->ai_protocol);
+    const int socket =
+        ::socket(it->ai_family, it->ai_socktype, it->ai_protocol);
     if (socket < 0)
       continue;
     if (::connect(socket, it->ai_addr, it->ai_addrlen) == 0) {
@@ -470,9 +465,8 @@ std::optional<Socket> tcp_connect(std::string_view host, int port) {
 #endif
   }
   freeaddrinfo(results);
-  return connected == INVALID_SOCKET_VALUE
-             ? std::nullopt
-             : std::optional<Socket>(connected);
+  return connected == INVALID_SOCKET_VALUE ? std::nullopt
+                                           : std::optional<Socket>(connected);
 }
 
 Socket tcp_listen(int port, int backlog) {
@@ -517,7 +511,8 @@ Socket tcp_listen(int port, int backlog) {
 
 std::optional<Socket> tcp_accept(Socket listener) {
 #if defined(_WIN32)
-  const SOCKET accepted = ::accept(static_cast<SOCKET>(listener), nullptr, nullptr);
+  const SOCKET accepted =
+      ::accept(static_cast<SOCKET>(listener), nullptr, nullptr);
   if (accepted == INVALID_SOCKET)
     return std::nullopt;
   return static_cast<Socket>(accepted);
@@ -553,9 +548,8 @@ void ignore_sigpipe() {
 fs::path self_exe() {
 #if defined(_WIN32)
   std::wstring buffer(32768, L'\0');
-  const DWORD len =
-      GetModuleFileNameW(nullptr, buffer.data(),
-                         static_cast<DWORD>(buffer.size()));
+  const DWORD len = GetModuleFileNameW(nullptr, buffer.data(),
+                                       static_cast<DWORD>(buffer.size()));
   if (len > 0) {
     buffer.resize(len);
     return fs::path(buffer);
@@ -575,8 +569,8 @@ fs::path self_exe() {
   return fs::path("vn");
 #else
   std::string buffer(4096, '\0');
-  const ssize_t len = ::readlink("/proc/self/exe", buffer.data(),
-                                 buffer.size() - 1);
+  const ssize_t len =
+      ::readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
   if (len > 0) {
     buffer.resize(static_cast<std::size_t>(len));
     return fs::path(buffer);
@@ -619,8 +613,8 @@ void *tls_server_ctx(std::string_view cert_path, std::string_view key_path) {
     return nullptr;
   if (SSL_CTX_set_min_proto_version(ctx, TLS1_3_VERSION) != 1)
     goto fail;
-  if (SSL_CTX_use_certificate_chain_file(ctx,
-                                         std::string(cert_path).c_str()) != 1)
+  if (SSL_CTX_use_certificate_chain_file(ctx, std::string(cert_path).c_str()) !=
+      1)
     goto fail;
   if (SSL_CTX_use_PrivateKey_file(ctx, std::string(key_path).c_str(),
                                   SSL_FILETYPE_PEM) != 1)
@@ -657,8 +651,7 @@ void *tls_accept(void *ctx, Socket fd) {
   SSL *ssl = SSL_new(static_cast<SSL_CTX *>(ctx));
   if (!ssl)
     return nullptr;
-  if (SSL_set_fd(ssl, static_cast<int>(fd)) != 1 ||
-      SSL_accept(ssl) != 1) {
+  if (SSL_set_fd(ssl, static_cast<int>(fd)) != 1 || SSL_accept(ssl) != 1) {
     SSL_free(ssl);
     return nullptr;
   }
@@ -697,8 +690,7 @@ bool tls_peer_sha256(void *ssl, std::uint8_t *out) {
   if (!cert)
     return false;
   unsigned int len = 0;
-  const bool ok =
-      X509_digest(cert, EVP_sha256(), out, &len) == 1 && len == 32;
+  const bool ok = X509_digest(cert, EVP_sha256(), out, &len) == 1 && len == 32;
   X509_free(cert);
   return ok;
 }

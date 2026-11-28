@@ -142,7 +142,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     root = Path(__file__).resolve().parents[2]
     parser.add_argument("--spectre", type=Path, default=root / "veins" / "vn")
-    parser.add_argument("--cpp", type=Path, default=root / "veins-cpprewrite" / "build" / "vn")
+    parser.add_argument(
+        "--cpp", type=Path, default=root / "veins-cpprewrite" / "build" / "vn"
+    )
     parser.add_argument(
         "--rust", type=Path, default=root / "veins-rust" / "target" / "release" / "vn"
     )
@@ -199,11 +201,15 @@ def main() -> int:
 
         def spread(label: str, index: int) -> str:
             values = [row[index] for row in rows[label]]
-            return f"{statistics.median(values):.3f} ({min(values):.3f}-{max(values):.3f})"
+            return (
+                f"{statistics.median(values):.3f} ({min(values):.3f}-{max(values):.3f})"
+            )
 
         def spread_mib(label: str) -> str:
             values = [row[2] / (1024 * 1024) for row in rows[label]]
-            return f"{statistics.median(values):.2f} ({min(values):.2f}-{max(values):.2f})"
+            return (
+                f"{statistics.median(values):.2f} ({min(values):.2f}-{max(values):.2f})"
+            )
 
         values = {
             label: (median(label, 0), median(label, 1), median(label, 2))
