@@ -1,0 +1,951 @@
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crate::core;
+use crate::crypto;
+use crate::error::{Error, Result};
+use crate::object::blob::{self, BlobForm};
+use crate::object::commit::{self, Commit};
+use crate::object::conflict;
+use crate::object::id::Id;
+use crate::object::tree::{self, KIND_SUBTREE};
+use crate::object::{TYPE_BLOB, TYPE_CHUNK, TYPE_COMMIT, TYPE_CONFLICT, TYPE_TREE};
+use crate::protocol::client::Client;
+use crate::protocol::messages::{self, RefInfo, UpdateRef};
+use crate::store::graph;
+use crate::store::layout;
+use crate::store::ops;
+use crate::store::reader::Store;
+use crate::store::Txn;
+use crate::worktree::checkout;
+use crate::worktree::snapshot;
+
+use super::output;
+
+pub fn run(command: &str, arguments: &[String]) -> Result<u8> {
+    match command {
+        "remote" => remote(arguments),
+        "clone" => clone(arguments),
+        "fetch" => fetch(arguments),
+        "pull" | "pl" => pull(arguments),
+        "push" | "psh" => push(arguments),
+        "gg" => gg(arguments),
+        "serve" => serve(arguments),
+        "key" => key(arguments),
+        "auth" => auth(arguments),
+        "access" => access(arguments),
+        "whoami" => whoami(arguments),
+        _ => Err(Error::new("unknown command")),
+    }
+}
+
+fn remote_key(remote: &str, field: &str) -> String {
+    format!("remote.{remote}.{field}")
+}
+
+fn last_segment(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    match trimmed.rsplit_once('/') {
+        Some((_, name)) if !name.is_empty() => name.to_string(),
+        _ if !trimmed.is_empty() && trimmed != "/" => trimmed.to_string(),
+        _ => "repo".to_string(),
+    }
+}
+
+fn list_remote_names(root: &Path) -> Vec<String> {
+    let Some(data) = core::read_file_opt(&layout::config_path(root), 0) else {
+        return Vec::new();
+    };
+    let text = String::from_utf8_lossy(&data);
+    let mut output = Vec::new();
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("remote.")
+            && let Some((name, _)) = rest.split_once(".url")
+            && !name.is_empty()
+            && !output.contains(&name.to_string())
+        {
+            output.push(name.to_string());
+        }
+    }
+    output
+}
+
+fn remote(arguments: &[String]) -> Result<u8> {
+    let Some(sub) = arguments.first() else {
+        return Err(Error::new(
+            "expected a remote subcommand (add, set-url, list, remove)",
+        ));
+    };
+    let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+    match sub.as_str() {
+        "add" | "set-url" => {
+            let replace = sub == "set-url";
+            let mut name = String::new();
+            let mut url = String::new();
+            let mut key = None;
+            let mut pin = None;
+            for argument in &arguments[1..] {
+                if let Some(value) = argument.strip_prefix("-key:") {
+                    key = Some(value.to_string());
+                } else if let Some(value) = argument.strip_prefix("-pin:") {
+                    pin = Some(value.to_string());
+                } else if core::is_flag(argument) {
+                    return Err(Error::new(format!("unknown flag: {argument}")));
+                } else if name.is_empty() {
+                    name = argument.clone();
+                } else if url.is_empty() {
+                    url = argument.clone();
+                } else {
+                    return Err(Error::new("too many arguments"));
+                }
+            }
+            if name.is_empty() || url.is_empty() {
+                return Err(Error::new(if replace {
+                    "remote set-url requires a name and URL"
+                } else {
+                    "remote add requires a name and URL"
+                }));
+            }
+            let url_key = remote_key(&name, "url");
+            let existing = core::repo_config_value(&root, &url_key);
+            if existing.is_some() && !replace {
+                return Err(Error::new(format!("remote already exists: {name}")));
+            }
+            if existing.is_none() && replace {
+                return Err(Error::new(format!("unknown remote: {name}")));
+            }
+            if !core::repo_config_set(&root, &url_key, &url) {
+                return Err(Error::new("cannot write repository config"));
+            }
+            if let Some(key) = key {
+                let field = remote_key(&name, "key");
+                let ok = if key.is_empty() {
+                    core::repo_config_remove(&root, &field)
+                } else {
+                    core::repo_config_set(&root, &field, &key)
+                };
+                if !ok {
+                    return Err(Error::new("cannot write repository config"));
+                }
+            }
+            if let Some(pin) = pin {
+                let field = remote_key(&name, "tls-pin");
+                let ok = if pin.is_empty() {
+                    core::repo_config_remove(&root, &field)
+                } else {
+                    core::repo_config_set(&root, &field, &pin)
+                };
+                if !ok {
+                    return Err(Error::new("cannot write repository config"));
+                }
+            }
+            Ok(0)
+        }
+        "list" | "ls" => {
+            for name in list_remote_names(&root) {
+                let url = core::repo_config_value(&root, &remote_key(&name, "url"))
+                    .unwrap_or_default();
+                println!("{name}\t{url}");
+            }
+            Ok(0)
+        }
+        "remove" | "rm" => {
+            let name = arguments.get(1).cloned().unwrap_or_default();
+            if name.is_empty() {
+                return Err(Error::new("remote remove requires a name"));
+            }
+            if core::repo_config_value(&root, &remote_key(&name, "url")).is_none() {
+                return Err(Error::new(format!("unknown remote: {name}")));
+            }
+            core::repo_config_remove(&root, &remote_key(&name, "url"));
+            core::repo_config_remove(&root, &remote_key(&name, "key"));
+            core::repo_config_remove(&root, &remote_key(&name, "tls-pin"));
+            Ok(0)
+        }
+        _ => Err(Error::new(format!("unknown remote subcommand: {sub}"))),
+    }
+}
+
+fn active_remote(root: &Path) -> String {
+    for key in ["remote.current", "remote.default"] {
+        if let Some(name) = core::repo_config_value(root, key)
+            && !name.is_empty()
+            && core::repo_config_value(root, &remote_key(&name, "url")).is_some()
+        {
+            return name;
+        }
+    }
+    if core::repo_config_value(root, &remote_key("o", "url")).is_some() {
+        return "o".to_string();
+    }
+    list_remote_names(root)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "o".to_string())
+}
+
+fn remote_url(root: &Path, remote: &str) -> Option<String> {
+    core::repo_config_value(root, &remote_key(remote, "url"))
+}
+
+fn remote_key_name(root: &Path, remote: &str) -> String {
+    if let Some(key) = core::repo_config_value(root, &remote_key(remote, "key"))
+        && crypto::local_key_exists(&key)
+    {
+        return key;
+    }
+    if let Some(url) = remote_url(root, remote)
+        && let Some(key) = crypto::key_for_url(&url)
+    {
+        return key;
+    }
+    String::new()
+}
+
+fn default_target(refs: &[RefInfo]) -> Option<Id> {
+    for reference in refs {
+        if reference.kind == 0 && matches!(reference.name.as_str(), "main" | "master") {
+            return Some(reference.target);
+        }
+    }
+    refs.iter()
+        .find(|reference| reference.kind == 0)
+        .map(|reference| reference.target)
+}
+
+fn default_ref_name(refs: &[RefInfo]) -> Option<String> {
+    for reference in refs {
+        if reference.kind == 0 && matches!(reference.name.as_str(), "main" | "master") {
+            return Some(reference.name.clone());
+        }
+    }
+    refs.iter()
+        .find(|reference| reference.kind == 0)
+        .map(|reference| reference.name.clone())
+}
+
+fn set_bookmark(view: &mut crate::object::view::View, name: &str, target: Id) {
+    ops::set_bookmark_target(view, name.as_bytes(), target);
+}
+
+fn set_tag(view: &mut crate::object::view::View, name: &str, target: Id) {
+    if let Some(index) = ops::find_tag(view, name.as_bytes()) {
+        view.tags[index].target = target;
+    } else {
+        view.tags.push(crate::object::view::TagRef {
+            name: name.as_bytes().to_vec(),
+            target,
+        });
+    }
+}
+
+fn set_remote_ref(view: &mut crate::object::view::View, remote: &str, name: &str, target: Id) {
+    if let Some(reference) = view
+        .remote_refs
+        .iter_mut()
+        .find(|reference| reference.remote == remote.as_bytes() && reference.name == name.as_bytes())
+    {
+        reference.target = target;
+    } else {
+        view.remote_refs.push(crate::object::view::RemoteRef {
+            remote: remote.as_bytes().to_vec(),
+            name: name.as_bytes().to_vec(),
+            target,
+        });
+    }
+}
+
+fn apply_refs(root: &Path, refs: &[RefInfo], remote: &str, clone: bool) -> Result<()> {
+    let mut store = Store::open(root)?;
+    let mut txn = Txn::begin(root, &mut store)?;
+    for reference in refs {
+        if reference.kind == 1 {
+            set_tag(txn.view_mut(), &reference.name, reference.target);
+        } else if clone {
+            set_bookmark(txn.view_mut(), &reference.name, reference.target);
+        } else {
+            set_remote_ref(txn.view_mut(), remote, &reference.name, reference.target);
+            if ops::find_bookmark(txn.view(), reference.name.as_bytes()).is_none() {
+                set_bookmark(txn.view_mut(), &reference.name, reference.target);
+            }
+        }
+    }
+    ops::rebuild_heads(txn.view_mut());
+    if clone
+        && let Some(target) = default_target(refs)
+    {
+        let child = create_working_copy(&mut txn, &mut store, target)?;
+        ops::set_workspace(txn.view_mut(), child);
+        ops::rebuild_heads(txn.view_mut());
+    }
+    txn.finish(if clone { "clone" } else { "fetch" })?;
+    if clone {
+        if let Some(name) = default_ref_name(refs) {
+            core::set_current_bookmark(root, &name);
+        } else {
+        core::clear_current_bookmark(root);
+        }
+    }
+    Ok(())
+}
+
+fn create_working_copy(txn: &mut Txn, store: &mut Store, parent: Id) -> Result<Id> {
+    let loaded = graph::load_commit(store, parent)?
+        .ok_or_else(|| Error::new("cannot read parent commit"))?;
+    let signature = crate::identity::signature(store.root());
+    let commit = Commit {
+        version: 1,
+        parents: vec![parent],
+        root_tree: loaded.root_tree,
+        change_id: crate::identity::random_change_id(),
+        author: signature.clone(),
+        committer: signature,
+        message: Vec::new(),
+        renames_state: commit::RENAMES_RECORDED,
+        renames: Vec::new(),
+        extra: Vec::new(),
+    };
+    Ok(txn.add_object(TYPE_COMMIT, commit::encode(&commit)))
+}
+
+fn clone(arguments: &[String]) -> Result<u8> {
+    let mut url = String::new();
+    let mut path = String::new();
+    let mut policy = "head".to_string();
+    let mut key_name = String::new();
+    let mut pin = String::new();
+    for argument in arguments {
+        if let Some(value) = argument.strip_prefix("-blobs:") {
+            policy = value.to_string();
+        } else if let Some(value) = argument.strip_prefix("-key:") {
+            key_name = value.to_string();
+        } else if let Some(value) = argument.strip_prefix("-pin:") {
+            pin = value.to_string();
+        } else if core::is_flag(argument) {
+            return Err(Error::new(format!("unknown flag: {argument}")));
+        } else if url.is_empty() {
+            url = argument.clone();
+        } else {
+            path = argument.clone();
+        }
+    }
+    if url.is_empty() {
+        return Err(Error::new("clone requires a URL"));
+    }
+    let parsed = messages::parse_url(&url).ok_or_else(|| Error::new("unsupported URL"))?;
+    if path.is_empty() {
+        path = last_segment(&parsed.path);
+    }
+    let destination = PathBuf::from(&path);
+    if destination.exists() {
+        if !destination.is_dir() {
+            return Err(Error::new(format!(
+                "destination already exists and is not a directory: {path}"
+            )));
+        }
+        if !core::list_directory(&destination).is_empty() {
+            return Err(Error::new(format!(
+                "destination directory is not empty: {path}"
+            )));
+        }
+    }
+    let root = layout::init(&destination).map_err(|_| Error::new("cannot create repository"))?;
+    if key_name.is_empty() {
+        key_name = crypto::key_for_url(&url).unwrap_or_default();
+    }
+    core::repo_config_set(&root, &remote_key("o", "url"), &url);
+    if !key_name.is_empty() {
+        core::repo_config_set(&root, &remote_key("o", "key"), &key_name);
+    }
+    if !pin.is_empty() {
+        core::repo_config_set(&root, &remote_key("o", "tls-pin"), &pin);
+    }
+    core::repo_config_set(&root, "remote.default", "o");
+    let repo_name = messages::url_repo_name(&url);
+    let mut client = Client::connect(&url, &key_name, &repo_name)?;
+    let refs = client.list_refs()?;
+    let wants: Vec<Id> = refs.iter().map(|reference| reference.target).collect();
+    if wants.is_empty() {
+        output::info_prefix();
+        println!("cloned empty repository into {path}");
+        return Ok(0);
+    }
+    client.negotiate(&wants, &[])?;
+    client.fetch_skeleton(&root, &wants)?;
+    apply_refs(&root, &refs, "o", true)?;
+    core::repo_config_set(&root, "promisor", "o");
+    let mut store = Store::open(&root)?;
+    if let Some(view) = ops::current_view(&root, &mut store)?
+        && let Some(working) = ops::working_copy_id(&view)
+        && let Some(commit) = graph::load_commit(&mut store, working)?
+    {
+        checkout::materialize(&root, &mut store, None, commit.root_tree)?;
+    }
+    if policy == "none" {
+        output::info_prefix();
+        println!("cloned metadata only; blobs are promised");
+    }
+    output::info_prefix();
+    println!("cloned into {path}");
+    Ok(0)
+}
+
+fn fetch(arguments: &[String]) -> Result<u8> {
+    let mut remote_name = String::new();
+    let mut explicit_key = String::new();
+    let mut path = ".".to_string();
+    let mut have_remote = false;
+    for argument in arguments {
+        if let Some(value) = argument.strip_prefix("-key:") {
+            explicit_key = value.to_string();
+        } else if argument.starts_with("-pin:") {
+        } else if core::is_flag(argument) {
+            return Err(Error::new(format!("unknown flag: {argument}")));
+        } else if !have_remote {
+            remote_name = argument.clone();
+            have_remote = true;
+        } else {
+            path = argument.clone();
+        }
+    }
+    let root = layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
+    if !have_remote {
+        remote_name = active_remote(&root);
+    }
+    let url = remote_url(&root, &remote_name).ok_or_else(|| Error::new("unknown remote"))?;
+    let key = if !explicit_key.is_empty() {
+        explicit_key
+    } else {
+        remote_key_name(&root, &remote_name)
+    };
+    let repo_name = messages::url_repo_name(&url);
+    let mut client = Client::connect(&url, &key, &repo_name)?;
+    let refs = client.list_refs()?;
+    let haves = ops::read_heads(&root)?;
+    let wants: Vec<Id> = refs.iter().map(|reference| reference.target).collect();
+    if wants.is_empty() {
+        output::info_prefix();
+        println!("no refs to fetch");
+        return Ok(0);
+    }
+    client.negotiate(&wants, &haves)?;
+    client.fetch_skeleton(&root, &wants)?;
+    apply_refs(&root, &refs, &remote_name, false)?;
+    output::info_prefix();
+    println!("fetched from {remote_name}");
+    Ok(0)
+}
+
+fn pull(arguments: &[String]) -> Result<u8> {
+    let mut remote_name = String::new();
+    let mut path = ".".to_string();
+    let mut have_remote = false;
+    for argument in arguments {
+        if core::is_flag(argument) {
+            if argument.starts_with("-key:") || argument.starts_with("-pin:") {
+                continue;
+            }
+            return Err(Error::new(format!("unknown flag: {argument}")));
+        } else if !have_remote {
+            remote_name = argument.clone();
+            have_remote = true;
+        } else {
+            path = argument.clone();
+        }
+    }
+    let mut forward = Vec::new();
+    if have_remote {
+        forward.push(remote_name.clone());
+    }
+    if path != "." {
+        forward.push(path.clone());
+    }
+    // The fetch call is inlined so pull sees the updated view.
+    fetch(&forward)?;
+    let root = layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
+    if !have_remote {
+        remote_name = active_remote(&root);
+    }
+    let mut store = Store::open(&root)?;
+    snapshot::run_with(&root, &mut store)?;
+    let bookmark_name = core::current_bookmark_name(&root)
+        .ok_or_else(|| Error::new("no current bookmark; check out a bookmark before pulling"))?;
+    let view = ops::current_view(&root, &mut store)?
+        .ok_or_else(|| Error::new("no operation state"))?;
+    let Some(index) = ops::find_bookmark(&view, bookmark_name.as_bytes()) else {
+        return Err(Error::new(format!("current bookmark is missing: {bookmark_name}")));
+    };
+    let bookmark = &view.bookmarks[index];
+    let Some(local_target) = bookmark.targets.adds.first().copied().flatten() else {
+        return Err(Error::new(format!(
+            "current bookmark is conflicted: {bookmark_name}"
+        )));
+    };
+    let remote_target = view
+        .remote_refs
+        .iter()
+        .find(|reference| {
+            reference.remote == remote_name.as_bytes() && reference.name == bookmark_name.as_bytes()
+        })
+        .map(|reference| reference.target)
+        .ok_or_else(|| {
+            Error::new(format!(
+                "no {remote_name}/{bookmark_name} on remote {remote_name}"
+            ))
+        })?;
+    if let Some(working) = ops::working_copy_id(&view)
+        && let Some(loaded) = graph::load_commit(&mut store, working)?
+    {
+        if graph::tree_conflicted(&mut store, loaded.root_tree)? {
+            return Err(Error::new("working copy has unresolved conflicts"));
+        }
+        if graph::has_changes(&mut store, &loaded)? {
+            return Err(Error::new(
+                "working copy has uncommitted changes; commit them before pulling",
+            ));
+        }
+    }
+    if local_target == remote_target {
+        output::info_prefix();
+        println!("already up to date with {remote_name}/{bookmark_name}");
+        return checkout::run(&root, &bookmark_name).map(|_| 0);
+    }
+    if !engine_is_ancestor(&mut store, local_target, remote_target)? {
+        if engine_is_ancestor(&mut store, remote_target, local_target)? {
+            output::info_prefix();
+            println!("local {bookmark_name} is ahead of {remote_name}/{bookmark_name}");
+            return Ok(0);
+        }
+        return Err(Error::new(format!(
+            "local {bookmark_name} and {remote_name}/{bookmark_name} have diverged; use 'vn merge {remote_name}/{bookmark_name}' or 'vn rebase'"
+        )));
+    }
+    let mut txn = Txn::begin(&root, &mut store)?;
+    ops::set_bookmark_target(txn.view_mut(), bookmark_name.as_bytes(), remote_target);
+    ops::rebuild_heads(txn.view_mut());
+    txn.finish(&format!("pull {bookmark_name} from {remote_name}"))?;
+    store.refresh()?;
+    checkout::run(&root, &bookmark_name)?;
+    output::info_prefix();
+    println!("pulled {bookmark_name} from {remote_name}");
+    Ok(0)
+}
+
+fn engine_is_ancestor(store: &mut Store, ancestor: Id, descendant: Id) -> Result<bool> {
+    if ancestor == descendant {
+        return Ok(true);
+    }
+    Ok(graph::collect_commits(store, &[descendant])?.contains(&ancestor))
+}
+
+fn collect_objects(
+    store: &mut Store,
+    commits: &[Id],
+    output: &mut Vec<Id>,
+    seen: &mut HashSet<Id>,
+) -> Result<()> {
+    fn walk_tree(
+        store: &mut Store,
+        id: Id,
+        output: &mut Vec<Id>,
+        seen: &mut HashSet<Id>,
+    ) -> Result<()> {
+        if !seen.insert(id) {
+            return Ok(());
+        }
+        output.push(id);
+        let Some(body) = store.body(id, TYPE_TREE)? else {
+            return Ok(());
+        };
+        let Ok(tree) = tree::decode(&body) else {
+            return Ok(());
+        };
+        for entry in tree.entries {
+            if entry.kind == KIND_SUBTREE {
+                walk_tree(store, entry.target, output, seen)?;
+            } else if entry.kind != tree::KIND_SUBMODULE {
+                walk_object(store, entry.target, output, seen)?;
+            }
+        }
+        Ok(())
+    }
+    fn walk_object(
+        store: &mut Store,
+        id: Id,
+        output: &mut Vec<Id>,
+        seen: &mut HashSet<Id>,
+    ) -> Result<()> {
+        if !seen.insert(id) {
+            return Ok(());
+        }
+        output.push(id);
+        let Some(body) = store.body(id, TYPE_BLOB)? else {
+            return Ok(());
+        };
+        if let Ok(blob) = blob::decode(&body) {
+            match blob.form {
+                BlobForm::Leaf => {
+                    for entry in blob.entries {
+                        if seen.insert(entry.id) {
+                            output.push(entry.id);
+                        }
+                    }
+                }
+                BlobForm::Interior => {
+                    for entry in blob.entries {
+                        walk_object(store, entry.id, output, seen)?;
+                    }
+                }
+                BlobForm::Inline => {}
+            }
+        }
+        Ok(())
+    }
+    for id in commits {
+        if !seen.insert(*id) {
+            continue;
+        }
+        output.push(*id);
+        let Some(commit) = graph::load_commit(store, *id)? else {
+            continue;
+        };
+        walk_tree(store, commit.root_tree, output, seen)?;
+    }
+    Ok(())
+}
+
+fn push(arguments: &[String]) -> Result<u8> {
+    let mut remote_name = String::new();
+    let mut bookmark = String::new();
+    let mut path = ".".to_string();
+    let mut have_remote = false;
+    for argument in arguments {
+        if argument.starts_with("-key:") || argument.starts_with("-pin:") {
+            continue;
+        } else if core::is_flag(argument) {
+            return Err(Error::new(format!("unknown flag: {argument}")));
+        } else if !have_remote {
+            remote_name = argument.clone();
+            have_remote = true;
+        } else if bookmark.is_empty() {
+            bookmark = argument.clone();
+        } else {
+            path = argument.clone();
+        }
+    }
+    let root = layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
+    if !have_remote {
+        remote_name = active_remote(&root);
+    }
+    let url = remote_url(&root, &remote_name).ok_or_else(|| Error::new("unknown remote"))?;
+    let mut store = Store::open(&root)?;
+    snapshot::run_with(&root, &mut store)?;
+    let view = ops::current_view(&root, &mut store)?
+        .ok_or_else(|| Error::new("no operation state"))?;
+    if bookmark.is_empty() {
+        bookmark = core::current_bookmark_name(&root).unwrap_or_else(|| "master".to_string());
+    }
+    let bookmark_target = ops::find_bookmark(&view, bookmark.as_bytes())
+        .and_then(|index| view.bookmarks[index].targets.adds.first().copied().flatten())
+        .ok_or_else(|| Error::new(format!("no such bookmark: {bookmark}")))?;
+    let key = remote_key_name(&root, &remote_name);
+    let repo_name = messages::url_repo_name(&url);
+    let mut client = Client::connect(&url, &key, &repo_name)?;
+    let remote_refs = client.list_refs()?;
+    let mut commits = vec![bookmark_target];
+    let mut updates = Vec::new();
+    let remote_bookmark = remote_refs
+        .iter()
+        .find(|reference| reference.kind == 0 && reference.name == bookmark)
+        .map(|reference| reference.target);
+    updates.push(UpdateRef {
+        name: bookmark.clone(),
+        expected: remote_bookmark,
+        target: Some(bookmark_target),
+    });
+    for tag in &view.tags {
+        let name = String::from_utf8_lossy(&tag.name).into_owned();
+        commits.push(tag.target);
+        let remote = remote_refs
+            .iter()
+            .find(|reference| reference.kind == 1 && reference.name == name)
+            .map(|reference| reference.target);
+        updates.push(UpdateRef {
+            name: format!("refs/tags/{name}"),
+            expected: remote,
+            target: Some(tag.target),
+        });
+    }
+    let mut objects = Vec::new();
+    let mut seen = HashSet::new();
+    collect_objects(&mut store, &commits, &mut objects, &mut seen)?;
+    client.push_objects(&root, &objects)?;
+    client.update_refs(&updates)?;
+    output::info_prefix();
+    println!("pushed {bookmark}");
+    let tag_count = updates.len() - 1;
+    if tag_count > 0 {
+        output::info_prefix();
+        println!("pushed {tag_count} tag(s)");
+    }
+    Ok(0)
+}
+
+fn gg(arguments: &[String]) -> Result<u8> {
+    let first = arguments
+        .iter()
+        .find(|argument| !core::is_flag(argument))
+        .cloned()
+        .unwrap_or_default();
+    if first.contains("://") {
+        return clone(arguments);
+    }
+    let Some(root) = layout::discover(Path::new(".")).ok() else {
+        return clone(arguments);
+    };
+    let mut forwarded = arguments.to_vec();
+    if first.is_empty() {
+        forwarded.push(active_remote(&root));
+    }
+    fetch(&forwarded)
+}
+
+fn serve(arguments: &[String]) -> Result<u8> {
+    let mut repo = ".".to_string();
+    let mut stdio = false;
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = &arguments[index];
+        if argument == "-stdio" {
+            stdio = true;
+        } else if let Some(value) = argument.strip_prefix("-quota:") {
+            let _ = value;
+        } else if !core::is_flag(argument) {
+            repo = argument.clone();
+        }
+        index += 1;
+    }
+    if !stdio {
+        return Err(Error::new("serve requires -stdio"));
+    }
+    let root = layout::discover(Path::new(&repo)).map_err(|_| Error::new("not a veins repository"))?;
+    crate::server::serve_stdio(&root, 0)?;
+    Ok(0)
+}
+
+fn key(arguments: &[String]) -> Result<u8> {
+    let Some(sub) = arguments.first() else {
+        return Err(Error::new("key requires a subcommand"));
+    };
+    match sub.as_str() {
+        "generate" => {
+            let name = arguments
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| "default".to_string());
+            let key = crypto::generate_key(&name)
+                .ok_or_else(|| Error::new("cannot generate key"))?;
+            println!("name: {}", key.name);
+            println!("public key: {}", crypto::format_public_key(&key.public_key));
+            println!("fingerprint: {}", key.fingerprint);
+            Ok(0)
+        }
+        "show" => {
+            let name = arguments.get(1).cloned().unwrap_or_default();
+            let key = crypto::load_key(&name).ok_or_else(|| Error::new("no such key"))?;
+            println!("name: {}", key.name);
+            println!("public key: {}", crypto::format_public_key(&key.public_key));
+            println!("fingerprint: {}", key.fingerprint);
+            Ok(0)
+        }
+        "list" | "ls" => {
+            for name in crypto::list_key_names() {
+                println!("{name}");
+            }
+            Ok(0)
+        }
+        _ => Err(Error::new(format!("unknown key subcommand: {sub}"))),
+    }
+}
+
+fn auth(arguments: &[String]) -> Result<u8> {
+    let Some(sub) = arguments.first() else {
+        return Err(Error::new("auth requires a subcommand"));
+    };
+    match sub.as_str() {
+        "use" => {
+            let name = arguments.get(1).cloned().unwrap_or_default();
+            if name.is_empty() {
+                return Err(Error::new("auth use requires a key name"));
+            }
+            if !crypto::load_key(&name).is_some() {
+                return Err(Error::new("no such key"));
+            }
+            let target = arguments
+                .get(2)
+                .map(|value| crypto::normalize_target(value))
+                .unwrap_or_else(|| "default".to_string());
+            if !crypto::set_key(&target, &name) {
+                return Err(Error::new("cannot store key mapping"));
+            }
+            Ok(0)
+        }
+        "list" | "ls" => {
+            for line in crypto::list_credentials() {
+                print!("{line}");
+            }
+            Ok(0)
+        }
+        "remove" | "rm" => {
+            let target = arguments
+                .get(1)
+                .map(|value| crypto::normalize_target(value))
+                .unwrap_or_else(|| "default".to_string());
+            if !crypto::remove_key(&target) {
+                return Err(Error::new("no such key mapping"));
+            }
+            Ok(0)
+        }
+        _ => Err(Error::new(format!("unknown auth subcommand: {sub}"))),
+    }
+}
+
+fn read_public_key(argument: &str) -> Option<crypto::PublicKey> {
+    if argument.starts_with("ed25519:") {
+        return crypto::parse_public_key(argument);
+    }
+    let data = core::read_file_opt(Path::new(argument), 0)?;
+    let text = String::from_utf8_lossy(&data);
+    crypto::parse_public_key(text.trim())
+}
+
+fn access(arguments: &[String]) -> Result<u8> {
+    let Some(sub) = arguments.first() else {
+        return Err(Error::new("access requires a subcommand"));
+    };
+    let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+    match sub.as_str() {
+        "add" => {
+            let mut role = 1u8;
+            let mut key = String::new();
+            let mut name = String::new();
+            let mut index = 1;
+            while index < arguments.len() {
+                match arguments[index].as_str() {
+                    "-role" => {
+                        index += 1;
+                        if index >= arguments.len() {
+                            return Err(Error::new("-role requires read or write"));
+                        }
+                        role = match arguments[index].as_str() {
+                            "write" => 2,
+                            "read" => 1,
+                            _ => return Err(Error::new("-role requires read or write")),
+                        };
+                    }
+                    "-key" => {
+                        index += 1;
+                        if index >= arguments.len() {
+                            return Err(Error::new("-key requires a public key"));
+                        }
+                        key = arguments[index].clone();
+                    }
+                    "-name" => {
+                        index += 1;
+                        if index >= arguments.len() {
+                            return Err(Error::new("-name requires a value"));
+                        }
+                        name = arguments[index].clone();
+                    }
+                    value if core::is_flag(value) => {
+                        return Err(Error::new(format!("unknown flag: {value}")));
+                    }
+                    value => {
+                        if key.is_empty() {
+                            key = value.to_string();
+                        } else if name.is_empty() {
+                            name = value.to_string();
+                        }
+                    }
+                }
+                index += 1;
+            }
+            let public_key = read_public_key(&key).ok_or_else(|| Error::new("invalid public key"))?;
+            if !crypto::add_access(&root, role, &public_key, &name) {
+                return Err(Error::new("cannot add access entry"));
+            }
+            output::info_prefix();
+            println!("added access entry");
+            Ok(0)
+        }
+        "remove" | "rm" => {
+            let mut fingerprint = String::new();
+            let mut name = String::new();
+            for argument in &arguments[1..] {
+                if let Some(value) = argument.strip_prefix("-fingerprint:") {
+                    fingerprint = value.to_string();
+                } else if let Some(value) = argument.strip_prefix("-name:") {
+                    name = value.to_string();
+                } else if fingerprint.is_empty() {
+                    fingerprint = argument.clone();
+                } else {
+                    name = argument.clone();
+                }
+            }
+            if !crypto::remove_access(&root, &fingerprint, &name) {
+                return Err(Error::new("no matching access entry"));
+            }
+            Ok(0)
+        }
+        "anonymous" => {
+            let value = arguments.get(1).map(|value| value.as_str()).unwrap_or("");
+            let enabled = matches!(value, "on" | "true" | "yes");
+            if !crypto::set_anonymous(&root, enabled) {
+                return Err(Error::new("cannot write access file"));
+            }
+            Ok(0)
+        }
+        "list" | "ls" => {
+            let access = crypto::load_access(&root);
+            if !access.valid {
+                return Err(Error::new("invalid access file"));
+            }
+            if access.anonymous_read {
+                println!("anonymous read");
+            }
+            for entry in &access.entries {
+                println!(
+                    "allow {} {} {}",
+                    if entry.role == 2 { "write" } else { "read" },
+                    crypto::format_public_key(&entry.public_key),
+                    entry.name
+                );
+            }
+            Ok(0)
+        }
+        _ => Err(Error::new(format!("unknown access subcommand: {sub}"))),
+    }
+}
+
+fn whoami(arguments: &[String]) -> Result<u8> {
+    let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+    let remote = arguments
+        .first()
+        .cloned()
+        .unwrap_or_else(|| active_remote(&root));
+    let url = remote_url(&root, &remote).ok_or_else(|| Error::new("unknown remote"))?;
+    let key = remote_key_name(&root, &remote);
+    let repo_name = messages::url_repo_name(&url);
+    let mut client = Client::connect(&url, &key, &repo_name)?;
+    let (role, _) = client.whoami()?;
+    println!("role: {}", messages::role_name(role));
+    Ok(0)
+}
+
+pub fn git(_arguments: &[String]) -> Result<u8> {
+    Err(Error::new("git bridge is not implemented yet"))
+}
+
+pub fn _unused(_path: &PathBuf, _blob: u8) {
+    let _ = (TYPE_COMMIT, TYPE_CONFLICT);
+}
