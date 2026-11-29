@@ -1128,7 +1128,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn init [path] [-git-import:<gitdir>] [-remote:<url>] [-remote-name:<name>]` | Create a repository, optionally importing an existing git repo and configuring a native remote.
 | `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol. Records the source as remote `o`.
 | `vn status` | Working-copy changes, conflicts, files needing regeneration.
-| `vn log [-rev <revset>] [-lN \| -fN] [-no-col-titles]` | Show history, newest first, flagging conflicted and divergent changes.
+| `vn log [-rev <revset>] [-lN \| -fN] [-no-col-titles] [-p]` | Show history, newest first, flagging conflicted and divergent changes.
 | `vn inf [-inc-gen]` | Show repository, language and author statistics; generated paths are excluded unless `-inc-gen` is passed.
 | `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
 | `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
@@ -1160,7 +1160,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 
 `vn fetch` and `vn push` use the active remote when no remote is named: `remote.current`, then `remote.default`, then `o`, then the first configured remote. A native clone records its source as remote `o` and sets `remote.default = o`, so `vn psh o` and bare `vn psh` work immediately after cloning.
 
-`vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. `-lN` limits the output to the last N commits (newest N), while `-fN` shows the first N commits (oldest N) in oldest-first order. The separated forms `-l N` and `-f N`, and the bare forms `lN` and `fN`, are also accepted. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
+`vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. `-lN` limits the output to the last N commits (newest N), while `-fN` shows the first N commits (oldest N) in oldest-first order. The separated forms `-l N` and `-f N`, and the bare forms `lN` and `fN`, are also accepted. `-p` pages the output through `$PAGER` (or `less -R` when unset) and shows the full history unless `-l` or `-f` is given. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 
 `vn status` colors its change markers (`A` bright green, `M` cyan, `D` red, and `C` bright red). `vn diff` prints unified hunks with context; removed lines are red and added lines are green.
 

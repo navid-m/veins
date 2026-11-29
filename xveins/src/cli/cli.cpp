@@ -754,8 +754,10 @@ int run_log(const std::vector<std::string>& args) {
     bool col_titles = true;
     bool end_flags = false;
     bool all = false;
+    bool pager = false;
     std::optional<std::size_t> limit;
     bool first = false;
+    bool explicit_limit = false;
     auto parse_count = [](std::string_view text, std::size_t& out) -> bool {
         if (text.empty())
             return false;
@@ -783,6 +785,8 @@ int run_log(const std::vector<std::string>& args) {
             rev = args[++i];
         } else if (!end_flags && arg == "-no-col-titles") {
             col_titles = false;
+        } else if (!end_flags && arg == "-p") {
+            pager = true;
         } else if (!end_flags && (arg == "-a" || arg == "-all")) {
             all = true;
         } else if (!end_flags && (arg == "-l" || arg == "-f")) {
@@ -799,6 +803,7 @@ int run_log(const std::vector<std::string>& args) {
             }
             limit = count;
             first = arg == "-f";
+            explicit_limit = true;
         } else if (!end_flags && arg.size() > 2 &&
                    (arg[0] == '-' && (arg[1] == 'l' || arg[1] == 'f'))) {
             std::size_t count = 0;
@@ -809,11 +814,13 @@ int run_log(const std::vector<std::string>& args) {
             }
             limit = count;
             first = arg[1] == 'f';
+            explicit_limit = true;
         } else if (!end_flags && arg.size() > 1 && (arg[0] == 'l' || arg[0] == 'f')) {
             std::size_t count = 0;
             if (parse_count(std::string_view(arg).substr(1), count)) {
                 limit = count;
                 first = arg[0] == 'f';
+                explicit_limit = true;
             } else {
                 rev = arg;
             }
@@ -825,7 +832,7 @@ int run_log(const std::vector<std::string>& args) {
             rev = arg;
         }
     }
-    if (all) {
+    if (all || (pager && !explicit_limit)) {
         limit.reset();
     } else if (!limit) {
         std::size_t amount = 20;
@@ -929,6 +936,10 @@ int run_log(const std::vector<std::string>& args) {
         w_author = std::max(w_author, recs[i].author.size());
         ++change_counts[recs[i].change];
     }
+    std::ostringstream rendered;
+    std::streambuf* old_out = nullptr;
+    if (pager)
+        old_out = std::cout.rdbuf(rendered.rdbuf());
     if (col_titles) {
         print_cell("", 1, Color::Default, false);
         std::cout << " ";
@@ -975,6 +986,10 @@ int run_log(const std::vector<std::string>& args) {
         if (divergent)
             std::cout << " (divergent)";
         std::cout << "\n";
+    }
+    if (pager) {
+        std::cout.rdbuf(old_out);
+        (void)run_pager(*root, rendered.str());
     }
     return 0;
 }
@@ -2517,15 +2532,17 @@ void show_inf() {
 }
 
 void show_log() {
-    std::cout << "usage: vn log [-a] [-rev <revset>] [-lN | -fN] [-no-col-titles]\n\n";
+    std::cout << "usage: vn log [-a] [-rev <revset>] [-lN | -fN] [-no-col-titles] "
+                 "[-p]\n\n";
     std::cout << "show commit history, newest first\n\n";
     std::cout << "options:\n";
     std::cout << "  -a, -all                  show the entire history\n";
     std::cout << "  -rev <revset>             show only the given revision set\n";
     std::cout << "  -lN, -l <N>               show the last N commits (newest N)\n";
     std::cout << "  -fN, -f <N>               show the first N commits (oldest N)\n";
-    std::cout << "  -no-col-titles            omit column titles\n\n";
-    std::cout << "without -a, -l or -f, the last log.default_amount commits are shown\n";
+    std::cout << "  -no-col-titles            omit column titles\n";
+    std::cout << "  -p                        page the full history through the pager\n\n";
+    std::cout << "without -a, -l, -f or -p, the last log.default_amount commits are shown\n";
     std::cout << "(global config, default 20)\n";
 }
 

@@ -26,6 +26,7 @@ void core_init_version_help(test::Context& t) {
     t.expect_contains(help_text, "attr");
     t.expect_contains(f.vn({"help", "log"}).out, "vn log");
     t.expect_contains(f.vn({"help", "log"}).out, "-a, -all");
+    t.expect_contains(f.vn({"help", "log"}).out, "-p");
     t.expect_contains(f.vn({"help", "go"}).out, "aliases: commit");
     t.expect_contains(f.vn({"help", "attr"}).out, "vn attr rm");
 }
@@ -134,6 +135,8 @@ void core_log_limits_revisions(test::Context& t) {
     }
     t.expect_eq(split_lines(f.vn({"log", "-l", "1", "-no-col-titles"}).out).size(), 1u);
     t.expect_eq(split_lines(f.vn({"log", "l2", "-no-col-titles"}).out).size(), 2u);
+    t.expect_eq(
+        split_lines(f.vn({"log", "-p", "-l2", "-no-col-titles"}).out).size(), 2u);
     const std::string one = f.commit_for_message("commit 1");
     const std::string selected = f.vn({"log", "-rev", one, "-no-col-titles"}).out;
     t.expect_contains(selected, "commit 1");

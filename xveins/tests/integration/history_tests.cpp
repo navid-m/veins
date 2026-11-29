@@ -100,6 +100,8 @@ void history_log_default_amount(test::Context& t) {
     t.expect_eq(split_lines(f.vn({"log", "-all", "-no-col-titles"}).out).size(), 23u);
     t.expect_eq(split_lines(f.vn({"log", "-a", "-l5", "-no-col-titles"}).out).size(), 23u);
     t.expect_eq(split_lines(f.vn({"log", "-l5", "-a", "-no-col-titles"}).out).size(), 23u);
+    t.expect_eq(split_lines(f.vn({"log", "-p", "-no-col-titles"}).out).size(), 23u);
+    t.expect_eq(split_lines(f.vn({"log", "-p", "-l5", "-no-col-titles"}).out).size(), 5u);
     f.vn({"cfg", "log.default_amount", "1"});
     t.expect_eq(f.log_rows().size(), 3u);
     t.expect_eq(split_lines(f.vn({"log", "-l5", "-no-col-titles"}).out).size(), 5u);
