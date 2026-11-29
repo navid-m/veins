@@ -95,9 +95,6 @@ std::string auth_message(std::uint16_t version, std::string_view repo, Bytes ser
                          Bytes client_nonce, Bytes binding);
 std::string_view role_name(std::uint8_t role);
 
-// ---------------------------------------------------------------------------
-// URLs
-// ---------------------------------------------------------------------------
 
 struct Url {
     bool tls = false;
@@ -110,9 +107,6 @@ struct Url {
 std::optional<Url> parse_url(std::string_view url);
 std::string url_repo_name(std::string_view url);
 
-// ---------------------------------------------------------------------------
-// Client
-// ---------------------------------------------------------------------------
 
 class Client {
 public:

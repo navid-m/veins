@@ -653,10 +653,6 @@ int remote_run(const std::vector<std::string>& args) {
     return 1;
 }
 
-// ---------------------------------------------------------------------------
-// clone
-// ---------------------------------------------------------------------------
-
 int clone_run(const std::vector<std::string>& args) {
     std::string url;
     std::string path;
@@ -807,10 +803,6 @@ int clone_run(const std::vector<std::string>& args) {
     return 0;
 }
 
-// ---------------------------------------------------------------------------
-// fetch
-// ---------------------------------------------------------------------------
-
 int fetch_run(const std::vector<std::string>& args) {
     std::string remote_name;
     std::string path = ".";
@@ -918,10 +910,6 @@ int fetch_run(const std::vector<std::string>& args) {
     return 0;
 }
 
-// ---------------------------------------------------------------------------
-// gg: fetch the active remote, or clone a URL
-// ---------------------------------------------------------------------------
-
 int gg_run(const std::vector<std::string>& args) {
     std::string first;
     for (std::size_t i = 2; i < args.size(); ++i) {
@@ -956,10 +944,6 @@ int gg_run(const std::vector<std::string>& args) {
     }
     return fetch_run(forwarded);
 }
-
-// ---------------------------------------------------------------------------
-// push
-// ---------------------------------------------------------------------------
 
 int push_run(const std::vector<std::string>& args) {
     std::string remote_name;
@@ -1131,10 +1115,6 @@ int push_run(const std::vector<std::string>& args) {
     return 0;
 }
 
-// ---------------------------------------------------------------------------
-// serve
-// ---------------------------------------------------------------------------
-
 int serve_run(const std::vector<std::string>& args) {
     bool stdio_mode = false;
     std::string listen;
@@ -1204,10 +1184,6 @@ int serve_run(const std::vector<std::string>& args) {
     return server::serve_listen(listen, path_from_bytes(root), cert, key, quota_bytes);
 }
 
-// ---------------------------------------------------------------------------
-// key
-// ---------------------------------------------------------------------------
-
 int key_run(const std::vector<std::string>& args) {
     const std::string sub = arg_at(args, 2);
     if (sub.empty()) {
@@ -1264,10 +1240,6 @@ int key_run(const std::vector<std::string>& args) {
     return 1;
 }
 
-// ---------------------------------------------------------------------------
-// auth
-// ---------------------------------------------------------------------------
-
 int auth_run(const std::vector<std::string>& args) {
     const std::string sub = arg_at(args, 2);
     if (sub.empty()) {
@@ -1320,10 +1292,6 @@ int auth_run(const std::vector<std::string>& args) {
     auth_usage();
     return 1;
 }
-
-// ---------------------------------------------------------------------------
-// access
-// ---------------------------------------------------------------------------
 
 int access_run(const std::vector<std::string>& args) {
     const std::string sub = arg_at(args, 2);
@@ -1432,10 +1400,6 @@ int access_run(const std::vector<std::string>& args) {
     return 1;
 }
 
-// ---------------------------------------------------------------------------
-// whoami
-// ---------------------------------------------------------------------------
-
 int whoami_run(const std::vector<std::string>& args) {
     std::string remote;
     std::string url;
@@ -1498,9 +1462,6 @@ int whoami_run(const std::vector<std::string>& args) {
     return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Help
-// ---------------------------------------------------------------------------
 
 bool net_help(std::string_view command) {
     if (command == "remote") {

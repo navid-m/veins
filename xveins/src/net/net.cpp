@@ -122,9 +122,6 @@ std::string ssl_error_string() {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Stream
-// ---------------------------------------------------------------------------
 
 Stream::Stream(Stream&& other) noexcept {
     *this = std::move(other);
@@ -334,9 +331,6 @@ void Stream::close() {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Process spawning
-// ---------------------------------------------------------------------------
 
 #if defined(_WIN32)
 std::optional<Stream> spawn_argv(const std::vector<std::string>& argv) {
@@ -433,9 +427,6 @@ std::optional<Stream> spawn_argv(const std::vector<std::string>& argv) {
 }
 #endif
 
-// ---------------------------------------------------------------------------
-// TCP
-// ---------------------------------------------------------------------------
 
 std::optional<Socket> tcp_connect(std::string_view host, int port) {
     if (host.empty())
@@ -569,9 +560,6 @@ void close_socket(Socket socket) {
 #endif
 }
 
-// ---------------------------------------------------------------------------
-// Process/platform helpers
-// ---------------------------------------------------------------------------
 
 void ignore_sigpipe() {
 #if !defined(_WIN32)
@@ -635,9 +623,6 @@ std::string build_shell_command(const std::vector<std::string>& parts) {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// TLS
-// ---------------------------------------------------------------------------
 
 void* tls_server_ctx(std::string_view cert_path, std::string_view key_path) {
     SSL_CTX* ctx = SSL_CTX_new(TLS_server_method());

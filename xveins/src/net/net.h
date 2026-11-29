@@ -89,9 +89,6 @@ fs::path self_exe();
 std::string quote_shell(std::string_view word);
 std::string build_shell_command(const std::vector<std::string>& parts);
 
-// ---------------------------------------------------------------------------
-// TLS 1.3
-// ---------------------------------------------------------------------------
 
 void* tls_server_ctx(std::string_view cert_path, std::string_view key_path);
 void* tls_client_ctx(bool pinned);

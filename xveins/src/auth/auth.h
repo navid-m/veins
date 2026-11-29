@@ -28,10 +28,6 @@ std::optional<Key> load_key(std::string_view name);
 std::optional<Key> generate_key(std::string_view name);
 std::vector<std::string> list_key_names();
 
-// ---------------------------------------------------------------------------
-// Per-user key selection
-// ---------------------------------------------------------------------------
-
 fs::path auth_dir();
 std::string normalize_target(std::string_view target);
 bool set_key(std::string_view target, std::string_view key_name);
@@ -39,10 +35,6 @@ bool remove_key(std::string_view target);
 std::vector<std::string> list_credential_lines();
 bool local_key_exists(std::string_view name);
 std::optional<std::string> key_for_url(std::string_view url);
-
-// ---------------------------------------------------------------------------
-// Server access policy
-// ---------------------------------------------------------------------------
 
 struct AccessEntry {
     PublicKey public_key{};

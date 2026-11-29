@@ -31,9 +31,6 @@ void set_promisor_fetcher(PromisorFetcher fetcher) {
     promisor_fetcher = std::move(fetcher);
 }
 
-// ---------------------------------------------------------------------------
-// Layout
-// ---------------------------------------------------------------------------
 
 fs::path veins_dir(const fs::path& root) {
     return root / ".veins";
@@ -172,9 +169,6 @@ Result<fs::path> init_repo(const fs::path& path) {
     return root;
 }
 
-// ---------------------------------------------------------------------------
-// Pack decoding
-// ---------------------------------------------------------------------------
 
 std::optional<std::size_t> Pack::find_by_offset(std::uint64_t offset) const {
     std::size_t lo = 0;
@@ -350,9 +344,6 @@ Result<Pack> decode_pack(std::vector<std::uint8_t> data) {
     return pack;
 }
 
-// ---------------------------------------------------------------------------
-// Index
-// ---------------------------------------------------------------------------
 
 std::optional<std::size_t> Index::find(const Id& id) const {
     std::size_t lo = 0;
@@ -467,9 +458,6 @@ std::vector<std::uint8_t> encode_index(const std::vector<RecordMeta>& records,
     return bytes;
 }
 
-// ---------------------------------------------------------------------------
-// Pack encoding
-// ---------------------------------------------------------------------------
 
 static std::vector<std::uint8_t> zstd_compress(Bytes data, int level) {
     if (data.empty())
@@ -1086,9 +1074,6 @@ int repack_repository(const fs::path& root, int level, bool verbose) {
     return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Store
-// ---------------------------------------------------------------------------
 
 #if !defined(_WIN32)
 StoreHandle::StoreHandle(StoreHandle&& other) noexcept
@@ -1438,10 +1423,6 @@ bool Store::has_promisor(const fs::path& root) const {
     return text.find("promisor") != std::string_view::npos;
 }
 
-// ---------------------------------------------------------------------------
-// Writer
-// ---------------------------------------------------------------------------
-
 Id Writer::add(std::uint8_t type, const std::vector<std::uint8_t>& body) {
     const Id id = object_id(type, bytes_of(body));
     if (quota_hit_ || !seen_.insert(id).second)
@@ -1516,9 +1497,6 @@ int Writer::finish(const fs::path& root) {
     return write_pack(root, objects_, limit_);
 }
 
-// ---------------------------------------------------------------------------
-// View helpers
-// ---------------------------------------------------------------------------
 
 static bool id_less(const Id& a, const Id& b) {
     return std::memcmp(a.data(), b.data(), ID_LEN) < 0;
@@ -1782,9 +1760,6 @@ static void merge_view_into(View& dst, const View& src) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Transactions
-// ---------------------------------------------------------------------------
 
 Result<Txn> Txn::begin(const fs::path& root, Store& store) {
     Txn tx;
@@ -1885,9 +1860,6 @@ Status Txn::finish_chain(std::vector<ChainedOperation> operations) {
     return {};
 }
 
-// ---------------------------------------------------------------------------
-// Native commit map
-// ---------------------------------------------------------------------------
 
 static fs::path native_path(const fs::path& root) {
     return git_map_dir(root) / "native";
@@ -1925,9 +1897,6 @@ bool is_native(const std::vector<Id>& native, const Id& id) {
     return contains_id(native, id);
 }
 
-// ---------------------------------------------------------------------------
-// Graph
-// ---------------------------------------------------------------------------
 
 std::optional<LoadedCommit> load_commit(Store& store, const Id& id) {
     auto body = store.read_body(id, TYPE_COMMIT);
@@ -2166,9 +2135,6 @@ std::optional<Id> resolve_revision(Store& store, const View& view, std::string_v
     return std::nullopt;
 }
 
-// ---------------------------------------------------------------------------
-// Tree walking
-// ---------------------------------------------------------------------------
 
 static void join_path(std::string& prefix, std::string_view name) {
     if (!prefix.empty())
@@ -2334,9 +2300,6 @@ std::vector<TreeChange> compare_trees(Store& store, std::optional<Id> old_tree,
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// Blob content
-// ---------------------------------------------------------------------------
 
 static bool append_blob_data(Store& store, const Id& id, std::vector<std::uint8_t>& out,
                              std::size_t depth) {
@@ -2382,9 +2345,6 @@ std::optional<std::vector<std::uint8_t>> read_blob(Store& store, const Id& id) {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// fsck
-// ---------------------------------------------------------------------------
 
 namespace {
 

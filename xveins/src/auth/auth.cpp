@@ -186,10 +186,6 @@ Access invalid_access(std::int64_t line) {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Client keys
-// ---------------------------------------------------------------------------
-
 fs::path key_dir() {
     if (auto xdg = env_value("XDG_CONFIG_HOME"))
         return path_from_bytes(*xdg) / "veins" / "keys";
@@ -269,10 +265,6 @@ std::vector<std::string> list_key_names() {
     return out;
 }
 
-// ---------------------------------------------------------------------------
-// Per-user key selection
-// ---------------------------------------------------------------------------
-
 fs::path auth_dir() {
     const fs::path dir = key_dir();
     const fs::path parent = dir.parent_path();
@@ -344,10 +336,6 @@ std::optional<std::string> key_for_url(std::string_view url) {
     }
     return lookup_credential(dir, "default");
 }
-
-// ---------------------------------------------------------------------------
-// Server access policy
-// ---------------------------------------------------------------------------
 
 Access empty_access() {
     return Access{};

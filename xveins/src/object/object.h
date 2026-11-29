@@ -32,16 +32,10 @@ struct KeyValue {
     std::string value;
 };
 
-// ---------------------------------------------------------------------------
-// Names
-// ---------------------------------------------------------------------------
 
 bool valid_name(std::string_view name);
 bool valid_path(std::string_view path);
 
-// ---------------------------------------------------------------------------
-// Blobs
-// ---------------------------------------------------------------------------
 
 enum class BlobForm : std::uint8_t { Inline = 0, Leaf = 1, Interior = 2 };
 
@@ -69,9 +63,6 @@ struct BlobBuild {
 
 BlobBuild build_blob(Bytes data);
 
-// ---------------------------------------------------------------------------
-// Trees
-// ---------------------------------------------------------------------------
 
 constexpr std::uint8_t KIND_FILE = 1;
 constexpr std::uint8_t KIND_EXECUTABLE = 2;
@@ -95,9 +86,6 @@ struct Tree {
 Result<Tree> decode_tree(Bytes body);
 Result<std::vector<std::uint8_t>> encode_tree(const std::vector<TreeEntry>& entries);
 
-// ---------------------------------------------------------------------------
-// Commits
-// ---------------------------------------------------------------------------
 
 constexpr std::uint8_t RENAMES_UNKNOWN = 0;
 constexpr std::uint8_t RENAMES_RECORDED = 1;
@@ -125,9 +113,6 @@ struct Commit {
 Result<Commit> decode_commit(Bytes body);
 std::vector<std::uint8_t> encode_commit(const Commit& commit);
 
-// ---------------------------------------------------------------------------
-// Conflicts
-// ---------------------------------------------------------------------------
 
 struct ConflictValue {
     std::uint8_t kind = 0;
@@ -142,9 +127,6 @@ struct Conflict {
 Result<Conflict> decode_conflict(Bytes body);
 std::vector<std::uint8_t> encode_conflict(const Conflict& conflict);
 
-// ---------------------------------------------------------------------------
-// Operations and views
-// ---------------------------------------------------------------------------
 
 struct TargetSet {
     std::vector<std::optional<Id>> adds;
@@ -196,9 +178,6 @@ std::vector<std::uint8_t> encode_view(const View& view);
 Result<Operation> decode_operation(Bytes body);
 std::vector<std::uint8_t> encode_operation(const Operation& op);
 
-// ---------------------------------------------------------------------------
-// Graph, tree walking, and content
-// ---------------------------------------------------------------------------
 
 struct LoadedCommit {
     Commit commit;

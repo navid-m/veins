@@ -175,9 +175,6 @@ inline Unexpected<Error> fail_usage(std::string message) {
     return unexpected(Error::usage(std::move(message)));
 }
 
-// ---------------------------------------------------------------------------
-// Byte and string helpers
-// ---------------------------------------------------------------------------
 
 inline Bytes bytes_of(std::string_view s) {
     return Bytes(reinterpret_cast<const std::uint8_t*>(s.data()), s.size());
@@ -230,18 +227,12 @@ std::optional<Id> parse_id(std::string_view hex);
 std::string base32_encode(const ChangeId& id);
 bool base32_prefix_matches(std::string_view full, std::string_view prefix);
 
-// ---------------------------------------------------------------------------
-// Hashing and random bytes
-// ---------------------------------------------------------------------------
 
 std::array<std::uint8_t, 32> blake3_hash(Bytes data);
 Id object_id(std::uint8_t type_byte, Bytes body);
 std::array<std::uint8_t, 16> random_change_id();
 std::uint64_t random_u64();
 
-// ---------------------------------------------------------------------------
-// Binary reader / writer
-// ---------------------------------------------------------------------------
 
 class Reader {
 public:
@@ -346,9 +337,6 @@ private:
     std::vector<std::uint8_t> buf_;
 };
 
-// ---------------------------------------------------------------------------
-// Dates, terminal output
-// ---------------------------------------------------------------------------
 
 std::string format_utc(std::int64_t seconds);
 std::int64_t unix_now_seconds();
@@ -413,9 +401,6 @@ private:
     std::chrono::steady_clock::time_point last_draw_{};
 };
 
-// ---------------------------------------------------------------------------
-// Filesystem helpers
-// ---------------------------------------------------------------------------
 
 fs::path path_from_bytes(std::string_view bytes);
 std::string path_to_bytes(const fs::path& p);
@@ -455,9 +440,6 @@ struct StatInfo {
 };
 std::optional<StatInfo> stat_path(const fs::path& p);
 
-// ---------------------------------------------------------------------------
-// Configuration and identity
-// ---------------------------------------------------------------------------
 
 std::optional<std::string> repo_config_value(const fs::path& repo_root, std::string_view key);
 bool repo_config_set(const fs::path& repo_root, std::string_view key, std::string_view value);
@@ -492,9 +474,6 @@ std::optional<std::string> current_bookmark_name(const fs::path& repo_root);
 bool set_current_bookmark(const fs::path& repo_root, std::string_view name);
 bool clear_current_bookmark(const fs::path& repo_root);
 
-// ---------------------------------------------------------------------------
-// Ignore rules
-// ---------------------------------------------------------------------------
 
 struct IgnoreRule {
     std::string pattern;

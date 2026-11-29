@@ -14,9 +14,6 @@ namespace vn {
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// Object access that also sees pending transaction objects
-// ---------------------------------------------------------------------------
 
 bool same_id(const Id& a, const Id& b) {
     return std::memcmp(a.data(), b.data(), ID_LEN) == 0;
@@ -166,9 +163,6 @@ Id add_blob(Txn& tx, Bytes data) {
     return build.root;
 }
 
-// ---------------------------------------------------------------------------
-// Three-way line merge
-// ---------------------------------------------------------------------------
 
 struct DiffOp {
     char tag = ' ';
@@ -461,9 +455,6 @@ std::optional<EditResult> merge_blobs(Store& store, Txn* tx, const Id& base_id, 
                        split_lines(bytes_of(*theirs)), adjacent);
 }
 
-// ---------------------------------------------------------------------------
-// Rename detection
-// ---------------------------------------------------------------------------
 
 struct RenamePair {
     std::string old_path;
@@ -645,9 +636,6 @@ int rename_similar_pct(const fs::path& root) {
 
 namespace {
 
-// ---------------------------------------------------------------------------
-// Rename maps
-// ---------------------------------------------------------------------------
 
 using RenameMap = std::vector<std::pair<std::string, std::string>>;
 
@@ -1237,9 +1225,6 @@ MergeOutcome treemerge(const fs::path& repo, Txn& tx, Store& store,
     return MergeOutcome{build_from_entries(tx, out), rerere};
 }
 
-// ---------------------------------------------------------------------------
-// Commit-level merge helpers
-// ---------------------------------------------------------------------------
 
 bool contains_id_vec(const std::vector<Id>& ids, const Id& id) {
     for (const auto& candidate : ids) {
@@ -1422,9 +1407,6 @@ bool adjacent_config(const fs::path& root) {
     return value && *value == "merge";
 }
 
-// ---------------------------------------------------------------------------
-// Tree editing
-// ---------------------------------------------------------------------------
 
 std::optional<Id> tree_edit_into(Txn& tx, Store& store, const Id& tree_id, std::string_view path,
                                  bool present, std::uint8_t kind, const Id& target,
@@ -1473,9 +1455,6 @@ std::optional<Id> tree_edit_replace(Txn& tx, Store& store, const Id& root, std::
     return edited;
 }
 
-// ---------------------------------------------------------------------------
-// Conflicts
-// ---------------------------------------------------------------------------
 
 std::string conflict_kind_label(const Conflict& conflict) {
     for (const auto& value : conflict.adds) {
@@ -1521,9 +1500,6 @@ std::vector<FlatEntry> flatten_store(Store& store, const Id& tree) {
     return flatten_any_sorted(store, nullptr, std::optional<Id>{tree});
 }
 
-// ---------------------------------------------------------------------------
-// Commands
-// ---------------------------------------------------------------------------
 
 int merge_command(const std::vector<std::string>& revs) {
     if (revs.empty()) {
@@ -2030,9 +2006,6 @@ int resolve_command(std::string_view take, std::string_view tool,
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Argument parsing
-// ---------------------------------------------------------------------------
 
 int merge_run(const std::vector<std::string>& args) {
     std::vector<std::string> revs;

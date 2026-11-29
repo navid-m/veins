@@ -81,9 +81,6 @@ Error Error::usage(std::string message) {
     return Error{ErrorKind::Usage, 0, std::move(message)};
 }
 
-// ---------------------------------------------------------------------------
-// Hex / base32
-// ---------------------------------------------------------------------------
 
 static char hex_digit(std::uint8_t v) {
     return static_cast<char>(v < 10 ? '0' + v : 'a' + (v - 10));
@@ -174,9 +171,6 @@ bool base32_prefix_matches(std::string_view full, std::string_view prefix) {
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// Hashing and randomness
-// ---------------------------------------------------------------------------
 
 std::array<std::uint8_t, 32> blake3_hash(Bytes data) {
     std::array<std::uint8_t, 32> out{};
@@ -244,9 +238,6 @@ std::uint64_t random_u64() {
     return value;
 }
 
-// ---------------------------------------------------------------------------
-// Reader / writer
-// ---------------------------------------------------------------------------
 
 Result<std::uint8_t> Reader::u8() {
     if (pos_ >= data_.size())
@@ -514,9 +505,6 @@ void ByteWriter::time_ms(const Reader::TimeMs& t) {
     i16le(t.tz_min);
 }
 
-// ---------------------------------------------------------------------------
-// Time / terminal
-// ---------------------------------------------------------------------------
 
 std::size_t available_cpu_count() {
 #if defined(_WIN32)
@@ -897,9 +885,6 @@ void Progress::draw_locked() {
     std::cerr.flush();
 }
 
-// ---------------------------------------------------------------------------
-// Filesystem
-// ---------------------------------------------------------------------------
 
 fs::path path_from_bytes(std::string_view bytes) {
 #if defined(_WIN32)
@@ -1331,9 +1316,6 @@ bool is_executable(const fs::path& p) {
     return info && info->executable;
 }
 
-// ---------------------------------------------------------------------------
-// Configuration
-// ---------------------------------------------------------------------------
 
 static std::string_view trim_view(std::string_view s) {
     std::size_t start = 0;
@@ -1899,9 +1881,6 @@ Sig identity_signature(const fs::path& repo_root) {
     return sig;
 }
 
-// ---------------------------------------------------------------------------
-// Ignore rules
-// ---------------------------------------------------------------------------
 
 IgnoreRules ignore_empty() {
     return {};

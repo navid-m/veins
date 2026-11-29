@@ -30,9 +30,6 @@ bool type_valid(std::uint8_t type) {
     return type >= TYPE_CHUNK && type <= TYPE_VIEW;
 }
 
-// ---------------------------------------------------------------------------
-// Names
-// ---------------------------------------------------------------------------
 
 static bool is_dot_name(std::string_view s) {
     return s == "." || s == "..";
@@ -82,9 +79,6 @@ bool valid_path(std::string_view path) {
     return true;
 }
 
-// ---------------------------------------------------------------------------
-// FastCDC
-// ---------------------------------------------------------------------------
 
 static std::array<std::uint64_t, 256> make_gear_table() {
     static constexpr std::uint8_t prefix[] = {'v', 'e', 'i', 'n', 's', '/', 'f', 'a', 's', 't', 'c',
@@ -137,9 +131,6 @@ std::size_t fastcdc_next(Bytes data) {
     return limit;
 }
 
-// ---------------------------------------------------------------------------
-// Blobs
-// ---------------------------------------------------------------------------
 
 Result<std::vector<std::uint8_t>> encode_inline_blob(Bytes data) {
     ByteWriter w(data.size() + 8);
@@ -286,9 +277,6 @@ BlobBuild build_blob(Bytes data) {
     return build;
 }
 
-// ---------------------------------------------------------------------------
-// Trees
-// ---------------------------------------------------------------------------
 
 static bool valid_tree_kind(std::uint8_t kind) {
     return kind >= KIND_FILE && kind <= KIND_CONFLICT;
@@ -364,9 +352,6 @@ Result<std::vector<std::uint8_t>> encode_tree(const std::vector<TreeEntry>& entr
     return w.take();
 }
 
-// ---------------------------------------------------------------------------
-// Commits
-// ---------------------------------------------------------------------------
 
 static Result<std::vector<Id>> read_parents(Reader& r) {
     const auto n = r.list_len(1024);
@@ -536,9 +521,6 @@ std::vector<std::uint8_t> encode_commit(const Commit& commit) {
     return w.take();
 }
 
-// ---------------------------------------------------------------------------
-// Conflicts
-// ---------------------------------------------------------------------------
 
 static bool conflict_kind_valid(std::uint8_t kind) {
     return kind == 0 || (kind >= KIND_FILE && kind <= KIND_CONFLICT);
@@ -638,9 +620,6 @@ std::vector<std::uint8_t> encode_conflict(const Conflict& conflict) {
     return w.take();
 }
 
-// ---------------------------------------------------------------------------
-// Views
-// ---------------------------------------------------------------------------
 
 static bool view_name_valid(std::string_view name) {
     if (name.empty() || name.size() > MAX_NAME_LEN)
@@ -926,9 +905,6 @@ std::vector<std::uint8_t> encode_view(const View& view) {
     return w.take();
 }
 
-// ---------------------------------------------------------------------------
-// Operations
-// ---------------------------------------------------------------------------
 
 Result<Operation> decode_operation(Bytes body) {
     Reader r(body);

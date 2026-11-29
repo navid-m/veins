@@ -241,10 +241,6 @@ private:
     Writer writer_;
 };
 
-// ---------------------------------------------------------------------------
-// Operation state and view mutations
-// ---------------------------------------------------------------------------
-
 std::vector<Id> read_heads(const fs::path& root);
 bool write_head(const fs::path& root, const Id& id);
 bool delete_head(const fs::path& root, const Id& id);

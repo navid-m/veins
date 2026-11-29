@@ -99,10 +99,6 @@ for d in range(start, stop):
 PY
 }
 
-# ---------------------------------------------------------------------------
-# Keys and access
-# ---------------------------------------------------------------------------
-
 run_cpp key generate benchkey >"$WORK/key.txt"
 PUB=$(awk '/public key:/ {print $3}' "$WORK/key.txt")
 if [ -z "$PUB" ]; then
@@ -115,10 +111,6 @@ grant_access() {
 	(cd "$1" && run_cpp access anonymous on &&
 		run_cpp access add -role write -key "$PUB" -name bench >/dev/null)
 }
-
-# ---------------------------------------------------------------------------
-# Dataset: 360 small files, a 2 MiB old blob, and a 1 MiB head blob.
-# ---------------------------------------------------------------------------
 
 (
 	cd "$WORK/bench_src"
@@ -160,10 +152,6 @@ grant_access "$WORK/bench_src"
 )
 grant_access "$WORK/push_pristine"
 
-# ---------------------------------------------------------------------------
-# Prepared client/server repositories
-# ---------------------------------------------------------------------------
-
 run_cpp clone "file://$WORK/bench_src" "$WORK/fetch_pristine_cpp" -blobs:all >/dev/null
 run_sx clone "file://$WORK/bench_src" "$WORK/fetch_pristine_sx" -blobs:all >/dev/null
 run_cpp clone "file://$WORK/bench_src" "$WORK/lazy_pristine_cpp" -blobs:none >/dev/null
@@ -186,10 +174,6 @@ run_sx clone "file://$WORK/push_pristine" "$WORK/push_client_sx" >/dev/null
 	run_sx remote set-url origin "file://$WORK/push_srv_sx"
 )
 
-# ---------------------------------------------------------------------------
-# ssh shim: execute the remote `vn serve -stdio ...` command locally.
-# ---------------------------------------------------------------------------
-
 cat >"$WORK/fakebin/ssh" <<'SH'
 #!/bin/sh
 while [ $# -gt 0 ]; do
@@ -204,10 +188,6 @@ shift
 exec /bin/sh -c "$*"
 SH
 chmod +x "$WORK/fakebin/ssh"
-
-# ---------------------------------------------------------------------------
-# TLS certificate and servers
-# ---------------------------------------------------------------------------
 
 cat >"$WORK/openssl.cnf" <<EOF
 [req]
@@ -273,10 +253,6 @@ mkdir -p "$WORK/whoami_repo"
 		-key:benchkey -pin:"$PIN" >/dev/null
 )
 
-# ---------------------------------------------------------------------------
-# Hyperfine prepare scripts
-# ---------------------------------------------------------------------------
-
 write_prepare() {
 	path="$WORK/$1"
 	shift
@@ -307,10 +283,6 @@ write_prepare prepare_tls.sh \
 	"rm -rf '$WORK/clone_tls_cpp' '$WORK/clone_tls_sx'"
 write_prepare prepare_noop.sh \
 	"exit 0"
-
-# ---------------------------------------------------------------------------
-# Run hyperfine
-# ---------------------------------------------------------------------------
 
 run_pair() {
 	name=$1
@@ -368,9 +340,6 @@ run_pair whoami-tls "$WORK/prepare_noop.sh" "$WHOAMI_RUNS" 2 \
 cleanup
 trap - 0 2 15
 
-# ---------------------------------------------------------------------------
-# BENCHES.md
-# ---------------------------------------------------------------------------
 
 python3 - "$WORK" >"$WORK/summary.md" <<'PY'
 import json, os, sys

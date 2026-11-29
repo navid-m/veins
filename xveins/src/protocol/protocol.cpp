@@ -182,10 +182,6 @@ std::string id_text(const Id& id) {
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Message codecs
-// ---------------------------------------------------------------------------
-
 std::vector<std::uint8_t> encode_hello(const Hello& hello) {
     ByteWriter writer(128);
     put_u16_be(writer, hello.min_version);
@@ -525,10 +521,6 @@ std::string_view role_name(std::uint8_t role) {
     return "anonymous";
 }
 
-// ---------------------------------------------------------------------------
-// URLs
-// ---------------------------------------------------------------------------
-
 std::optional<Url> parse_url(std::string_view url) {
     constexpr std::string_view file_prefix = "file://";
     constexpr std::string_view ssh_prefix = "ssh://";
@@ -562,10 +554,6 @@ std::string url_repo_name(std::string_view url) {
         return {};
     return parsed->path;
 }
-
-// ---------------------------------------------------------------------------
-// Client
-// ---------------------------------------------------------------------------
 
 void Client::set_error(std::string text) {
     last_error_ = std::move(text);

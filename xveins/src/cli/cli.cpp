@@ -2431,10 +2431,6 @@ int run_inf(const std::vector<std::string>& args) {
     return 0;
 }
 
-// ---------------------------------------------------------------------------
-// Help
-// ---------------------------------------------------------------------------
-
 void usage() {
     std::cout << "veins is a tool for managing source code\n";
     std::cout << "\n";
