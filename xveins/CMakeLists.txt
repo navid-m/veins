@@ -212,6 +212,12 @@ function(vn_configure_target target)
         if(VN_STRIP_RELEASE)
             target_link_options(${target} PRIVATE $<$<CONFIG:Release>:-s>)
         endif()
+        # Linking the C++ runtime statically avoids loading libstdc++/libgcc
+        # at startup. For short-lived commands that is a measurable share of
+        # total wall time on every invocation.
+        if(UNIX AND NOT APPLE)
+            target_link_options(${target} PRIVATE -static-libstdc++ -static-libgcc)
+        endif()
         if(VN_HARDEN)
             target_compile_options(${target} PRIVATE
                 $<$<CONFIG:Release>:-fstack-protector-strong>

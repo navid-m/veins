@@ -18,6 +18,8 @@
 
 #if !defined(_WIN32)
 #include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -1078,8 +1080,12 @@ int repack_repository(const fs::path& root, int level, bool verbose) {
 #if !defined(_WIN32)
 StoreHandle::StoreHandle(StoreHandle&& other) noexcept
     : path(std::move(other.path)), mtime_ns(other.mtime_ns), index(std::move(other.index)),
-      pack(std::move(other.pack)), fd(other.fd.load(std::memory_order_relaxed)) {
+      pack(std::move(other.pack)), fd(other.fd.load(std::memory_order_relaxed)),
+      map(other.map.load(std::memory_order_relaxed)),
+      map_len(other.map_len.load(std::memory_order_relaxed)) {
     other.fd.store(-1, std::memory_order_relaxed);
+    other.map.store(nullptr, std::memory_order_relaxed);
+    other.map_len.store(0, std::memory_order_relaxed);
 }
 
 StoreHandle& StoreHandle::operator=(StoreHandle&& other) noexcept {
@@ -1088,12 +1094,19 @@ StoreHandle& StoreHandle::operator=(StoreHandle&& other) noexcept {
     const int current = fd.load(std::memory_order_relaxed);
     if (current >= 0)
         ::close(current);
+    void* current_map = map.load(std::memory_order_relaxed);
+    if (current_map)
+        ::munmap(current_map, map_len.load(std::memory_order_relaxed));
     path = std::move(other.path);
     mtime_ns = other.mtime_ns;
     index = std::move(other.index);
     pack = std::move(other.pack);
     fd.store(other.fd.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    map.store(other.map.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    map_len.store(other.map_len.load(std::memory_order_relaxed), std::memory_order_relaxed);
     other.fd.store(-1, std::memory_order_relaxed);
+    other.map.store(nullptr, std::memory_order_relaxed);
+    other.map_len.store(0, std::memory_order_relaxed);
     return *this;
 }
 
@@ -1101,6 +1114,9 @@ StoreHandle::~StoreHandle() {
     const int current = fd.load(std::memory_order_relaxed);
     if (current >= 0)
         ::close(current);
+    void* current_map = map.load(std::memory_order_relaxed);
+    if (current_map)
+        ::munmap(current_map, map_len.load(std::memory_order_relaxed));
 }
 #else
 StoreHandle::StoreHandle(StoreHandle&& other) noexcept = default;
@@ -1129,11 +1145,57 @@ static int handle_fd(StoreHandle& handle) {
 #endif
 }
 
+static const void* handle_mapping(StoreHandle& handle, std::size_t& length) {
+#if !defined(_WIN32)
+    const void* cached = handle.map.load(std::memory_order_acquire);
+    if (cached) {
+        length = handle.map_len.load(std::memory_order_relaxed);
+        return cached;
+    }
+    const int fd = handle_fd(handle);
+    if (fd < 0)
+        return nullptr;
+    struct stat st {};
+    if (::fstat(fd, &st) != 0 || st.st_size <= 0 ||
+        static_cast<std::uint64_t>(st.st_size) > MAX_STORE_PACK_BYTES)
+        return nullptr;
+    const std::size_t n = static_cast<std::size_t>(st.st_size);
+    void* mapped = ::mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (mapped == MAP_FAILED)
+        return nullptr;
+    handle.map_len.store(n, std::memory_order_relaxed);
+    void* expected = nullptr;
+    if (!handle.map.compare_exchange_strong(expected, mapped, std::memory_order_acq_rel,
+                                            std::memory_order_acquire)) {
+        ::munmap(mapped, n);
+        length = handle.map_len.load(std::memory_order_relaxed);
+        return expected;
+    }
+    length = n;
+    return mapped;
+#else
+    (void)handle;
+    (void)length;
+    return nullptr;
+#endif
+}
+
 static std::optional<std::vector<std::uint8_t>>
 read_handle_range(StoreHandle& handle, std::uint64_t offset, std::size_t length) {
     if (static_cast<std::uint64_t>(length) > MAX_STORE_PACK_BYTES)
         return std::nullopt;
 #if !defined(_WIN32)
+    std::size_t mapped_len = 0;
+    if (const void* mapped = handle_mapping(handle, mapped_len)) {
+        if (offset >= mapped_len)
+            return std::vector<std::uint8_t>{};
+        const std::size_t available = static_cast<std::size_t>(
+            std::min<std::uint64_t>(length, mapped_len - offset));
+        std::vector<std::uint8_t> data(available);
+        if (available > 0)
+            std::memcpy(data.data(), static_cast<const std::uint8_t*>(mapped) + offset, available);
+        return data;
+    }
     const int fd = handle_fd(handle);
     if (fd < 0)
         return std::nullopt;

@@ -110,6 +110,8 @@ struct StoreHandle {
     std::optional<Pack> pack;
 #if !defined(_WIN32)
     std::atomic<int> fd{-1};
+    std::atomic<void*> map{nullptr};
+    std::atomic<std::size_t> map_len{0};
 #endif
 
     StoreHandle() = default;
