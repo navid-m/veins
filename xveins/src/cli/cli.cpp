@@ -2974,7 +2974,7 @@ int cli_run(const std::vector<std::string>& args) {
         return fetch_run(args);
     if (cmd == "gg")
         return gg_run(args);
-    if (cmd == "push")
+    if (cmd == "push" || "psh")
         return push_run(args);
     if (cmd == "serve")
         return serve_run(args);

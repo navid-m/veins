@@ -1536,7 +1536,7 @@ bool net_help(std::string_view command) {
         std::cout << "then origin, then the first configured remote\n";
         return true;
     }
-    if (command == "push") {
+    if (command == "push" || command == "psh") {
         std::cout << "usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]\n\n";
         std::cout << "push a bookmark to a configured native remote\n\n";
         std::cout << "without <bookmark>, the current bookmark is pushed\n";
