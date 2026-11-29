@@ -803,54 +803,61 @@ int clone_run(const std::vector<std::string>& args) {
     return 0;
 }
 
-int fetch_run(const std::vector<std::string>& args) {
+struct FetchOptions {
     std::string remote_name;
     std::string path = ".";
     std::string explicit_key;
     std::string explicit_pin;
     bool have_remote = false;
+};
+
+bool parse_fetch_options(const std::vector<std::string>& args, FetchOptions& options) {
     for (std::size_t i = 2; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (starts_with(arg, "-key:")) {
-            explicit_key = arg.substr(5);
-            if (starts_with(explicit_key, "ed25519:")) {
+            options.explicit_key = arg.substr(5);
+            if (starts_with(options.explicit_key, "ed25519:")) {
                 error_prefix();
                 std::cout << "-key: expects a local key name, not a public key\n";
-                return 1;
+                return false;
             }
         } else if (starts_with(arg, "-pin:")) {
-            explicit_pin = arg.substr(5);
+            options.explicit_pin = arg.substr(5);
         } else if (is_flag(arg)) {
             error_prefix();
             std::cout << "unknown flag: " << arg << "\n";
-            return 1;
-        } else if (!have_remote) {
-            remote_name = arg;
-            have_remote = true;
+            return false;
+        } else if (!options.have_remote) {
+            options.remote_name = arg;
+            options.have_remote = true;
         } else {
-            path = arg;
+            options.path = arg;
         }
     }
-    auto repo = discover_repo(path_from_bytes(path));
+    return true;
+}
+
+int fetch_command(FetchOptions& options) {
+    auto repo = discover_repo(path_from_bytes(options.path));
     if (!repo) {
         error_prefix();
         std::cout << "not a veins repository\n";
         return 1;
     }
     const fs::path root = *repo;
-    if (!have_remote)
-        remote_name = active_remote(root);
-    auto url = config_value(root, remote_key(remote_name, "url"));
+    if (!options.have_remote)
+        options.remote_name = active_remote(root);
+    auto url = config_value(root, remote_key(options.remote_name, "url"));
     if (!url) {
         error_prefix();
         std::cout << "unknown remote\n";
         return 1;
     }
     std::string key;
-    if (!explicit_key.empty()) {
-        key = explicit_key;
+    if (!options.explicit_key.empty()) {
+        key = options.explicit_key;
     } else {
-        auto configured = config_value(root, remote_key(remote_name, "key"));
+        auto configured = config_value(root, remote_key(options.remote_name, "key"));
         if (configured && auth::local_key_exists(*configured))
             key = *configured;
         if (key.empty()) {
@@ -859,9 +866,9 @@ int fetch_run(const std::vector<std::string>& args) {
         }
     }
     std::string pin;
-    if (!explicit_pin.empty()) {
-        pin = explicit_pin;
-    } else if (auto configured = config_value(root, remote_key(remote_name, "tls-pin"))) {
+    if (!options.explicit_pin.empty()) {
+        pin = options.explicit_pin;
+    } else if (auto configured = config_value(root, remote_key(options.remote_name, "tls-pin"))) {
         pin = *configured;
     }
     const std::string repo_name = proto::url_repo_name(*url);
@@ -900,13 +907,150 @@ int fetch_run(const std::vector<std::string>& args) {
             return 1;
         }
     }
-    if (!apply_refs(root, refs, remote_name, false)) {
+    if (!apply_refs(root, refs, options.remote_name, false)) {
         error_prefix();
         std::cout << "cannot write repository state\n";
         return 1;
     }
     info_prefix();
-    std::cout << "fetched from " << remote_name << "\n";
+    std::cout << "fetched from " << options.remote_name << "\n";
+    return 0;
+}
+
+int fetch_run(const std::vector<std::string>& args) {
+    FetchOptions options;
+    if (!parse_fetch_options(args, options))
+        return 1;
+    return fetch_command(options);
+}
+
+bool commit_is_ancestor(Store& store, const Id& ancestor, const Id& descendant) {
+    if (same_id(ancestor, descendant))
+        return true;
+    const std::vector<Id> commits = collect_commits(store, std::vector<Id>{descendant});
+    for (const auto& id : commits) {
+        if (same_id(ancestor, id))
+            return true;
+    }
+    return false;
+}
+
+int pull_run(const std::vector<std::string>& args) {
+    FetchOptions options;
+    if (!parse_fetch_options(args, options))
+        return 1;
+    if (fetch_command(options) != 0)
+        return 1;
+
+    auto repo = discover_repo(path_from_bytes(options.path));
+    if (!repo) {
+        error_prefix();
+        std::cout << "not a veins repository\n";
+        return 1;
+    }
+    const fs::path root = *repo;
+    Store store = Store::open_all(root);
+    const int snap = snapshot_run(root, store);
+    if (snap != 0)
+        return snap;
+
+    auto bookmark_name = current_bookmark_name(root);
+    if (!bookmark_name) {
+        error_prefix();
+        std::cout << "no current bookmark; check out a bookmark before pulling\n";
+        return 1;
+    }
+    auto view = current_view(root, store);
+    if (!view) {
+        error_prefix();
+        std::cout << "no operation state\n";
+        return 1;
+    }
+    const auto index = find_bookmark(*view, *bookmark_name);
+    if (!index) {
+        error_prefix();
+        std::cout << "current bookmark is missing: " << *bookmark_name << "\n";
+        return 1;
+    }
+    const auto& bookmark = view->bookmarks[*index];
+    if (bookmark.targets.adds.size() != 1 || !bookmark.targets.adds.front()) {
+        error_prefix();
+        std::cout << "current bookmark is conflicted: " << *bookmark_name << "\n";
+        return 1;
+    }
+    const Id local_target = *bookmark.targets.adds.front();
+
+    std::optional<Id> remote_target;
+    for (const auto& ref : view->remote_refs) {
+        if (ref.remote == options.remote_name && ref.name == *bookmark_name) {
+            remote_target = ref.target;
+            break;
+        }
+    }
+    const std::string remote_ref = options.remote_name + "/" + *bookmark_name;
+    if (!remote_target) {
+        error_prefix();
+        std::cout << "no " << remote_ref << " on remote " << options.remote_name << "\n";
+        return 1;
+    }
+
+    if (auto wc = working_copy_id(*view)) {
+        auto loaded = load_commit(store, *wc);
+        if (!loaded) {
+            error_prefix();
+            std::cout << "cannot read working-copy commit\n";
+            return 1;
+        }
+        if (tree_conflicted(store, loaded->commit.root_tree)) {
+            error_prefix();
+            std::cout << "working copy has unresolved conflicts\n";
+            return 1;
+        }
+        if (has_changes(store, *loaded)) {
+            error_prefix();
+            std::cout << "working copy has uncommitted changes; commit them before pulling\n";
+            return 1;
+        }
+    }
+
+    if (same_id(local_target, *remote_target)) {
+        info_prefix();
+        std::cout << "already up to date with " << remote_ref << "\n";
+        return checkout_run(root, *bookmark_name);
+    }
+    if (!commit_is_ancestor(store, local_target, *remote_target)) {
+        if (commit_is_ancestor(store, *remote_target, local_target)) {
+            info_prefix();
+            std::cout << "local " << *bookmark_name << " is ahead of " << remote_ref << "\n";
+            return 0;
+        }
+        error_prefix();
+        std::cout << "local " << *bookmark_name << " and " << remote_ref
+                  << " have diverged; use 'vn merge " << remote_ref << "' or 'vn rebase'\n";
+        return 1;
+    }
+
+    auto tx = Txn::begin(root, store);
+    if (!tx) {
+        error_prefix();
+        std::cout << "cannot load repository state\n";
+        return 1;
+    }
+    set_bookmark_target(tx->view(), *bookmark_name, *remote_target);
+    rebuild_heads(tx->view());
+    const auto status = tx->finish("pull " + *bookmark_name + " from " + options.remote_name);
+    if (!status) {
+        error_prefix();
+        std::cout << "cannot write repository state\n";
+        return 1;
+    }
+    store.refresh(root);
+
+    const int checkout = checkout_run(root, *bookmark_name);
+    if (checkout != 0)
+        return checkout;
+    info_prefix();
+    std::cout << "pulled " << *bookmark_name << " from " << options.remote_name << "\n";
     return 0;
 }
 
@@ -1462,7 +1606,6 @@ int whoami_run(const std::vector<std::string>& args) {
     return 0;
 }
 
-
 bool net_help(std::string_view command) {
     if (command == "remote") {
         std::cout << "usage: vn remote <add|set-url|list|remove> ...\n\n";
@@ -1496,6 +1639,16 @@ bool net_help(std::string_view command) {
                      "remote\n\n";
         std::cout << "without <remote>, the active remote is used\n";
         std::cout << "auth falls back to remote.<name>.key, then 'vn auth use'\n";
+        return true;
+    }
+    if (command == "pull" || command == "pl") {
+        std::cout << "usage: vn pull [-key:<name>] [<remote>] [path]\n\n";
+        std::cout << "fetch the active remote and fast-forward the current "
+                     "bookmark\n\n";
+        std::cout << "the working copy is checked out after a fast-forward\n";
+        std::cout << "when local and remote history have diverged, use 'vn merge' "
+                     "or 'vn rebase'\n";
+        std::cout << "alias: pl\n";
         return true;
     }
     if (command == "gg") {

@@ -73,6 +73,51 @@ void protocol_push_fetch(test::Context& t) {
     t.expect_contains(f.vn({"log", "-rev", "o/master"}, clone_a).out, "clone b change");
 }
 
+void protocol_pull_fast_forwards_and_detects_divergence(test::Context& t) {
+    VnFixture f;
+    make_source_repository(f);
+    const fs::path source = f.root / "source";
+    const std::string key_info = f.vn({"key", "generate", "integration"}, source).out;
+    std::string public_key;
+    for (const std::string& line : split_lines(key_info)) {
+        if (line.starts_with("public key: ")) {
+            public_key = line.substr(std::string("public key: ").size());
+            break;
+        }
+    }
+    t.expect(!public_key.empty());
+    f.vn({"access", "add", "-role", "write", "-key", public_key, "-name", "integration"}, source);
+
+    const fs::path clone_a = f.root / "clone-a";
+    const fs::path clone_b = f.root / "clone-b";
+    f.vn({"clone", "file://" + source.string(), clone_a.string()}, f.root);
+    f.vn({"clone", "file://" + source.string(), clone_b.string()}, f.root);
+    f.vn({"cfg", "remote.o.key", "integration"}, clone_a);
+    f.vn({"cfg", "remote.o.key", "integration"}, clone_b);
+
+    f.write("b.txt", "from b\n", clone_b);
+    f.commit("b change", clone_b);
+    f.vn({"psh", "o", "master"}, clone_b);
+
+    const CommandResult pulled = f.vn({"pl"}, clone_a);
+    t.expect_contains(pulled.out, "pulled master from o");
+    t.expect(f.exists("b.txt", clone_a));
+    t.expect_eq(f.read("b.txt", clone_a), "from b\n");
+    t.expect_contains(f.vn({"stat"}, clone_a).out, "working copy clean");
+    t.expect_contains(f.vn({"pull"}, clone_a).out, "already up to date");
+
+    f.write("a.txt", "dirty\n", clone_a);
+    f.failed({"pull"}, "uncommitted changes", clone_a);
+    f.commit("local change", clone_a);
+
+    f.write("b2.txt", "from b again\n", clone_b);
+    f.commit("b second change", clone_b);
+    f.vn({"psh", "o", "master"}, clone_b);
+
+    f.failed({"pull"}, "diverged", clone_a);
+    t.expect(!f.exists("b2.txt", clone_a));
+}
+
 void protocol_bad_inputs(test::Context& t) {
     (void)t;
     VnFixture f;
@@ -98,6 +143,8 @@ test::Suite protocol_suite() {
             {
                 {"clone_whoami", protocol_clone_whoami},
                 {"push_fetch", protocol_push_fetch},
+                {"pull_fast_forwards_and_detects_divergence",
+                 protocol_pull_fast_forwards_and_detects_divergence},
                 {"bad_inputs", protocol_bad_inputs},
             }};
 }

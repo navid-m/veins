@@ -2440,6 +2440,7 @@ void usage() {
     std::cout << "  remote       manage native remotes\n";
     std::cout << "  clone        clone a repository over the native protocol\n";
     std::cout << "  fetch        fetch from a native remote\n";
+    std::cout << "  pull         fetch and fast-forward the current bookmark; alias: pl\n";
     std::cout << "  gg           fetch the active remote, or clone a URL\n";
     std::cout << "  push         push a bookmark to a native remote\n";
     std::cout << "  serve        run the native server over stdio or TLS\n";
@@ -3026,6 +3027,8 @@ int cli_run(const std::vector<std::string>& args) {
         return clone_run(args);
     if (cmd == "fetch")
         return fetch_run(args);
+    if (cmd == "pull" || cmd == "pl")
+        return pull_run(args);
     if (cmd == "gg")
         return gg_run(args);
     if (cmd == "push" || cmd == "psh")

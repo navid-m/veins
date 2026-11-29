@@ -1143,7 +1143,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
 | `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers.
 | `vn remote add\|set-url\|list\|remove ...` | Manage native remotes stored in local config.
-| `vn fetch [<remote>]`, `vn push [<remote>] [<bookmark>]` | Native protocol. Both use the active remote when none is given; `push` uses the current bookmark when omitted.
+| `vn fetch [<remote>]`, `vn pull [<remote>]`, `vn push [<remote>] [<bookmark>]` | Native protocol. All use the active remote when none is given; `push` uses the current bookmark when omitted. `pull` fast-forwards the current bookmark and checks it out.
 | `vn git import [-source:<gitdir>] [-remote:<url>] [-remote-name:<name>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
 | `vn serve -stdio <repo>`, `vn serve -listen <addr:port> -root <dir> ...` | Run the native server over stdio or TLS.
 | `vn key generate\|list\|show\|import` | Manage client keys.
@@ -1158,7 +1158,9 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 
 `vn co <bookmark>` and `vn bmk set <name>` set the current bookmark, stored as `bookmark.current` in local config. `vn clone` and `vn git import` initialize it from the default branch (the checked-out or imported `HEAD`). Snapshots, `describe`, and `go` advance the current bookmark, and `vn push <remote>` uses it when no bookmark argument is given.
 
-`vn fetch` and `vn push` use the active remote when no remote is named: `remote.current`, then `remote.default`, then `o`, then the first configured remote. A native clone records its source as remote `o` and sets `remote.default = o`, so `vn psh o` and bare `vn psh` work immediately after cloning.
+`vn fetch`, `vn pull`, and `vn push` use the active remote when no remote is named: `remote.current`, then `remote.default`, then `o`, then the first configured remote. A native clone records its source as remote `o` and sets `remote.default = o`, so `vn psh o` and bare `vn psh` work immediately after cloning.
+
+`vn pull` fetches the active remote, then fast-forwards the current bookmark to its remote-tracking ref and checks it out. It refuses to run when the working copy has uncommitted changes or unresolved conflicts, and reports an error when the local and remote histories have diverged; in that case use `vn merge` or `vn rebase`. `vn pl` is an alias.
 
 `vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. `-lN` limits the output to the last N commits (newest N), while `-fN` shows the first N commits (oldest N) in oldest-first order. The separated forms `-l N` and `-f N`, and the bare forms `lN` and `fN`, are also accepted. `-p` pages the output through `$PAGER` (or `less -R` when unset) and shows the full history unless `-l` or `-f` is given. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 
