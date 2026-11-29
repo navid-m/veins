@@ -3,3 +3,6 @@ Testing
 *.pyc
 .vscode
 .DS_Store
+REPORT.json
+REPORT.md
+compare_impls.py
