@@ -48,8 +48,8 @@ pub fn current_view(root: &Path, store: &mut Store) -> Result<Option<View>> {
     let Some(first) = heads.first() else {
         return Ok(None);
     };
-    let mut view = load_view_for_head(store, *first)?
-        .ok_or_else(|| Error::new("missing operation state"))?;
+    let mut view =
+        load_view_for_head(store, *first)?.ok_or_else(|| Error::new("missing operation state"))?;
     for head in &heads[1..] {
         if let Some(extra) = load_view_for_head(store, *head)? {
             merge_view_into(&mut view, &extra);

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use crate::object::id::{object_id, Id};
+use crate::object::id::{Id, object_id};
 use crate::object::{RawObject, TYPE_CHUNK};
 use crate::store::pack::{self, PackOutput};
 
@@ -37,12 +37,7 @@ impl Writer {
         if self.quota_hit || !self.seen.insert(id) {
             return false;
         }
-        if self.limit > 0
-            && self
-                .raw_bytes
-                .saturating_add(body.len() as u64)
-                > self.limit
-        {
+        if self.limit > 0 && self.raw_bytes.saturating_add(body.len() as u64) > self.limit {
             self.quota_hit = true;
             return false;
         }

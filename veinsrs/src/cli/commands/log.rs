@@ -74,10 +74,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     }
     records.sort_by(|left, right| right.seconds.cmp(&left.seconds));
 
-    let change_ids: Vec<String> = records
-        .iter()
-        .map(|record| record.change.clone())
-        .collect();
+    let change_ids: Vec<String> = records.iter().map(|record| record.change.clone()).collect();
     let mut change_width = 6;
     let mut author_width = 6;
     for (index, record) in records.iter().enumerate() {

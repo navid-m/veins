@@ -6,17 +6,16 @@ use crate::crypto;
 use crate::error::{Error, Result};
 use crate::object::blob::{self, BlobForm};
 use crate::object::commit::{self, Commit};
-use crate::object::conflict;
 use crate::object::id::Id;
 use crate::object::tree::{self, KIND_SUBTREE};
-use crate::object::{TYPE_BLOB, TYPE_CHUNK, TYPE_COMMIT, TYPE_CONFLICT, TYPE_TREE};
+use crate::object::{TYPE_BLOB, TYPE_COMMIT, TYPE_TREE};
 use crate::protocol::client::Client;
 use crate::protocol::messages::{self, RefInfo, UpdateRef};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::checkout;
 use crate::worktree::snapshot;
 
@@ -143,8 +142,8 @@ fn remote(arguments: &[String]) -> Result<u8> {
         }
         "list" | "ls" => {
             for name in list_remote_names(&root) {
-                let url = core::repo_config_value(&root, &remote_key(&name, "url"))
-                    .unwrap_or_default();
+                let url =
+                    core::repo_config_value(&root, &remote_key(&name, "url")).unwrap_or_default();
                 println!("{name}\t{url}");
             }
             Ok(0)
@@ -240,11 +239,9 @@ fn set_tag(view: &mut crate::object::view::View, name: &str, target: Id) {
 }
 
 fn set_remote_ref(view: &mut crate::object::view::View, remote: &str, name: &str, target: Id) {
-    if let Some(reference) = view
-        .remote_refs
-        .iter_mut()
-        .find(|reference| reference.remote == remote.as_bytes() && reference.name == name.as_bytes())
-    {
+    if let Some(reference) = view.remote_refs.iter_mut().find(|reference| {
+        reference.remote == remote.as_bytes() && reference.name == name.as_bytes()
+    }) {
         reference.target = target;
     } else {
         view.remote_refs.push(crate::object::view::RemoteRef {
@@ -271,9 +268,7 @@ fn apply_refs(root: &Path, refs: &[RefInfo], remote: &str, clone: bool) -> Resul
         }
     }
     ops::rebuild_heads(txn.view_mut());
-    if clone
-        && let Some(target) = default_target(refs)
-    {
+    if clone && let Some(target) = default_target(refs) {
         let child = create_working_copy(&mut txn, &mut store, target)?;
         ops::set_workspace(txn.view_mut(), child);
         ops::rebuild_heads(txn.view_mut());
@@ -283,7 +278,7 @@ fn apply_refs(root: &Path, refs: &[RefInfo], remote: &str, clone: bool) -> Resul
         if let Some(name) = default_ref_name(refs) {
             core::set_current_bookmark(root, &name);
         } else {
-        core::clear_current_bookmark(root);
+            core::clear_current_bookmark(root);
         }
     }
     Ok(())
@@ -408,7 +403,8 @@ fn fetch(arguments: &[String]) -> Result<u8> {
             path = argument.clone();
         }
     }
-    let root = layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
+    let root =
+        layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
     if !have_remote {
         remote_name = active_remote(&root);
     }
@@ -460,9 +456,9 @@ fn pull(arguments: &[String]) -> Result<u8> {
     if path != "." {
         forward.push(path.clone());
     }
-    // The fetch call is inlined so pull sees the updated view.
     fetch(&forward)?;
-    let root = layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
+    let root =
+        layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
     if !have_remote {
         remote_name = active_remote(&root);
     }
@@ -470,10 +466,12 @@ fn pull(arguments: &[String]) -> Result<u8> {
     snapshot::run_with(&root, &mut store)?;
     let bookmark_name = core::current_bookmark_name(&root)
         .ok_or_else(|| Error::new("no current bookmark; check out a bookmark before pulling"))?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let Some(index) = ops::find_bookmark(&view, bookmark_name.as_bytes()) else {
-        return Err(Error::new(format!("current bookmark is missing: {bookmark_name}")));
+        return Err(Error::new(format!(
+            "current bookmark is missing: {bookmark_name}"
+        )));
     };
     let bookmark = &view.bookmarks[index];
     let Some(local_target) = bookmark.targets.adds.first().copied().flatten() else {
@@ -633,20 +631,28 @@ fn push(arguments: &[String]) -> Result<u8> {
             path = argument.clone();
         }
     }
-    let root = layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
+    let root =
+        layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
     if !have_remote {
         remote_name = active_remote(&root);
     }
     let url = remote_url(&root, &remote_name).ok_or_else(|| Error::new("unknown remote"))?;
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     if bookmark.is_empty() {
         bookmark = core::current_bookmark_name(&root).unwrap_or_else(|| "master".to_string());
     }
     let bookmark_target = ops::find_bookmark(&view, bookmark.as_bytes())
-        .and_then(|index| view.bookmarks[index].targets.adds.first().copied().flatten())
+        .and_then(|index| {
+            view.bookmarks[index]
+                .targets
+                .adds
+                .first()
+                .copied()
+                .flatten()
+        })
         .ok_or_else(|| Error::new(format!("no such bookmark: {bookmark}")))?;
     let key = remote_key_name(&root, &remote_name);
     let repo_name = messages::url_repo_name(&url);
@@ -728,7 +734,8 @@ fn serve(arguments: &[String]) -> Result<u8> {
     if !stdio {
         return Err(Error::new("serve requires -stdio"));
     }
-    let root = layout::discover(Path::new(&repo)).map_err(|_| Error::new("not a veins repository"))?;
+    let root =
+        layout::discover(Path::new(&repo)).map_err(|_| Error::new("not a veins repository"))?;
     crate::server::serve_stdio(&root, 0)?;
     Ok(0)
 }
@@ -743,8 +750,8 @@ fn key(arguments: &[String]) -> Result<u8> {
                 .get(1)
                 .cloned()
                 .unwrap_or_else(|| "default".to_string());
-            let key = crypto::generate_key(&name)
-                .ok_or_else(|| Error::new("cannot generate key"))?;
+            let key =
+                crypto::generate_key(&name).ok_or_else(|| Error::new("cannot generate key"))?;
             println!("name: {}", key.name);
             println!("public key: {}", crypto::format_public_key(&key.public_key));
             println!("fingerprint: {}", key.fingerprint);
@@ -870,7 +877,8 @@ fn access(arguments: &[String]) -> Result<u8> {
                 }
                 index += 1;
             }
-            let public_key = read_public_key(&key).ok_or_else(|| Error::new("invalid public key"))?;
+            let public_key =
+                read_public_key(&key).ok_or_else(|| Error::new("invalid public key"))?;
             if !crypto::add_access(&root, role, &public_key, &name) {
                 return Err(Error::new("cannot add access entry"));
             }
@@ -942,10 +950,144 @@ fn whoami(arguments: &[String]) -> Result<u8> {
     Ok(0)
 }
 
-pub fn git(_arguments: &[String]) -> Result<u8> {
-    Err(Error::new("git bridge is not implemented yet"))
-}
-
-pub fn _unused(_path: &PathBuf, _blob: u8) {
-    let _ = (TYPE_COMMIT, TYPE_CONFLICT);
+pub fn git(arguments: &[String]) -> Result<u8> {
+    let Some(sub) = arguments.first() else {
+        return Err(Error::new("git requires a subcommand"));
+    };
+    match sub.as_str() {
+        "import" => {
+            let mut source = None;
+            let mut remote = String::new();
+            let mut path = ".".to_string();
+            for argument in &arguments[1..] {
+                if let Some(value) = argument.strip_prefix("-source:") {
+                    source = Some(value.to_string());
+                } else if let Some(value) = argument.strip_prefix("-remote:") {
+                    remote = value.to_string();
+                } else if !core::is_flag(argument) {
+                    path = argument.clone();
+                }
+            }
+            let root = layout::discover(Path::new(&path))
+                .map_err(|_| Error::new("not a veins repository"))?;
+            if let Some(source) = source {
+                let prepared = crate::git::prepare_mirror(&root, &source);
+                if prepared != 0 {
+                    return Err(Error::new("cannot prepare git mirror"));
+                }
+            }
+            let status = crate::git::import(&root);
+            if status != 0 {
+                return Ok(1);
+            }
+            if !remote.is_empty() {
+                crate::git::configure_remote(&root, &remote, "o");
+            }
+            Ok(0)
+        }
+        "materialize" => {
+            let path = arguments.get(1).cloned().unwrap_or_else(|| ".".to_string());
+            let root = layout::discover(Path::new(&path))
+                .map_err(|_| Error::new("not a veins repository"))?;
+            Ok(crate::git::materialize(&root) as u8)
+        }
+        "export" => {
+            let path = arguments.get(1).cloned().unwrap_or_else(|| ".".to_string());
+            let root = layout::discover(Path::new(&path))
+                .map_err(|_| Error::new("not a veins repository"))?;
+            Ok(crate::git::export(&root) as u8)
+        }
+        "fetch" => {
+            let path = arguments.get(1).cloned().unwrap_or_else(|| ".".to_string());
+            let root = layout::discover(Path::new(&path))
+                .map_err(|_| Error::new("not a veins repository"))?;
+            Ok(crate::git::fetch(&root, "origin") as u8)
+        }
+        "remote" => {
+            let sub = arguments.get(1).map(|value| value.as_str()).unwrap_or("");
+            let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+            match sub {
+                "add" => {
+                    let name = arguments.get(2).cloned().unwrap_or_default();
+                    let url = arguments.get(3).cloned().unwrap_or_default();
+                    Ok(crate::git::mirror_remote(&root, "add", &name, &url) as u8)
+                }
+                "remove" | "rm" => {
+                    let name = arguments.get(2).cloned().unwrap_or_default();
+                    Ok(crate::git::mirror_remote(&root, "remove", &name, "") as u8)
+                }
+                "list" | "ls" => {
+                    for name in crate::git::mirror_remote_list(&root) {
+                        println!("{name}");
+                    }
+                    Ok(0)
+                }
+                _ => Err(Error::new("unknown git remote subcommand")),
+            }
+        }
+        "mirror" => {
+            let action = arguments.get(1).map(|value| value.as_str()).unwrap_or("");
+            let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+            let force = !arguments.iter().any(|argument| argument == "-no-force");
+            let prune = arguments.iter().any(|argument| argument == "-prune");
+            let dry_run = arguments.iter().any(|argument| argument == "-dry-run");
+            let options = crate::git::MirrorOptions {
+                force,
+                prune,
+                dry_run,
+            };
+            match action {
+                "push" | "psh" => {
+                    let remote = arguments
+                        .iter()
+                        .skip(2)
+                        .find(|argument| !core::is_flag(argument))
+                        .cloned()
+                        .or_else(|| crate::git::mirror_remote_list(&root).into_iter().next())
+                        .unwrap_or_else(|| "origin".to_string());
+                    let status = crate::git::mirror_push(&root, &remote, &options);
+                    if status == 0
+                        && !dry_run
+                        && let Some(view) = crate::store::ops::current_view(
+                            &root,
+                            &mut crate::store::Store::open(&root)?,
+                        )
+                        .ok()
+                        .flatten()
+                    {
+                        println!("info: mirrored {} bookmark(s)", view.bookmarks.len());
+                    }
+                    Ok(status as u8)
+                }
+                "pt" | "tag" => {
+                    let tag = arguments.get(2).cloned().unwrap_or_default();
+                    let remote = arguments
+                        .get(3)
+                        .cloned()
+                        .unwrap_or_else(|| "origin".to_string());
+                    let mut store = Store::open(&root)?;
+                    let view = ops::current_view(&root, &mut store)?.unwrap_or_default();
+                    if ops::find_tag(&view, tag.as_bytes()).is_none() {
+                        return Err(Error::new(format!("unknown tag: {tag}")));
+                    }
+                    let status = crate::git::mirror_tag(&root, &remote, &tag, &options);
+                    Ok(status as u8)
+                }
+                _ => Err(Error::new("unknown git mirror subcommand")),
+            }
+        }
+        "push" => {
+            let remote = arguments
+                .get(1)
+                .cloned()
+                .unwrap_or_else(|| "origin".to_string());
+            let bookmark = arguments
+                .get(2)
+                .cloned()
+                .unwrap_or_else(|| "master".to_string());
+            let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+            Ok(crate::git::push(&root, &remote, &bookmark) as u8)
+        }
+        _ => Err(Error::new(format!("unknown git subcommand: {sub}"))),
+    }
 }

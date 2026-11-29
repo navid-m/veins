@@ -3,6 +3,7 @@ pub mod core;
 pub mod crypto;
 pub mod encoding;
 pub mod error;
+pub mod git;
 pub mod identity;
 pub mod merge;
 pub mod object;

@@ -6,13 +6,13 @@ use crate::identity;
 use crate::merge::engine;
 use crate::object::conflict::{self, Conflict, ConflictValue};
 use crate::object::id::Id;
-use crate::object::tree::{self, FlatEntry};
+use crate::object::tree;
 use crate::object::{TYPE_COMMIT, TYPE_CONFLICT};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::checkout;
 use crate::worktree::pathspec;
 use crate::worktree::snapshot;
@@ -182,9 +182,8 @@ fn rebase(arguments: &[String]) -> Result<u8> {
         for (position, parent) in loaded.parents.iter().enumerate() {
             if position == 0 && chosen == source_id {
                 new_parents.push(destination_id);
-                new_parent_trees.push(
-                    engine::tree_of_commit(&mut store, destination_id)?.unwrap_or_default(),
-                );
+                new_parent_trees
+                    .push(engine::tree_of_commit(&mut store, destination_id)?.unwrap_or_default());
                 continue;
             }
             if let Some(mapped) = old_ids.iter().position(|value| value == parent) {
@@ -198,9 +197,8 @@ fn rebase(arguments: &[String]) -> Result<u8> {
         }
         if loaded.parents.is_empty() {
             new_parents.push(destination_id);
-            new_parent_trees.push(
-                engine::tree_of_commit(&mut store, destination_id)?.unwrap_or_default(),
-            );
+            new_parent_trees
+                .push(engine::tree_of_commit(&mut store, destination_id)?.unwrap_or_default());
         }
         let outcome = engine::rewrite_tree(
             &root,
@@ -258,18 +256,15 @@ fn rebase(arguments: &[String]) -> Result<u8> {
         && let Some(index) = old_ids.iter().position(|value| *value == working_copy)
     {
         let mut refreshed = Store::open(&root)?;
-        checkout::materialize(
-            &root,
-            &mut refreshed,
-            old_working_tree,
-            new_trees[index],
-        )?;
+        checkout::materialize(&root, &mut refreshed, old_working_tree, new_trees[index])?;
     }
     Ok(0)
 }
 
 fn map_id(old: &[Id], new: &[Id], id: Id) -> Option<Id> {
-    old.iter().position(|value| *value == id).map(|index| new[index])
+    old.iter()
+        .position(|value| *value == id)
+        .map(|index| new[index])
 }
 
 fn remap(old: &[Id], new: &[Id], ids: &mut [Option<Id>]) {
@@ -324,8 +319,8 @@ fn xs(arguments: &[String]) -> Result<u8> {
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     snapshot::run(&root)?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let Some(working_copy) = ops::working_copy_id(&view) else {
         output::info_prefix();
         println!("no conflicts");
@@ -475,7 +470,9 @@ fn resolve(arguments: &[String]) -> Result<u8> {
         } else if !end_flags && (argument == "-take" || argument == "-t") {
             index += 1;
             if index >= arguments.len() {
-                return Err(Error::new(format!("{argument} requires ours, theirs, or base")));
+                return Err(Error::new(format!(
+                    "{argument} requires ours, theirs, or base"
+                )));
             }
             take = arguments[index].clone();
         } else if !end_flags && argument == "-tool" {
@@ -501,8 +498,8 @@ fn resolve(arguments: &[String]) -> Result<u8> {
     snapshot::run(&root)?;
     let mut store = Store::open(&root)?;
     let mut txn = Txn::begin(&root, &mut store)?;
-    let working_copy = ops::working_copy_id(txn.view())
-        .ok_or_else(|| Error::new("no working-copy commit"))?;
+    let working_copy =
+        ops::working_copy_id(txn.view()).ok_or_else(|| Error::new("no working-copy commit"))?;
     let loaded = graph::load_commit(&mut store, working_copy)?
         .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
     let old_root = loaded.root_tree;
@@ -526,7 +523,10 @@ fn resolve(arguments: &[String]) -> Result<u8> {
         }
         normalized_paths.push(normalized.clone());
         let flat = tree::flatten(&mut store, root_tree)?;
-        let Some(entry) = flat.iter().find(|entry| entry.path == normalized.as_bytes()) else {
+        let Some(entry) = flat
+            .iter()
+            .find(|entry| entry.path == normalized.as_bytes())
+        else {
             output::error_prefix();
             println!("not a conflicted path: {normalized}");
             continue;
@@ -613,5 +613,3 @@ fn resolve(arguments: &[String]) -> Result<u8> {
     }
     Ok(0)
 }
-
-pub fn _unused(_entry: &FlatEntry, _store: &mut Store) {}

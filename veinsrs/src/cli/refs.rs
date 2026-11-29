@@ -3,10 +3,10 @@ use std::path::Path;
 use crate::core;
 use crate::error::{Error, Result};
 use crate::object::view::{Bookmark, TagRef};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::snapshot;
 
 use super::output;
@@ -110,12 +110,13 @@ fn bookmark_set(arguments: &[String]) -> Result<u8> {
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
     let mut txn = Txn::begin(&root, &mut store)?;
-    let target = graph::resolve_revision(&mut store, txn.view(), &revision)?
-        .ok_or_else(|| Error::new(if revision.is_empty() {
+    let target = graph::resolve_revision(&mut store, txn.view(), &revision)?.ok_or_else(|| {
+        Error::new(if revision.is_empty() {
             "no working-copy commit"
         } else {
             "unknown revision"
-        }))?;
+        })
+    })?;
     let mut changed = true;
     if let Some(existing) = ops::find_bookmark(txn.view(), name.as_bytes()) {
         let bookmark = &mut txn.view_mut().bookmarks[existing];
@@ -198,8 +199,8 @@ fn bookmark_list(arguments: &[String]) -> Result<u8> {
     }
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let working_copy = ops::working_copy_id(&view);
     let mut name_width = 8;
     for bookmark in &view.bookmarks {
@@ -320,12 +321,13 @@ fn tag_set(arguments: &[String]) -> Result<u8> {
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
     let mut txn = Txn::begin(&root, &mut store)?;
-    let target = graph::resolve_revision(&mut store, txn.view(), &revision)?
-        .ok_or_else(|| Error::new(if revision.is_empty() {
+    let target = graph::resolve_revision(&mut store, txn.view(), &revision)?.ok_or_else(|| {
+        Error::new(if revision.is_empty() {
             "no working-copy commit"
         } else {
             "unknown revision"
-        }))?;
+        })
+    })?;
     let mut changed = true;
     if let Some(existing) = ops::find_tag(txn.view(), name.as_bytes()) {
         let tag = &mut txn.view_mut().tags[existing];
@@ -399,8 +401,8 @@ fn tag_list(arguments: &[String]) -> Result<u8> {
     }
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let working_copy = ops::working_copy_id(&view);
     let mut name_width = 3;
     for tag in &view.tags {
@@ -452,8 +454,16 @@ fn natural_compare(left: &str, right: &str) -> std::cmp::Ordering {
             while j < right.len() && right[j].is_ascii_digit() {
                 j += 1;
             }
-            let an = left[ai..i].iter().position(|byte| *byte != b'0').map(|offset| ai + offset).unwrap_or(i);
-            let bn = right[bj..j].iter().position(|byte| *byte != b'0').map(|offset| bj + offset).unwrap_or(j);
+            let an = left[ai..i]
+                .iter()
+                .position(|byte| *byte != b'0')
+                .map(|offset| ai + offset)
+                .unwrap_or(i);
+            let bn = right[bj..j]
+                .iter()
+                .position(|byte| *byte != b'0')
+                .map(|offset| bj + offset)
+                .unwrap_or(j);
             let alen = i - an;
             let blen = j - bn;
             if alen != blen {
@@ -487,8 +497,8 @@ fn tag_latest(arguments: &[String]) -> Result<u8> {
     }
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     if view.tags.is_empty() {
         return Err(Error::new("no tags"));
     }

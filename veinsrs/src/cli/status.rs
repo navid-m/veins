@@ -1,6 +1,5 @@
 use std::collections::HashSet;
 
-use crate::core;
 use crate::error::{Error, Result};
 use crate::object::tree::KIND_CONFLICT;
 use crate::store::graph;
@@ -16,8 +15,8 @@ pub fn run() -> Result<u8> {
     let cwd = pathspec::cwd_relative(&root).unwrap_or_default();
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let Some(working_copy) = ops::working_copy_id(&view) else {
         output::info_prefix();
         println!("working copy clean");
@@ -74,8 +73,4 @@ pub fn run() -> Result<u8> {
         println!("{conflicted_commits} conflicted commit(s) in ancestry");
     }
     Ok(0)
-}
-
-pub fn _unused() {
-    let _ = core::is_flag("-a");
 }

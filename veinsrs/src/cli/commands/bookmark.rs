@@ -3,11 +3,11 @@ use std::path::Path;
 use crate::cli::args;
 use crate::error::{Error, Result};
 use crate::object::view::Bookmark;
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::snapshot;
 
 pub fn run(arguments: &[String]) -> Result<u8> {
@@ -38,10 +38,7 @@ fn valid_bookmark_name(name: &str) -> bool {
         if *byte == 0 || *byte == b' ' || *byte < 32 || *byte == 127 {
             return false;
         }
-        if matches!(
-            *byte,
-            b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\'
-        ) {
+        if matches!(*byte, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\') {
             return false;
         }
     }
@@ -143,8 +140,8 @@ fn list(arguments: &[String]) -> Result<u8> {
 
     let root = layout::discover(Path::new("."))?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let working_copy = ops::working_copy_id(&view);
     let mut name_width = 8;
     for bookmark in &view.bookmarks {
@@ -175,7 +172,11 @@ fn list(arguments: &[String]) -> Result<u8> {
             Some(commit) => graph::base32_encode(commit.change_id)[..8].to_string(),
             None => String::new(),
         };
-        let marker = if working_copy == Some(target) { "@" } else { "" };
+        let marker = if working_copy == Some(target) {
+            "@"
+        } else {
+            ""
+        };
         println!(
             "{:<name_width$}  {:<12}  {:<8}  {marker}",
             name,

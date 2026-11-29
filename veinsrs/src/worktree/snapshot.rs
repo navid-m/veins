@@ -10,13 +10,13 @@ use crate::object::blob;
 use crate::object::commit::{self, Commit, Rename};
 use crate::object::id::Id;
 use crate::object::path;
-use crate::object::tree::{self, FlatEntry, TreeEntry, KIND_CONFLICT, KIND_SUBTREE};
+use crate::object::tree::{self, FlatEntry, KIND_CONFLICT, KIND_SUBTREE, TreeEntry};
 use crate::object::{TYPE_COMMIT, TYPE_TREE};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::ops;
 use crate::store::reader::Store;
 use crate::store::writer::Writer;
-use crate::store::Txn;
 use crate::time;
 use crate::worktree::attributes::{self, AttributeEol, AttributeRules, AttributeText};
 use crate::worktree::stat_cache::{self, Cache, CacheEntry};
@@ -111,15 +111,13 @@ fn build_dir(
 
     let old_tree = match old_tree_id {
         Some(id) => {
-            let body = store
-                .body(id, TYPE_TREE)?
-                .ok_or_else(|| {
-                    Error::new(format!(
-                        "missing tree {} at {}",
-                        id.to_hex(),
-                        String::from_utf8_lossy(base)
-                    ))
-                })?;
+            let body = store.body(id, TYPE_TREE)?.ok_or_else(|| {
+                Error::new(format!(
+                    "missing tree {} at {}",
+                    id.to_hex(),
+                    String::from_utf8_lossy(base)
+                ))
+            })?;
             match tree::decode(&body).ok() {
                 Some(tree) => Some(tree),
                 None => {
@@ -371,12 +369,14 @@ fn build_dir(
     Ok(Some(txn.add_object(TYPE_TREE, tree::encode(&entries)?)))
 }
 
-fn read_build(path: &Path, relative: &[u8], attributes: &AttributeRules) -> Option<blob::BlobBuild> {
+fn read_build(
+    path: &Path,
+    relative: &[u8],
+    attributes: &AttributeRules,
+) -> Option<blob::BlobBuild> {
     let data = core::read_file_opt(path, 0)?;
     let path_attributes = attributes.lookup(&String::from_utf8_lossy(relative));
-    if path_attributes.eol != AttributeEol::None
-        && path_attributes.text != AttributeText::Binary
-    {
+    if path_attributes.eol != AttributeEol::None && path_attributes.text != AttributeText::Binary {
         Some(blob::build(&attributes::normalize_eol(
             &data,
             path_attributes.eol,

@@ -53,13 +53,13 @@ fn dispatch(arguments: &[String]) -> Result<u8> {
         "attr" => worktree_cmd::attr(rest),
         "edit" => worktree_cmd::edit(rest),
         "fsck" => info::fsck(rest),
-        "repack" => info::repack(rest),
+        "repack" | "gc" => info::repack(rest),
         "inf" => info::inf(rest),
         "self-test" => commands::selftest::run(),
         "version" | "-version" | "-v" => info::version(),
         "merge" | "rebase" | "xs" | "resolve" => merge_cmd::run(command, rest),
-        "remote" | "clone" | "fetch" | "pull" | "pl" | "push" | "psh" | "gg" | "serve"
-        | "key" | "auth" | "access" | "whoami" => net_cmd::run(command, rest),
+        "remote" | "clone" | "fetch" | "pull" | "pl" | "push" | "psh" | "gg" | "serve" | "key"
+        | "auth" | "access" | "whoami" => net_cmd::run(command, rest),
         "git" => net_cmd::git(rest),
         "help" | "-help" | "-h" => info::help(rest),
         _ => Err(crate::Error::new(format!("unknown command: {command}"))),

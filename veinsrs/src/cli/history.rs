@@ -8,11 +8,11 @@ use crate::object::commit::{self, Commit};
 use crate::object::id::Id;
 use crate::object::tree::{self, KIND_CONFLICT, KIND_MISSING, KIND_SUBTREE};
 use crate::object::{TYPE_COMMIT, TYPE_TREE};
+use crate::store::Txn;
 use crate::store::graph::{self, LogNode};
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::snapshot;
 
 use super::{diff, output};
@@ -33,7 +33,6 @@ struct LogRecord {
     seconds: i64,
     message: String,
     author: String,
-    has_changes: bool,
     conflicted: bool,
 }
 
@@ -85,9 +84,7 @@ pub fn log(arguments: &[String]) -> Result<u8> {
             );
             first = argument.as_bytes()[1] == b'f';
             explicit_limit = true;
-        } else if !end_flags
-            && argument.len() > 1
-            && matches!(argument.as_bytes()[0], b'l' | b'f')
+        } else if !end_flags && argument.len() > 1 && matches!(argument.as_bytes()[0], b'l' | b'f')
         {
             if let Some(count) = parse_count(&argument[1..]) {
                 limit = Some(count);
@@ -115,8 +112,8 @@ pub fn log(arguments: &[String]) -> Result<u8> {
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let working_copy = ops::working_copy_id(&view);
     let start = if revision.is_empty() || revision == "all()" {
         graph::view_roots(&view)
@@ -132,11 +129,6 @@ pub fn log(arguments: &[String]) -> Result<u8> {
         let Some(commit) = graph::load_commit(&mut store, id)? else {
             continue;
         };
-        let has_changes = if working_copy == Some(id) {
-            graph::has_changes(&mut store, &commit)?
-        } else {
-            false
-        };
         let message = first_line(&commit.message);
         records.push(LogRecord {
             id,
@@ -146,7 +138,6 @@ pub fn log(arguments: &[String]) -> Result<u8> {
             seconds: commit.committer.seconds,
             message,
             author: String::from_utf8_lossy(&commit.author.name).into_owned(),
-            has_changes,
             conflicted: false,
         });
         for parent in commit.parents {
@@ -288,16 +279,17 @@ pub fn show(arguments: &[String]) -> Result<u8> {
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     snapshot::run(&root)?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
-    let target = graph::resolve_revision(&mut store, &view, &revision)?
-        .ok_or_else(|| Error::new(if revision.is_empty() {
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
+    let target = graph::resolve_revision(&mut store, &view, &revision)?.ok_or_else(|| {
+        Error::new(if revision.is_empty() {
             "no working-copy commit"
         } else {
             "unknown revision"
-        }))?;
-    let commit = graph::load_commit(&mut store, target)?
-        .ok_or_else(|| Error::new("cannot read commit"))?;
+        })
+    })?;
+    let commit =
+        graph::load_commit(&mut store, target)?.ok_or_else(|| Error::new("cannot read commit"))?;
     let mut rendered = String::new();
     if titles {
         rendered.push_str(&format!("commit   {}\n", target.to_hex()));
@@ -347,13 +339,12 @@ pub fn show(arguments: &[String]) -> Result<u8> {
         Some(parent) => graph::load_commit(&mut store, *parent)?.map(|parent| parent.root_tree),
         None => None,
     };
-    let mut difference = String::new();
-    {
+    let difference = {
         let mut buffer = Vec::new();
         let mut collector = Collector::new(&mut buffer);
         collector.render(&mut store, old_tree, Some(commit.root_tree), false, b"")?;
-        difference = String::from_utf8_lossy(&buffer).into_owned();
-    }
+        String::from_utf8_lossy(&buffer).into_owned()
+    };
     rendered.push_str(&difference);
     let diff_count = !difference.is_empty();
     output::pager_output(&root, &rendered, diff_count && !all);
@@ -466,14 +457,15 @@ pub fn hash(arguments: &[String]) -> Result<u8> {
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     snapshot::run(&root)?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
-    let target = graph::resolve_revision(&mut store, &view, &revision)?
-        .ok_or_else(|| Error::new(if revision.is_empty() {
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
+    let target = graph::resolve_revision(&mut store, &view, &revision)?.ok_or_else(|| {
+        Error::new(if revision.is_empty() {
             "no working-copy commit"
         } else {
             "unknown revision"
-        }))?;
+        })
+    })?;
     let hex = target.to_hex();
     println!("{}", if short { &hex[..12] } else { &hex });
     Ok(0)
@@ -538,16 +530,17 @@ pub fn list(arguments: &[String]) -> Result<u8> {
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     snapshot::run(&root)?;
     let mut store = Store::open(&root)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
-    let target = graph::resolve_revision(&mut store, &view, &revision)?
-        .ok_or_else(|| Error::new(if revision.is_empty() {
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
+    let target = graph::resolve_revision(&mut store, &view, &revision)?.ok_or_else(|| {
+        Error::new(if revision.is_empty() {
             "no working-copy commit"
         } else {
             "unknown revision"
-        }))?;
-    let commit = graph::load_commit(&mut store, target)?
-        .ok_or_else(|| Error::new("cannot read commit"))?;
+        })
+    })?;
+    let commit =
+        graph::load_commit(&mut store, target)?.ok_or_else(|| Error::new("cannot read commit"))?;
     if plain {
         for entry in tree::flatten(&mut store, commit.root_tree)? {
             println!("{}", String::from_utf8_lossy(&entry.path));
@@ -634,15 +627,12 @@ pub fn diff(arguments: &[String]) -> Result<u8> {
                 .is_none_or(|view| !view_ref_named(view, &operands[0]))
         {
             path_filter = Some(operands[0].clone());
-        } else if view
-            .as_ref()
-            .is_some_and(|view| {
-                graph::resolve_revision(&mut store, view, &operands[0])
-                    .ok()
-                    .flatten()
-                    .is_some()
-            })
-        {
+        } else if view.as_ref().is_some_and(|view| {
+            graph::resolve_revision(&mut store, view, &operands[0])
+                .ok()
+                .flatten()
+                .is_some()
+        }) {
             revisions.push(operands[0].clone());
         } else {
             path_filter = Some(operands[0].clone());
@@ -656,7 +646,9 @@ pub fn diff(arguments: &[String]) -> Result<u8> {
             .ok_or_else(|| Error::new("cannot determine current directory"))?;
         let normalized = crate::worktree::pathspec::pathspec_normalize(&root, &cwd, &path);
         if normalized.as_ref().is_none_or(|value| value.is_empty()) {
-            return Err(Error::new(format!("path is outside the repository: {path}")));
+            return Err(Error::new(format!(
+                "path is outside the repository: {path}"
+            )));
         }
         path_filter = normalized;
     }
@@ -779,7 +771,8 @@ pub fn new_change(arguments: &[String]) -> Result<u8> {
                 .ok_or_else(|| Error::new("unknown revision"))?;
             parents.push(resolved);
             if root_tree.is_none() {
-                root_tree = graph::load_commit(&mut store, resolved)?.map(|commit| commit.root_tree);
+                root_tree =
+                    graph::load_commit(&mut store, resolved)?.map(|commit| commit.root_tree);
             }
         }
         let old_root = match working_copy {
@@ -834,8 +827,8 @@ fn describe_impl(
 ) -> Result<u8> {
     snapshot::run_with(root, store)?;
     let mut txn = Txn::begin(root, store)?;
-    let working_copy = ops::working_copy_id(txn.view())
-        .ok_or_else(|| Error::new("no working-copy commit"))?;
+    let working_copy =
+        ops::working_copy_id(txn.view()).ok_or_else(|| Error::new("no working-copy commit"))?;
     let loaded = graph::load_commit(store, working_copy)?
         .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
     let changed = graph::has_changes(store, &loaded)?;
@@ -885,7 +878,10 @@ fn describe_impl(
         ops::set_workspace(txn.view_mut(), next_id);
         ops::rebuild_heads(txn.view_mut());
         let next_view = txn.view().clone();
-        txn.finish_chain(vec![(view, "describe".to_string()), (next_view, "new".to_string())])?;
+        txn.finish_chain(vec![
+            (view, "describe".to_string()),
+            (next_view, "new".to_string()),
+        ])?;
         store.refresh()?;
         mark_native(root, new_id);
         mark_native(root, next_id);
@@ -1110,7 +1106,9 @@ fn remap(old: &[Id], new: &[Id], ids: &mut [Option<Id>]) {
 
 pub fn op(arguments: &[String]) -> Result<u8> {
     let Some(sub) = arguments.first() else {
-        return Err(Error::new("expected an op subcommand (log, restore, revert)"));
+        return Err(Error::new(
+            "expected an op subcommand (log, restore, revert)",
+        ));
     };
     match sub.as_str() {
         "log" => op_log(),
@@ -1193,10 +1191,7 @@ fn write_view(
     Ok(0)
 }
 
-fn working_tree(
-    store: &mut Store,
-    view: &crate::object::view::View,
-) -> Result<Option<Id>> {
+fn working_tree(store: &mut Store, view: &crate::object::view::View) -> Result<Option<Id>> {
     let Some(working) = ops::working_copy_id(view) else {
         return Ok(None);
     };

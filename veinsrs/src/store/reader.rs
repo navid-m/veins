@@ -5,12 +5,12 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::encoding::Reader;
 use crate::error::{Error, Result};
-use crate::object::id::{object_id, Id};
+use crate::object::id::{Id, object_id};
 use crate::object::view::{self, Operation, View};
-use crate::object::{type_valid, MAX_STORE_PACK_BYTES, TYPE_CHUNK};
+use crate::object::{MAX_STORE_PACK_BYTES, TYPE_CHUNK, type_valid};
 use crate::store::index::{self, Index};
 use crate::store::layout;
-use crate::store::pack::{self, record_limit, Pack};
+use crate::store::pack::{self, Pack, record_limit};
 
 type PromisorFetcher = Box<dyn Fn(&Path, Id) -> bool + Send + Sync>;
 
@@ -149,28 +149,6 @@ impl Store {
             }
             Err(_) => false,
         }
-    }
-
-    fn read_range(&mut self, index: usize, offset: u64, length: usize) -> Option<Vec<u8>> {
-        if length as u64 > MAX_STORE_PACK_BYTES {
-            return None;
-        }
-        if !self.open_file(index) {
-            return None;
-        }
-        let file = self.packs[index].file.as_ref()?;
-        let mut data = vec![0u8; length];
-        let mut done = 0;
-        while done < length {
-            match file.read_at(&mut data[done..], offset + done as u64) {
-                Ok(0) => break,
-                Ok(count) => done += count,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return None,
-            }
-        }
-        data.truncate(done);
-        Some(data)
     }
 
     fn read_at_shared(&self, index: usize, offset: u64, length: usize) -> Option<Vec<u8>> {

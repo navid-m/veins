@@ -1,7 +1,7 @@
 use veins_rust::object::blob;
 use veins_rust::object::chunker::{gear_table, next_chunk};
 use veins_rust::object::commit::{self, Commit, Sig};
-use veins_rust::object::id::{hash_bytes, object_id, Id};
+use veins_rust::object::id::{Id, hash_bytes, object_id};
 use veins_rust::object::tree;
 use veins_rust::object::view::{self, Bookmark, Operation, TargetSet, TimeMs, View, WorkspaceRef};
 use veins_rust::object::{RawObject, TYPE_BLOB, TYPE_CHUNK, TYPE_TREE};
@@ -57,8 +57,8 @@ fn published_vectors_match() {
 #[test]
 fn objects_round_trip_and_pack_is_canonical() {
     let change_id = [
-        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
-        0x19, 0x1a,
+        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19,
+        0x1a,
     ];
     let signature = Sig {
         name: b"Alice".to_vec(),
@@ -66,10 +66,8 @@ fn objects_round_trip_and_pack_is_canonical() {
         seconds: 1_700_000_000,
         tz_min: 0,
     };
-    let empty_tree_id = Id::from_hex(
-        "8be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb",
-    )
-    .unwrap();
+    let empty_tree_id =
+        Id::from_hex("8be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb").unwrap();
     let commit = Commit {
         version: 1,
         parents: Vec::new(),
@@ -88,7 +86,10 @@ fn objects_round_trip_and_pack_is_canonical() {
         commit_id.to_hex(),
         "7f648b3621402df01985d121888c89c37107274fb8bb54661f12deca6cc72299"
     );
-    assert_eq!(commit::decode(&commit_body).unwrap().message, b"initial commit");
+    assert_eq!(
+        commit::decode(&commit_body).unwrap().message,
+        b"initial commit"
+    );
 
     let view = View {
         heads: vec![commit_id],
@@ -112,7 +113,10 @@ fn objects_round_trip_and_pack_is_canonical() {
         view_id.to_hex(),
         "a2e19569bb3b5c28775bc8503c45c4edce6d51f55303e39bc02eec529324cd11"
     );
-    assert_eq!(view::decode_view(&view_body).unwrap().heads, vec![commit_id]);
+    assert_eq!(
+        view::decode_view(&view_body).unwrap().heads,
+        vec![commit_id]
+    );
 
     let operation = Operation {
         parents: Vec::new(),

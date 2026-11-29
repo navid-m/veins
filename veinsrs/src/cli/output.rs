@@ -69,7 +69,10 @@ pub fn status_path(path: &[u8], cwd_rel: &str) -> String {
     if cwd_rel.is_empty() {
         return path.into_owned();
     }
-    let current: Vec<&str> = cwd_rel.split('/').filter(|value| !value.is_empty()).collect();
+    let current: Vec<&str> = cwd_rel
+        .split('/')
+        .filter(|value| !value.is_empty())
+        .collect();
     let target: Vec<&str> = path.split('/').collect();
     let mut common = 0;
     while common < current.len() && common < target.len() && current[common] == target[common] {

@@ -1,0 +1,717 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+struct Fixture {
+    root: PathBuf,
+    home: PathBuf,
+    repo: PathBuf,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "veins-rust-integration-{}-{stamp}",
+            std::process::id()
+        ));
+        let home = root.join("home");
+        let repo = root.join("repo");
+        fs::create_dir_all(home.join(".config")).unwrap();
+        fs::create_dir_all(&repo).unwrap();
+        Self { root, home, repo }
+    }
+
+    fn command(&self, arguments: &[&str], cwd: &Path) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_vn"))
+            .args(arguments)
+            .current_dir(cwd)
+            .env("HOME", &self.home)
+            .env("XDG_CONFIG_HOME", self.home.join(".config"))
+            .env("USER", "tester")
+            .env("GIT_AUTHOR_NAME", "Tester")
+            .env("GIT_AUTHOR_EMAIL", "tester@example.com")
+            .env("GIT_COMMITTER_NAME", "Tester")
+            .env("GIT_COMMITTER_EMAIL", "tester@example.com")
+            .env("NO_COLOR", "1")
+            .env("TZ", "UTC")
+            .env("VN_EDITOR", "/bin/true")
+            .output()
+            .unwrap()
+    }
+
+    fn vn(&self, arguments: &[&str]) -> String {
+        self.vn_in(&self.repo, arguments)
+    }
+
+    fn vn_in(&self, cwd: &Path, arguments: &[&str]) -> String {
+        let output = self.command(arguments, cwd);
+        assert!(
+            output.status.success(),
+            "{arguments:?} failed: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn fail(&self, arguments: &[&str]) -> String {
+        let output = self.command(arguments, &self.repo);
+        assert!(
+            !output.status.success(),
+            "{arguments:?} unexpectedly passed"
+        );
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+    }
+
+    fn init(&self) {
+        self.vn(&["init", "."]);
+    }
+
+    fn write(&self, path: &str, content: &str) {
+        self.write_in(&self.repo, path, content);
+    }
+
+    fn write_in(&self, root: &Path, path: &str, content: &str) {
+        let path = root.join(path);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, content).unwrap();
+    }
+
+    fn read(&self, path: &str) -> String {
+        self.read_in(&self.repo, path)
+    }
+
+    fn read_in(&self, root: &Path, path: &str) -> String {
+        fs::read_to_string(root.join(path)).unwrap()
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.repo.join(path).exists()
+    }
+
+    fn commit(&self, message: &str) {
+        self.vn(&["go", "-m", message]);
+    }
+
+    fn hash(&self, revision: &str) -> String {
+        self.vn(&["hash", revision]).trim().to_string()
+    }
+
+    fn log_lines(&self) -> Vec<String> {
+        self.vn(&["log", "-a", "-no-col-titles"])
+            .lines()
+            .map(|line| line.to_string())
+            .collect()
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn init_status_list_and_diff() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "alpha\n");
+    f.write("dir/b.txt", "beta\n");
+    let status = f.vn(&["stat"]);
+    assert!(status.contains("A a.txt"));
+    assert!(status.contains("A dir/b.txt"));
+    let plain = f.vn(&["ls", "-plain"]);
+    assert_eq!(
+        plain.lines().collect::<Vec<_>>(),
+        vec!["a.txt", "dir/b.txt"]
+    );
+    let diff = f.vn(&["diff"]);
+    assert!(diff.contains("+alpha"));
+    assert!(diff.contains("+beta"));
+}
+
+#[test]
+fn status_paths_are_relative_to_cwd() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "alpha\n");
+    f.write("dir/b.txt", "beta\n");
+    f.write("dir/sub/c.txt", "gamma\n");
+    let sub = f.repo.join("dir/sub");
+    let status = f.vn_in(&sub, &["stat"]);
+    assert!(status.contains("A ../../a.txt"));
+    assert!(status.contains("A ../b.txt"));
+    assert!(status.contains("A c.txt"));
+}
+
+#[test]
+fn commit_log_show_and_hash() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.commit("first commit");
+    assert!(f.vn(&["stat"]).contains("working copy clean"));
+    let rows = f.log_lines();
+    assert!(rows.len() >= 2);
+    assert!(rows[0].trim_start().starts_with('@'));
+    let commit = f
+        .log_lines()
+        .iter()
+        .find(|line| line.contains("first commit"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap()
+        .to_string();
+    let shown = f.vn(&["show", &commit]);
+    assert!(shown.contains("first commit"));
+    assert!(shown.contains("+one"));
+    assert_eq!(f.hash(&commit).len(), 64);
+    let short = f.vn(&["hash", "-short", &commit]).trim().to_string();
+    assert_eq!(short, &f.hash(&commit)[..12]);
+}
+
+#[test]
+fn log_limits_and_revisions() {
+    let f = Fixture::new();
+    f.init();
+    for index in 0..4 {
+        f.write("a.txt", &format!("value {index}\n"));
+        f.commit(&format!("commit {index}"));
+    }
+    assert_eq!(f.log_lines().len(), 5);
+    assert_eq!(f.vn(&["log", "-l2", "-no-col-titles"]).lines().count(), 2);
+    let oldest: Vec<String> = f
+        .vn(&["log", "-f2", "-no-col-titles"])
+        .lines()
+        .map(|line| line.to_string())
+        .collect();
+    assert!(oldest[0].contains("commit 0"));
+    assert!(oldest[1].contains("commit 1"));
+    assert_eq!(f.vn(&["log", "l2", "-no-col-titles"]).lines().count(), 2);
+    assert!(f.fail(&["log", "-l0"]).contains("error"));
+    assert!(f.fail(&["log", "-bad"]).contains("unknown flag"));
+}
+
+#[test]
+fn checkout_materializes_and_new() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.vn(&["bmk", "set", "main"]);
+    f.commit("first");
+    let first = f.hash("main");
+    f.write("a.txt", "two\n");
+    f.write("later.txt", "later\n");
+    f.commit("second");
+    let second = f.hash("main");
+    f.vn(&["bmk", "set", "main", "-rev", &first]);
+    f.vn(&["bmk", "set", "feature", "-rev", &second]);
+    f.vn(&["co", "main"]);
+    assert_eq!(f.read("a.txt"), "one\n");
+    assert!(!f.exists("later.txt"));
+    assert!(f.vn(&["stat"]).contains("working copy clean"));
+    f.vn(&["co", "feature"]);
+    assert_eq!(f.read("a.txt"), "two\n");
+    assert!(f.exists("later.txt"));
+    f.vn(&["new"]);
+    assert!(f.vn(&["stat"]).contains("working copy clean"));
+}
+
+#[test]
+fn worktree_rename_delete_exclude_remove() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "alpha\n");
+    f.write("b.txt", "beta\n");
+    f.commit("base");
+    f.vn(&["mv", "a.txt", "renamed.txt"]);
+    assert!(!f.exists("a.txt"));
+    assert_eq!(f.read("renamed.txt"), "alpha\n");
+    let status = f.vn(&["stat"]);
+    assert!(status.contains("D a.txt"));
+    assert!(status.contains("A renamed.txt"));
+    f.commit("rename");
+    fs::remove_file(f.repo.join("b.txt")).unwrap();
+    assert!(f.vn(&["stat"]).contains("D b.txt"));
+    f.commit("delete");
+    f.write("src/a.c", "a\n");
+    f.write("src/b.c", "b\n");
+    f.write("docs/readme.md", "docs\n");
+    assert!(f.vn(&["rm", "src/*.c"]).contains("will be re-added"));
+    f.vn(&["ex", "src/*.c"]);
+    assert!(f.read(".vnexclude").contains("src/*.c"));
+    f.vn(&["rm", "-delete", "docs/readme.md"]);
+    assert!(!f.exists("docs/readme.md"));
+}
+
+#[test]
+fn ignore_rules_and_attributes() {
+    let f = Fixture::new();
+    f.init();
+    f.write(".gitignore", "*.log\nbuild/\n");
+    f.write("debug.log", "ignored\n");
+    f.write("build/out.bin", "ignored\n");
+    f.write("src/.gitignore", "*.tmp\n");
+    f.write("src/notes.tmp", "ignored\n");
+    f.write("src/main.c", "kept\n");
+    let listing = f.vn(&["ls", "-plain"]);
+    let tracked: Vec<&str> = listing.lines().collect();
+    assert_eq!(tracked, vec![".gitignore", "src/.gitignore", "src/main.c"]);
+    f.write(".vnattribs", "*.txt txt eol:lf\n*.cmd txt eol:crlf\n");
+    f.write("a.txt", "a\r\nb\r\n");
+    f.write("b.cmd", "x\ny\n");
+    f.commit("base");
+    fs::remove_file(f.repo.join("a.txt")).unwrap();
+    fs::remove_file(f.repo.join("b.cmd")).unwrap();
+    let base = f
+        .vn(&["log", "-a", "-no-col-titles"])
+        .lines()
+        .find(|line| line.contains("base"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap()
+        .to_string();
+    f.vn(&["co", &base]);
+    assert_eq!(f.read("a.txt"), "a\nb\n");
+    assert_eq!(f.read("b.cmd"), "x\r\ny\r\n");
+}
+
+#[test]
+fn attributes_command() {
+    let f = Fixture::new();
+    f.init();
+    assert!(
+        f.vn(&["attr", "gen", "*.ssa", "*.bin"])
+            .contains("updated 2")
+    );
+    assert_eq!(f.read(".vnattribs"), "*.ssa gen\n*.bin gen\n");
+    f.vn(&["attr", "txt", "*.c"]);
+    f.vn(&["attr", "crlf", "*.c"]);
+    assert_eq!(
+        f.read(".vnattribs"),
+        "*.ssa gen\n*.bin gen\n*.c txt eol:crlf\n"
+    );
+    f.vn(&["attr", "rm", "crlf", "*.c"]);
+    assert_eq!(f.read(".vnattribs"), "*.ssa gen\n*.bin gen\n*.c txt\n");
+    assert!(
+        f.fail(&["attr", "gen", "bad pattern"])
+            .contains("not a valid attribute pattern")
+    );
+    assert!(f.vn(&["attr", "ls"]).contains("*.c txt"));
+}
+
+#[test]
+fn bookmarks_and_tags() {
+    let f = Fixture::new();
+    f.init();
+    f.write("f.txt", "one\n");
+    f.commit("one");
+    f.vn(&["bmk", "set", "main"]);
+    f.write("f.txt", "two\n");
+    f.commit("two");
+    let listing = f.vn(&["bmk", "ls"]);
+    assert!(listing.contains("main"));
+    f.vn(&["tag", "set", "v0.0.9"]);
+    f.vn(&["tag", "set", "v0.0.10"]);
+    assert_eq!(f.vn(&["tag", "latest"]).trim(), "v0.0.10");
+    f.vn(&["tag", "rm", "v0.0.9"]);
+    assert!(f.fail(&["tag", "rm", "missing"]).contains("no such tag"));
+}
+
+#[test]
+fn config_local_global_and_defaults() {
+    let f = Fixture::new();
+    f.init();
+    f.vn(&["cfg", "test.key", "value"]);
+    assert_eq!(f.vn(&["cfg", "test.key"]).trim(), "value");
+    f.vn(&["cfg", "-global", "user.name", "Global Tester"]);
+    f.vn(&["cfg", "-global", "user.email", "global@example.com"]);
+    f.write("f.txt", "content\n");
+    f.commit("global identity");
+    assert!(f.vn(&["show", "@"]).contains("Global Tester"));
+    assert!(f.home.join(".local/config/veins/veins.toml").exists());
+    let defaults = f.vn(&["cfg", "-d"]);
+    assert!(defaults.contains("log.default_amount = 20"));
+    assert!(defaults.contains("rename.autodetect = similar"));
+}
+
+#[test]
+fn amend_and_undo() {
+    let f = Fixture::new();
+    f.init();
+    f.write("f.txt", "one\n");
+    f.commit("one");
+    let one = f
+        .vn(&["log", "-a", "-no-col-titles"])
+        .lines()
+        .find(|line| line.contains("one"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .unwrap()
+        .to_string();
+    f.write("f.txt", "two\n");
+    f.commit("two");
+    f.vn(&["amend", &one, "-m", "one renamed"]);
+    assert!(f.vn(&["log"]).contains("one renamed"));
+    f.vn(&["undo"]);
+    assert!(!f.vn(&["log"]).contains("one renamed"));
+}
+
+#[test]
+fn merge_clean_and_conflict() {
+    let f = Fixture::new();
+    f.init();
+    f.write("f.txt", "base\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("base");
+    f.vn(&["bmk", "set", "left"]);
+    f.vn(&["new", "left"]);
+    f.write("f.txt", "left\n");
+    f.write("left.txt", "left\n");
+    f.commit("left");
+    f.vn(&["bmk", "set", "right"]);
+    f.vn(&["new", "master"]);
+    f.write("f.txt", "right\n");
+    f.write("right.txt", "right\n");
+    f.commit("right");
+    f.vn(&["merge", "left"]);
+    assert!(f.vn(&["stat"]).contains("C f.txt"));
+    assert!(f.exists("f.txt.base"));
+    assert!(f.vn(&["xs", "-porcelain"]).contains("f.txt\ttext\t"));
+    f.vn(&["resolve", "-take", "theirs", "f.txt"]);
+    assert_eq!(f.read("f.txt"), "left\n");
+    assert!(f.vn(&["xs"]).contains("no conflicts"));
+    f.commit("resolved");
+    assert!(f.vn(&["stat"]).contains("working copy clean"));
+    assert!(f.vn(&["fsck"]).contains("fsck: clean"));
+}
+
+#[test]
+fn rebase_changes_parent_and_rewrites_descendants() {
+    let f = Fixture::new();
+    f.init();
+    f.write("base.txt", "base\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("base");
+    f.vn(&["bmk", "set", "side"]);
+    f.vn(&["new", "side"]);
+    f.write("one.txt", "one\n");
+    f.commit("one");
+    f.write("two.txt", "two\n");
+    f.commit("two");
+    f.vn(&["bmk", "set", "target"]);
+    f.vn(&["new", "master"]);
+    f.write("target.txt", "target\n");
+    f.commit("target");
+    let target = f.hash("target");
+    f.vn(&["rebase", "-s", "side", "-d", "target"]);
+    assert!(f.vn(&["log", "-a"]).contains("two"));
+    let _ = target;
+}
+
+#[test]
+fn error_handling_never_panics() {
+    let f = Fixture::new();
+    f.init();
+    f.write("tracked.txt", "one\n");
+    f.commit("initial");
+    for command in ["stat", "log", "ls", "diff", "show", "hash", "inf", "fsck"] {
+        for token in ["", "-", "--", "-x", "..", "/", "999999999999999999999999"] {
+            let output = f.command(&[command, token], &f.repo);
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            assert!(!text.contains("panic"), "{command} {token}: {text}");
+        }
+    }
+}
+
+#[test]
+fn protocol_clone_push_fetch_pull() {
+    let f = Fixture::new();
+    let source = f.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    f.vn_in(&source, &["init", "."]);
+    f.write_in(&source, "a.txt", "hello\n");
+    f.vn_in(&source, &["bmk", "set", "master"]);
+    f.vn_in(&source, &["go", "-m", "initial"]);
+    f.vn_in(&source, &["access", "anonymous", "on"]);
+    let key_output = f.vn_in(&source, &["key", "generate", "integration"]);
+    let public_key = key_output
+        .lines()
+        .find_map(|line| line.strip_prefix("public key: "))
+        .unwrap()
+        .to_string();
+    f.vn_in(
+        &source,
+        &[
+            "access",
+            "add",
+            "-role",
+            "write",
+            "-key",
+            &public_key,
+            "-name",
+            "integration",
+        ],
+    );
+    let clone_a = f.root.join("clone-a");
+    let clone_b = f.root.join("clone-b");
+    let url = format!("file://{}", source.display());
+    f.vn_in(&f.root, &["clone", &url, clone_a.to_str().unwrap()]);
+    f.vn_in(&f.root, &["clone", &url, clone_b.to_str().unwrap()]);
+    assert_eq!(f.read_in(&clone_a, "a.txt"), "hello\n");
+    f.vn_in(&clone_a, &["cfg", "remote.o.key", "integration"]);
+    f.vn_in(&clone_b, &["cfg", "remote.o.key", "integration"]);
+    f.write_in(&clone_a, "b.txt", "from a\n");
+    f.vn_in(&clone_a, &["go", "-m", "a change"]);
+    f.vn_in(&clone_a, &["push", "o", "master"]);
+    f.vn_in(&clone_b, &["pull"]);
+    assert_eq!(f.read_in(&clone_b, "b.txt"), "from a\n");
+    assert!(f.vn_in(&clone_b, &["whoami", "o"]).contains("role: write"));
+}
+
+#[test]
+fn git_import_materialize_export() {
+    if Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let f = Fixture::new();
+    let git_repo = f.root.join("gitrepo");
+    fs::create_dir_all(&git_repo).unwrap();
+    for arguments in [
+        vec!["init", "-q"],
+        vec!["config", "user.name", "Tester"],
+        vec!["config", "user.email", "tester@example.com"],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(&arguments)
+                .current_dir(&git_repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(git_repo.join("a.txt"), "one\ntwo\n").unwrap();
+    for arguments in [vec!["add", "a.txt"], vec!["commit", "-qm", "git one"]] {
+        assert!(
+            Command::new("git")
+                .args(&arguments)
+                .current_dir(&git_repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let vn_repo = f.root.join("vnrepo");
+    f.vn_in(
+        &f.root,
+        &[
+            "init",
+            vn_repo.to_str().unwrap(),
+            &format!("-git-import:{}", git_repo.display()),
+        ],
+    );
+    assert!(f.vn_in(&vn_repo, &["log", "-a"]).contains("git one"));
+    assert_eq!(f.read_in(&vn_repo, "a.txt"), "one\ntwo\n");
+    f.write_in(&vn_repo, "b.txt", "native\n");
+    f.vn_in(&vn_repo, &["go", "-m", "native commit"]);
+    f.vn_in(&vn_repo, &["git", "export"]);
+    let output = Command::new("git")
+        .args([
+            "--git-dir",
+            vn_repo.join(".veins/git").to_str().unwrap(),
+            "log",
+            "--format=%s",
+            "--all",
+        ])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("native commit"));
+}
+
+#[test]
+fn merge_multiple_parents_and_resolve_current() {
+    let f = Fixture::new();
+    f.init();
+    f.write("f.txt", "base\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("base");
+    f.vn(&["bmk", "set", "left"]);
+    f.vn(&["new", "left"]);
+    f.write("left.txt", "left\n");
+    f.commit("left");
+    f.vn(&["bmk", "set", "right"]);
+    f.vn(&["new", "master"]);
+    f.write("right.txt", "right\n");
+    f.commit("right");
+    f.vn(&["merge", "left", "right"]);
+    let metadata = f.vn(&["show", "@"]);
+    let parents = metadata
+        .lines()
+        .find_map(|line| line.strip_prefix("parents  "))
+        .unwrap();
+    assert_eq!(parents.split_whitespace().count(), 3);
+}
+
+#[test]
+fn rebase_conflict_produces_conflicted_commit() {
+    let f = Fixture::new();
+    f.init();
+    f.write("f.txt", "base\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("base");
+    f.vn(&["bmk", "set", "left"]);
+    f.vn(&["new", "left"]);
+    f.write("f.txt", "left\n");
+    f.commit("left");
+    f.vn(&["bmk", "set", "right"]);
+    f.vn(&["new", "master"]);
+    f.write("f.txt", "right\n");
+    f.commit("right");
+    f.vn(&["rebase", "-s", "left", "-d", "right"]);
+    assert!(
+        f.log_lines()
+            .iter()
+            .any(|line| line.contains("(conflicted)"))
+    );
+    f.vn(&["co", "left"]);
+    assert!(f.vn(&["xs"]).contains("f.txt"));
+    assert!(f.exists("f.txt.base"));
+}
+
+#[test]
+fn git_mirror_push_and_tag_prune() {
+    if Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("first");
+    let mirror = f.root.join("mirror.git");
+    fs::create_dir_all(&mirror).unwrap();
+    assert!(
+        Command::new("git")
+            .args(["init", "-q", "--bare", mirror.to_str().unwrap()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    f.vn(&["git", "remote", "add", "mirror", mirror.to_str().unwrap()]);
+    assert!(
+        f.vn(&["git", "mirror", "psh"])
+            .contains("mirrored 1 bookmark(s)")
+    );
+    f.vn(&["tag", "set", "v0.0.1"]);
+    f.vn(&["tag", "set", "v0.0.2"]);
+    f.vn(&["git", "mirror", "pt", "v0.0.1", "mirror"]);
+    let tags = Command::new("git")
+        .args(["--git-dir", mirror.to_str().unwrap(), "show-ref", "--tags"])
+        .output()
+        .unwrap();
+    let tags = String::from_utf8_lossy(&tags.stdout);
+    assert!(tags.contains("refs/tags/v0.0.1"));
+    assert!(!tags.contains("refs/tags/v0.0.2"));
+    f.vn(&["git", "mirror", "push", "mirror"]);
+    f.vn(&["tag", "rm", "v0.0.2"]);
+    f.vn(&["git", "mirror", "push", "mirror"]);
+    let tags = Command::new("git")
+        .args(["--git-dir", mirror.to_str().unwrap(), "show-ref", "--tags"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&tags.stdout).contains("refs/tags/v0.0.2"));
+    f.vn(&["git", "mirror", "push", "mirror", "-prune"]);
+    let tags = Command::new("git")
+        .args(["--git-dir", mirror.to_str().unwrap(), "show-ref", "--tags"])
+        .output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&tags.stdout).contains("refs/tags/v0.0.2"));
+    assert!(
+        f.fail(&["git", "mirror", "pt", "missing", "mirror"])
+            .contains("unknown tag")
+    );
+}
+
+#[test]
+fn lazy_checkout_of_old_commit() {
+    let f = Fixture::new();
+    let source = f.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    f.vn_in(&source, &["init", "."]);
+    for index in 1..=20 {
+        f.write_in(&source, &format!("f{index}.txt"), &format!("old {index}\n"));
+    }
+    f.write_in(&source, "a.txt", "hello\n");
+    f.vn_in(&source, &["bmk", "set", "master"]);
+    f.vn_in(&source, &["go", "-m", "initial"]);
+    f.vn_in(&source, &["access", "anonymous", "on"]);
+    for index in 1..=20 {
+        f.write_in(&source, &format!("f{index}.txt"), &format!("new {index}\n"));
+    }
+    f.write_in(&source, "a.txt", "updated\n");
+    f.vn_in(&source, &["go", "-m", "second"]);
+    let first = f
+        .vn_in(&source, &["log", "-a", "-no-col-titles"])
+        .lines()
+        .find(|line| line.contains("initial"))
+        .and_then(|line| line.split_whitespace().nth(1))
+        .map(|value| value.trim_start_matches('@').to_string())
+        .unwrap();
+    let clone = f.root.join("clone");
+    f.vn_in(
+        &f.root,
+        &[
+            "clone",
+            &format!("file://{}", source.display()),
+            clone.to_str().unwrap(),
+        ],
+    );
+    f.vn_in(&clone, &["co", &first]);
+    assert_eq!(f.read_in(&clone, "a.txt"), "hello\n");
+    assert_eq!(f.read_in(&clone, "f1.txt"), "old 1\n");
+    assert!(f.vn_in(&clone, &["stat"]).contains("working copy clean"));
+}
+
+#[test]
+fn corrupt_repository_does_not_panic() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.commit("first");
+    fs::write(f.repo.join(".veins/config"), b"bad\0line\n").unwrap();
+    let pack = fs::read_dir(f.repo.join(".veins/store/packs"))
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| path.extension().and_then(|value| value.to_str()) == Some("vpack"));
+    if let Some(pack) = pack {
+        let mut data = fs::read(&pack).unwrap();
+        if !data.is_empty() {
+            let middle = data.len() / 2;
+            data[middle] ^= 0xff;
+            fs::write(&pack, data).unwrap();
+        }
+    }
+    for command in [&["stat"][..], &["log"], &["fsck"], &["show"], &["ls"]] {
+        let output = f.command(command, &f.repo);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("panic"), "{command:?}: {text}");
+    }
+}

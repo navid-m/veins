@@ -53,15 +53,11 @@ pub struct AttributeRules {
 }
 
 fn next_token<'a>(text: &'a str, position: &mut usize) -> &'a str {
-    while *position < text.len()
-        && matches!(text.as_bytes()[*position], b' ' | b'\t')
-    {
+    while *position < text.len() && matches!(text.as_bytes()[*position], b' ' | b'\t') {
         *position += 1;
     }
     let start = *position;
-    while *position < text.len()
-        && !matches!(text.as_bytes()[*position], b' ' | b'\t')
-    {
+    while *position < text.len() && !matches!(text.as_bytes()[*position], b' ' | b'\t') {
         *position += 1;
     }
     &text[start..*position]

@@ -2,9 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
 use crate::object::id::Id;
-use crate::object::view::{
-    encode_operation, encode_view, Operation, TimeMs, View,
-};
+use crate::object::view::{Operation, TimeMs, View, encode_operation, encode_view};
 use crate::object::{TYPE_OPERATION, TYPE_VIEW};
 use crate::store::ops;
 use crate::store::reader::Store;

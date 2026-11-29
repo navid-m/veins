@@ -1,6 +1,6 @@
 use crate::encoding::Reader;
 use crate::error::{Error, Result};
-use crate::object::id::{hash_bytes, Id};
+use crate::object::id::{Id, hash_bytes};
 
 #[derive(Clone)]
 pub struct IndexEntry {

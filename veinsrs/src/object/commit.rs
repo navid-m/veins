@@ -167,7 +167,8 @@ pub fn decode(body: &[u8]) -> Result<Commit> {
         });
     }
     let extra_count = reader.varint()?;
-    let extra_count = usize::try_from(extra_count).map_err(|_| Error::new("too many extra headers"))?;
+    let extra_count =
+        usize::try_from(extra_count).map_err(|_| Error::new("too many extra headers"))?;
     if extra_count > 1024 {
         return Err(Error::new("too many extra headers"));
     }

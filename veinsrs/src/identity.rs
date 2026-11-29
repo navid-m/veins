@@ -30,14 +30,7 @@ fn first_value(root: &Path, key: &str, name: bool, first: &str, second: &str) ->
 pub fn signature(root: &Path) -> Sig {
     Sig {
         name: first_value(root, "user.name", true, "GIT_AUTHOR_NAME", "USER").into_bytes(),
-        email: first_value(
-            root,
-            "user.email",
-            false,
-            "GIT_AUTHOR_EMAIL",
-            "EMAIL",
-        )
-        .into_bytes(),
+        email: first_value(root, "user.email", false, "GIT_AUTHOR_EMAIL", "EMAIL").into_bytes(),
         seconds: time::now_seconds(),
         tz_min: 0,
     }

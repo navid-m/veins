@@ -21,6 +21,10 @@ pub fn op_heads_dir(root: &Path) -> PathBuf {
     veins_dir(root).join("op-heads")
 }
 
+pub fn git_dir(root: &Path) -> PathBuf {
+    veins_dir(root).join("git")
+}
+
 pub fn git_map_dir(root: &Path) -> PathBuf {
     veins_dir(root).join("git-map")
 }

@@ -5,8 +5,6 @@ use crate::core;
 use crate::error::{Error, Result};
 use crate::store::layout;
 
-use super::output;
-
 pub fn run(arguments: &[String]) -> Result<u8> {
     if arguments.len() == 1 && matches!(arguments[0].as_str(), "help" | "-h" | "-help") {
         usage();
@@ -54,9 +52,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         positional.remove(0);
     } else if positional.len() == 3 && positional[0] == "set" {
         positional.remove(0);
-    } else if positional.len() == 2
-        && matches!(positional[0].as_str(), "unset" | "rm" | "remove")
-    {
+    } else if positional.len() == 2 && matches!(positional[0].as_str(), "unset" | "rm" | "remove") {
         unset = true;
         positional.remove(0);
     }
@@ -184,7 +180,11 @@ fn set_entry(root: Option<&Path>, global: bool, key: &str, value: &str) -> Resul
     let ok = if global {
         core::user_config_set(key, value)
     } else {
-        core::repo_config_set(root.ok_or_else(|| Error::new("not a veins repository"))?, key, value)
+        core::repo_config_set(
+            root.ok_or_else(|| Error::new("not a veins repository"))?,
+            key,
+            value,
+        )
     };
     if !ok {
         return Err(Error::new(format!(
@@ -199,7 +199,10 @@ fn unset_entry(root: Option<&Path>, global: bool, key: &str) -> Result<u8> {
     let ok = if global {
         core::user_config_remove(key)
     } else {
-        core::repo_config_remove(root.ok_or_else(|| Error::new("not a veins repository"))?, key)
+        core::repo_config_remove(
+            root.ok_or_else(|| Error::new("not a veins repository"))?,
+            key,
+        )
     };
     if !ok {
         return Err(Error::new(format!(

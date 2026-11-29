@@ -12,8 +12,8 @@ pub fn run() -> Result<u8> {
     let root = layout::discover(Path::new("."))?;
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
-    let view = ops::current_view(&root, &mut store)?
-        .ok_or_else(|| Error::new("no operation state"))?;
+    let view =
+        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let Some(working_copy) = ops::working_copy_id(&view) else {
         println!("info: working copy clean");
         return Ok(0);

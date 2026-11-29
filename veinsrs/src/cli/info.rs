@@ -14,10 +14,7 @@ use crate::worktree::attributes::{AttributeRules, AttributeText};
 use super::output;
 
 pub fn version() -> Result<u8> {
-    println!(
-        "veins v{} (store v1)",
-        env!("CARGO_PKG_VERSION")
-    );
+    println!("veins v{} (store v1)", env!("CARGO_PKG_VERSION"));
     Ok(0)
 }
 
@@ -71,10 +68,33 @@ pub fn help(arguments: &[String]) -> Result<u8> {
         "op" => "usage: vn op <log|restore|revert> ...\n\noperation log commands\n",
         "undo" => "usage: vn undo\n\nrestore the previous operation view\n",
         "fsck" => "usage: vn fsck [path] [-verbose]\n\nverify repository integrity\n",
-        "repack" => "usage: vn repack [path] [-level:N] [-verbose]\n\nrewrite packs\n",
         "inf" => "usage: vn inf [-inc-gen]\n\nshow a repository breakdown\n",
         "self-test" => "usage: vn self-test\n\nrun the format self-tests\n",
         "version" => "usage: vn version\n\nprint version information\n",
+        "git" => {
+            "usage: vn git <import|materialize|export|fetch|push|mirror|remote> ...\n\nimport from or export to git\n"
+        }
+        "remote" => "usage: vn remote <add|set-url|list|remove> ...\n\nmanage native remotes\n",
+        "clone" => {
+            "usage: vn clone <url> [-blobs:head|none|all] [-key:<name>] [path]\n\nclone a repository\n"
+        }
+        "fetch" => "usage: vn fetch [<remote>] [path]\n\nfetch from a native remote\n",
+        "pull" => {
+            "usage: vn pull [<remote>] [path]\n\nfetch and fast-forward the current bookmark\n"
+        }
+        "push" | "psh" => {
+            "usage: vn push [<remote>] [<bookmark>] [path]\n\npush a bookmark to a native remote\n"
+        }
+        "serve" => "usage: vn serve [-stdio] [path]\n\nrun the native server\n",
+        "key" => "usage: vn key <generate|show|list> ...\n\nmanage local Ed25519 keys\n",
+        "auth" => {
+            "usage: vn auth <use|list|remove> ...\n\nremember keys for hosts and set a default\n"
+        }
+        "access" => {
+            "usage: vn access <add|remove|anonymous|list> ...\n\nmanage a served repository's access file\n"
+        }
+        "whoami" => "usage: vn whoami [<remote>]\n\nreport the role granted by a server\n",
+        "repack" | "gc" => "usage: vn repack [path] [-level:N] [-verbose]\n\nrewrite packs\n",
         other => {
             return Err(Error::new(format!("unknown command: {other}")));
         }
@@ -144,7 +164,8 @@ fn fsck_repository(root: &Path, verbose: bool) -> Result<u8> {
         };
         let stem = &text[..text.len() - 6];
         let index_path = packs.join(format!("{stem}.vidx"));
-        let Some(index_data) = core::read_file_opt(&index_path, crate::object::MAX_STORE_PACK_BYTES)
+        let Some(index_data) =
+            core::read_file_opt(&index_path, crate::object::MAX_STORE_PACK_BYTES)
         else {
             output::error_prefix();
             println!("fsck: {}: pack has no index", path.display());
@@ -162,7 +183,10 @@ fn fsck_repository(root: &Path, verbose: bool) -> Result<u8> {
         };
         if index.entries.len() != pack.records.len() {
             output::error_prefix();
-            println!("fsck: {}: pack and index object counts differ", path.display());
+            println!(
+                "fsck: {}: pack and index object counts differ",
+                path.display()
+            );
             errors += 1;
             continue;
         }
@@ -232,7 +256,14 @@ fn fsck_repository(root: &Path, verbose: bool) -> Result<u8> {
             if seen_objects.insert(record.id, ()).is_some() {
                 warnings += 1;
             }
-            check_object_refs(&mut store, &body, record.kind, promisor, &mut errors, &mut warnings)?;
+            check_object_refs(
+                &mut store,
+                &body,
+                record.kind,
+                promisor,
+                &mut errors,
+                &mut warnings,
+            )?;
         }
     }
     let heads = ops::read_heads(root)?;
@@ -408,7 +439,11 @@ pub fn repack(arguments: &[String]) -> Result<u8> {
                 println!("cannot read object {}", record.id.to_hex());
                 return Ok(1);
             };
-            objects.push(crate::object::RawObject::known(record.kind, record.id, body));
+            objects.push(crate::object::RawObject::known(
+                record.kind,
+                record.id,
+                body,
+            ));
         }
     }
     if objects.is_empty() {
@@ -521,10 +556,15 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
     println!();
     println!("{}", output::bold_cyan("Repository overview"));
     println!();
-    println!("Project       {}", root.file_name().unwrap_or_default().to_string_lossy());
+    println!(
+        "Project       {}",
+        root.file_name().unwrap_or_default().to_string_lossy()
+    );
     println!(
         "HEAD          {}",
-        working.map(|id| id.short()).unwrap_or_else(|| "<none>".to_string())
+        working
+            .map(|id| id.short())
+            .unwrap_or_else(|| "<none>".to_string())
     );
     println!("Changes       {commits}");
     println!("Bookmarks     {}", view.bookmarks.len());
@@ -533,7 +573,9 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
     println!("Lines         {total_lines}");
     println!("Authors       {}", authors.len());
     if generated_files > 0 {
-        print!("Generated     {generated_files} files  {generated_lines} lines  {generated_bytes} B");
+        print!(
+            "Generated     {generated_files} files  {generated_lines} lines  {generated_bytes} B"
+        );
         if !include_generated {
             print!("  (excluded; use -inc-gen)");
         }
@@ -546,13 +588,7 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
         println!("  no tracked files");
     } else {
         let mut entries: Vec<_> = by_ext.into_iter().collect();
-        entries.sort_by(|left, right| {
-            right
-                .1
-                .1
-                .cmp(&left.1.1)
-                .then_with(|| left.0.cmp(&right.0))
-        });
+        entries.sort_by(|left, right| right.1.1.cmp(&left.1.1).then_with(|| left.0.cmp(&right.0)));
         for (ext, (files, lines, _)) in entries {
             println!("{ext:<8}  {lines} lines  {files} files");
         }
@@ -561,12 +597,7 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
     println!("{}", output::bold_cyan("Authors"));
     println!();
     let mut authors: Vec<_> = authors.into_iter().collect();
-    authors.sort_by(|left, right| {
-        right
-            .1
-            .cmp(&left.1)
-            .then_with(|| left.0.cmp(&right.0))
-    });
+    authors.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
     for (name, count) in authors {
         println!("{name:<12}  {count} commits");
     }

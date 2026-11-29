@@ -85,7 +85,9 @@ pub fn load(root: &Path) -> Cache {
             trusted,
         });
     }
-    cache.entries.sort_by(|left, right| left.path.cmp(&right.path));
+    cache
+        .entries
+        .sort_by(|left, right| left.path.cmp(&right.path));
     cache
 }
 

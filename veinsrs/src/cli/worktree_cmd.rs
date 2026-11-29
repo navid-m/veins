@@ -1,19 +1,19 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::core;
 use crate::error::{Error, Result};
 use crate::identity;
-use crate::object::commit::{self, Commit};
+use crate::object::commit;
 use crate::object::path::valid_path;
-use crate::object::tree::{self, TreeEntry, KIND_SUBTREE};
+use crate::object::tree::{self, KIND_SUBTREE, TreeEntry};
 use crate::object::{TYPE_COMMIT, TYPE_TREE};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::pathspec;
 use crate::worktree::snapshot;
 
@@ -44,11 +44,14 @@ pub fn remove(arguments: &[String]) -> Result<u8> {
 }
 
 fn normalize_operands(root: &Path, operands: &[String]) -> Result<Vec<String>> {
-    let cwd = pathspec::cwd_relative(root).ok_or_else(|| Error::new("cannot determine current directory"))?;
+    let cwd = pathspec::cwd_relative(root)
+        .ok_or_else(|| Error::new("cannot determine current directory"))?;
     let mut normalized = Vec::new();
     for argument in operands {
         let Some(normalized_path) = pathspec::pathspec_normalize(root, &cwd, argument) else {
-            return Err(Error::new(format!("path is outside the repository: {argument}")));
+            return Err(Error::new(format!(
+                "path is outside the repository: {argument}"
+            )));
         };
         if normalized_path.is_empty() || !valid_path(normalized_path.as_bytes()) {
             return Err(Error::new(format!("invalid path: {argument}")));
@@ -182,8 +185,8 @@ fn prune_parents(root: &Path, relative: &[u8]) {
 fn run_removal(root: &Path, operands: &[String], delete_mode: bool) -> Result<u8> {
     let mut store = Store::open(root)?;
     let mut txn = Txn::begin(root, &mut store)?;
-    let working_copy = ops::working_copy_id(txn.view())
-        .ok_or_else(|| Error::new("no working-copy commit"))?;
+    let working_copy =
+        ops::working_copy_id(txn.view()).ok_or_else(|| Error::new("no working-copy commit"))?;
     let loaded = graph::load_commit(&mut store, working_copy)?
         .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
     let entries = tree::flatten(&mut store, loaded.root_tree)?;
@@ -202,7 +205,10 @@ fn run_removal(root: &Path, operands: &[String], delete_mode: bool) -> Result<u8
     }
     for (index, value) in matched.iter().enumerate() {
         if !value {
-            return Err(Error::new(format!("path is not tracked: {}", operands[index])));
+            return Err(Error::new(format!(
+                "path is not tracked: {}",
+                operands[index]
+            )));
         }
     }
     if !delete_mode {
@@ -278,7 +284,9 @@ pub fn move_path(arguments: &[String]) -> Result<u8> {
         return Err(Error::new(format!("not a tracked path: {source}")));
     }
     if core::stat_path(&destination_path).is_some() {
-        return Err(Error::new(format!("destination already exists: {destination}")));
+        return Err(Error::new(format!(
+            "destination already exists: {destination}"
+        )));
     }
     if let Some((parent, _)) = destination.rsplit_once('/') {
         if !core::ensure_directory(&root.join(parent)) {
@@ -368,7 +376,8 @@ pub fn edit(arguments: &[String]) -> Result<u8> {
     if paths.is_empty() {
         paths.push(".".to_string());
     }
-    let root = layout::discover(Path::new(".")).unwrap_or_else(|_| std::env::current_dir().unwrap());
+    let root =
+        layout::discover(Path::new(".")).unwrap_or_else(|_| std::env::current_dir().unwrap());
     if !core::run_editor(&root, &paths, None) {
         return Err(Error::new("editor exited with an error"));
     }
@@ -541,14 +550,18 @@ fn normalize_patterns(root: &Path, arguments: &[String]) -> Result<Vec<String>> 
     let mut patterns = Vec::new();
     for argument in arguments {
         let Some(normalized) = pathspec::pathspec_normalize(root, &cwd, argument) else {
-            return Err(Error::new(format!("{argument}\nnot a valid attribute pattern")));
+            return Err(Error::new(format!(
+                "{argument}\nnot a valid attribute pattern"
+            )));
         };
         if normalized.is_empty()
             || !valid_path(normalized.as_bytes())
             || normalized.contains([' ', '\t', '\r', '\n'])
             || normalized.starts_with('#')
         {
-            return Err(Error::new(format!("{argument}\nnot a valid attribute pattern")));
+            return Err(Error::new(format!(
+                "{argument}\nnot a valid attribute pattern"
+            )));
         }
         patterns.push(normalized);
     }
@@ -709,5 +722,3 @@ pub fn attr(arguments: &[String]) -> Result<u8> {
         },
     }
 }
-
-pub fn _unused(_path: PathBuf, _commit: Commit) {}

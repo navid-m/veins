@@ -10,11 +10,11 @@ use crate::object::conflict::{self, Conflict, ConflictValue};
 use crate::object::id::Id;
 use crate::object::path::valid_checkout_path;
 use crate::object::tree::{self, FlatEntry};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::attributes::{self, AttributeEol, AttributeRules, AttributeText};
 use crate::worktree::snapshot;
 use crate::worktree::stat_cache::{self, CacheEntry};
@@ -27,8 +27,8 @@ pub fn run(root: &Path, revision: &str) -> Result<()> {
         .ok_or_else(|| Error::new("no operation state; import a repository first"))?;
     let target = graph::resolve_revision(&mut store, &view, revision)?
         .ok_or_else(|| Error::new(format!("unknown revision: {revision}")))?;
-    let target_commit = graph::load_commit(&mut store, target)?
-        .ok_or_else(|| Error::new("cannot read commit"))?;
+    let target_commit =
+        graph::load_commit(&mut store, target)?.ok_or_else(|| Error::new("cannot read commit"))?;
 
     let bookmark_checkout = !revision.is_empty()
         && revision != "@"
@@ -97,7 +97,11 @@ fn create_working_copy_commit(txn: &mut Txn, store: &mut Store, parent: Id) -> R
 }
 
 fn sidecar_suffixes() -> Vec<String> {
-    let mut suffixes = vec![".base".to_string(), ".ours".to_string(), ".theirs".to_string()];
+    let mut suffixes = vec![
+        ".base".to_string(),
+        ".ours".to_string(),
+        ".theirs".to_string(),
+    ];
     for number in 2..=64 {
         suffixes.push(format!(".base{number}"));
         suffixes.push(format!(".theirs{number}"));
@@ -253,8 +257,8 @@ fn write_entry(
     entry: &FlatEntry,
     attributes: &AttributeRules,
 ) -> Result<()> {
-    let data = graph::read_blob_loaded(store, entry.target)?
-        .ok_or_else(|| Error::new("missing blob"))?;
+    let data =
+        graph::read_blob_loaded(store, entry.target)?.ok_or_else(|| Error::new("missing blob"))?;
     if entry.kind == tree::KIND_SYMLINK {
         return write_symlink(root, &entry.path, &data);
     }
@@ -277,11 +281,7 @@ fn write_entry(
     }
 }
 
-fn delete_stale(
-    root: &Path,
-    old_entries: &[FlatEntry],
-    new_entries: &[FlatEntry],
-) -> Result<()> {
+fn delete_stale(root: &Path, old_entries: &[FlatEntry], new_entries: &[FlatEntry]) -> Result<()> {
     for entry in old_entries {
         if entry.kind == tree::KIND_SUBMODULE {
             continue;
@@ -358,8 +358,8 @@ fn materialize_conflict(
     target: Id,
     attributes: &AttributeRules,
 ) -> Result<()> {
-    let conflict = load_conflict(store, target)?
-        .ok_or_else(|| Error::new("cannot read conflict value"))?;
+    let conflict =
+        load_conflict(store, target)?.ok_or_else(|| Error::new("cannot read conflict value"))?;
     for (index, value) in conflict.removes.iter().enumerate() {
         let suffix = if index == 0 {
             ".base".to_string()
@@ -450,7 +450,9 @@ pub fn materialize(
         }
         match entry.kind {
             tree::KIND_CONFLICT => conflicts.push(entry.clone()),
-            tree::KIND_FILE | tree::KIND_EXECUTABLE | tree::KIND_SYMLINK => files.push(entry.clone()),
+            tree::KIND_FILE | tree::KIND_EXECUTABLE | tree::KIND_SYMLINK => {
+                files.push(entry.clone())
+            }
             _ => {}
         }
     }
@@ -482,7 +484,9 @@ pub fn materialize(
     ensure_safe_dirs(root, b"")?;
 
     store.preload()?;
-    files.par_iter().try_for_each(|entry| write_entry(store, root, entry, &attributes))?;
+    files
+        .par_iter()
+        .try_for_each(|entry| write_entry(store, root, entry, &attributes))?;
     for conflict in &conflicts {
         materialize_conflict(store, root, &conflict.path, conflict.target, &attributes)?;
     }

@@ -27,10 +27,7 @@ fn read_value(reader: &mut Reader<'_>) -> Result<ConflictValue> {
         return Err(Error::new("invalid conflict value kind"));
     }
     if kind == 0 {
-        return Ok(ConflictValue {
-            kind,
-            target: None,
-        });
+        return Ok(ConflictValue { kind, target: None });
     }
     Ok(ConflictValue {
         kind,
@@ -89,7 +86,8 @@ fn write_values(writer: &mut Writer, values: &[ConflictValue]) {
 }
 
 pub fn encode(conflict: &Conflict) -> Vec<u8> {
-    let mut writer = Writer::with_capacity((conflict.adds.len() + conflict.removes.len()) * 40 + 16);
+    let mut writer =
+        Writer::with_capacity((conflict.adds.len() + conflict.removes.len()) * 40 + 16);
     write_values(&mut writer, &conflict.adds);
     write_values(&mut writer, &conflict.removes);
     writer.into_vec()

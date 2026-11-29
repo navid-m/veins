@@ -1,9 +1,9 @@
 use crate::encoding::{Reader, Writer};
 use crate::error::{Error, Result};
 use crate::object::chunker::next_chunk;
-use crate::object::id::{object_id, Id};
+use crate::object::id::{Id, object_id};
 use crate::object::{
-    RawObject, INLINE_THRESHOLD, MAX_CHUNK_LEN, MAX_MANIFEST_ENTRIES, TYPE_BLOB, TYPE_CHUNK,
+    INLINE_THRESHOLD, MAX_CHUNK_LEN, MAX_MANIFEST_ENTRIES, RawObject, TYPE_BLOB, TYPE_CHUNK,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]

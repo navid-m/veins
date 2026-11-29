@@ -1,10 +1,8 @@
 use std::path::Path;
 
-use crate::core;
 use crate::crypto;
 use crate::error::{Error, Result};
-use crate::object::id::{object_id, Id};
-use crate::object::TYPE_CHUNK;
+use crate::object::id::{Id, object_id};
 use crate::store::reader::Store;
 use crate::store::writer::Writer;
 use crate::time;
@@ -200,10 +198,11 @@ impl Client {
 
     pub fn fetch_skeleton(&mut self, repo: &Path, wants: &[Id]) -> Result<()> {
         let request_id = (time::now_millis() & 0x7fff_ffff) as u32;
-        if !self
-            .stream
-            .write_frame(wire::kind::FETCH_SKELETON, request_id, &messages::encode_ids(wants))
-        {
+        if !self.stream.write_frame(
+            wire::kind::FETCH_SKELETON,
+            request_id,
+            &messages::encode_ids(wants),
+        ) {
             return Err(Error::new("connection closed while requesting objects"));
         }
         self.receive_stream(repo)
@@ -214,10 +213,11 @@ impl Client {
             return Ok(());
         }
         let request_id = (time::now_millis() & 0x7fff_ffff) as u32;
-        if !self
-            .stream
-            .write_frame(wire::kind::GET_CHUNKS, request_id, &messages::encode_ids(ids))
-        {
+        if !self.stream.write_frame(
+            wire::kind::GET_CHUNKS,
+            request_id,
+            &messages::encode_ids(ids),
+        ) {
             return Err(Error::new("connection closed while requesting chunks"));
         }
         self.receive_stream(repo)
@@ -233,7 +233,10 @@ impl Client {
 
     pub fn push_objects(&mut self, repo: &Path, ids: &[Id]) -> Result<()> {
         let request_id = (time::now_millis() & 0x7fff_ffff) as u32;
-        if !self.stream.write_frame(wire::kind::PUT_RECORDS, request_id, &[]) {
+        if !self
+            .stream
+            .write_frame(wire::kind::PUT_RECORDS, request_id, &[])
+        {
             return Err(Error::new("connection closed while starting push"));
         }
         let mut store = Store::open(repo)?;
@@ -272,7 +275,10 @@ impl Client {
     }
 
     pub fn update_refs(&mut self, updates: &[UpdateRef]) -> Result<()> {
-        let frame = self.request(wire::kind::UPDATE_REFS, &messages::encode_update_refs(updates))?;
+        let frame = self.request(
+            wire::kind::UPDATE_REFS,
+            &messages::encode_update_refs(updates),
+        )?;
         if frame.kind != wire::kind::UPDATE_REFS_OK {
             return Err(Error::new("unexpected response to ref update"));
         }
@@ -297,8 +303,4 @@ impl Client {
 
 pub fn same_id(left: Id, right: Id) -> bool {
     left == right
-}
-
-pub fn _unused(_core: &core::StatInfo, _chunk: u8) {
-    let _ = TYPE_CHUNK;
 }

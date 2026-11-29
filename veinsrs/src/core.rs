@@ -475,10 +475,7 @@ fn update_user_config(key: &str, value: Option<&str>) -> bool {
     if let Some(value) = value {
         output.insert(0, format!("{key} = {}", toml_quote(value)));
     } else {
-        while output
-            .last()
-            .is_some_and(|line| trim_str(line).is_empty())
-        {
+        while output.last().is_some_and(|line| trim_str(line).is_empty()) {
             output.pop();
         }
     }
@@ -820,12 +817,26 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
         }
         if pc == b'?' {
             if text[t] != b'/' {
-                let _ = push(&mut stack, &mut work, GlobState { pi: p + 1, ti: t + 1 });
+                let _ = push(
+                    &mut stack,
+                    &mut work,
+                    GlobState {
+                        pi: p + 1,
+                        ti: t + 1,
+                    },
+                );
             }
             continue;
         }
         if pc == text[t] {
-            let _ = push(&mut stack, &mut work, GlobState { pi: p + 1, ti: t + 1 });
+            let _ = push(
+                &mut stack,
+                &mut work,
+                GlobState {
+                    pi: p + 1,
+                    ti: t + 1,
+                },
+            );
         }
     }
     false

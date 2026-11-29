@@ -1,21 +1,20 @@
 use std::path::{Path, PathBuf};
 
-use crate::core;
 use crate::crypto;
 use crate::error::Result;
 use crate::object::blob::{self, BlobForm};
 use crate::object::conflict;
-use crate::object::id::{object_id, Id};
+use crate::object::id::{Id, object_id};
 use crate::object::tree::{self, KIND_SUBTREE};
 use crate::object::view::{Bookmark, TagRef};
 use crate::object::{TYPE_BLOB, TYPE_CHUNK, TYPE_COMMIT, TYPE_CONFLICT, TYPE_TREE};
 use crate::protocol::messages::{self, RefInfo};
 use crate::protocol::wire::{self, Stream};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::ops;
 use crate::store::reader::Store;
 use crate::store::writer::Writer;
-use crate::store::Txn;
 
 const MAX_CHUNKS: usize = 4096;
 
@@ -35,14 +34,6 @@ struct Session {
     haves: Vec<Id>,
 }
 
-fn role_text(role: u8) -> &'static str {
-    match role {
-        2 => "write",
-        1 => "read",
-        _ => "anonymous",
-    }
-}
-
 fn deny(session: &mut Session, request_id: u32, write: bool) -> bool {
     let role = session.role;
     if write {
@@ -54,7 +45,9 @@ fn deny(session: &mut Session, request_id: u32, write: bool) -> bool {
         } else {
             wire::error_code::UNAUTHENTICATED
         };
-        session.stream.write_error(request_id, code, "permission denied");
+        session
+            .stream
+            .write_error(request_id, code, "permission denied");
         return true;
     }
     if role == 1 || role == 2 {
@@ -65,7 +58,9 @@ fn deny(session: &mut Session, request_id: u32, write: bool) -> bool {
     } else {
         wire::error_code::UNAUTHENTICATED
     };
-    session.stream.write_error(request_id, code, "permission denied");
+    session
+        .stream
+        .write_error(request_id, code, "permission denied");
     true
 }
 
@@ -108,16 +103,28 @@ fn send_tree(
     let Some(body) = session.store.body(id, TYPE_TREE)? else {
         return Err(crate::error::Error::new("missing tree"));
     };
-    if !send_record(&mut session.stream, request_id, hasher, id, TYPE_TREE, &body) {
+    if !send_record(
+        &mut session.stream,
+        request_id,
+        hasher,
+        id,
+        TYPE_TREE,
+        &body,
+    ) {
         return Err(crate::error::Error::new("write failed"));
     }
     let tree = tree::decode(&body)?;
     for entry in tree.entries {
         match entry.kind {
             KIND_SUBTREE => send_tree(session, request_id, hasher, entry.target, seen)?,
-            tree::KIND_CONFLICT => {
-                send_object(session, request_id, hasher, entry.target, TYPE_CONFLICT, seen)?
-            }
+            tree::KIND_CONFLICT => send_object(
+                session,
+                request_id,
+                hasher,
+                entry.target,
+                TYPE_CONFLICT,
+                seen,
+            )?,
             tree::KIND_SUBMODULE => {}
             _ => send_object(session, request_id, hasher, entry.target, TYPE_BLOB, seen)?,
         }
@@ -255,9 +262,11 @@ fn handle_hello(session: &mut Session, frame: &wire::Frame) -> bool {
         server_nonce: session.server_nonce.clone(),
         auth_required: u8::from(!session.access.anonymous_read),
     };
-    session
-        .stream
-        .write_frame(wire::kind::HELLO_OK, frame.request_id, &messages::encode_hello_ok(&hello_ok))
+    session.stream.write_frame(
+        wire::kind::HELLO_OK,
+        frame.request_id,
+        &messages::encode_hello_ok(&hello_ok),
+    )
 }
 
 fn handle_auth(session: &mut Session, frame: &wire::Frame) -> bool {
@@ -285,9 +294,7 @@ fn handle_auth(session: &mut Session, frame: &wire::Frame) -> bool {
         &[],
     );
     let valid = role != 255
-        && public_key.is_some_and(|key| {
-            crypto::ed25519_verify(&key, &message, &auth.signature)
-        });
+        && public_key.is_some_and(|key| crypto::ed25519_verify(&key, &message, &auth.signature));
     if !valid {
         session.stream.write_error(
             frame.request_id,
@@ -305,9 +312,11 @@ fn handle_auth(session: &mut Session, frame: &wire::Frame) -> bool {
         role,
         fingerprint: session.fingerprint.clone(),
     };
-    session
-        .stream
-        .write_frame(wire::kind::AUTH_OK, frame.request_id, &messages::encode_auth_ok(&ok))
+    session.stream.write_frame(
+        wire::kind::AUTH_OK,
+        frame.request_id,
+        &messages::encode_auth_ok(&ok),
+    )
 }
 
 fn handle_list_refs(session: &mut Session, frame: &wire::Frame) -> Result<bool> {
@@ -338,9 +347,11 @@ fn handle_list_refs(session: &mut Session, frame: &wire::Frame) -> Result<bool> 
             kind: 1,
         });
     }
-    Ok(session
-        .stream
-        .write_frame(wire::kind::REFS, frame.request_id, &messages::encode_refs(&refs)))
+    Ok(session.stream.write_frame(
+        wire::kind::REFS,
+        frame.request_id,
+        &messages::encode_refs(&refs),
+    ))
 }
 
 fn handle_fetch(session: &mut Session, frame: &wire::Frame) -> Result<bool> {
@@ -370,10 +381,23 @@ fn handle_fetch(session: &mut Session, frame: &wire::Frame) -> Result<bool> {
             continue;
         };
         let body = crate::object::commit::encode(&commit);
-        if !send_record(&mut session.stream, frame.request_id, &mut hasher, id, TYPE_COMMIT, &body) {
+        if !send_record(
+            &mut session.stream,
+            frame.request_id,
+            &mut hasher,
+            id,
+            TYPE_COMMIT,
+            &body,
+        ) {
             return Ok(false);
         }
-        send_tree(session, frame.request_id, &mut hasher, commit.root_tree, &mut seen)?;
+        send_tree(
+            session,
+            frame.request_id,
+            &mut hasher,
+            commit.root_tree,
+            &mut seen,
+        )?;
     }
     send_end(&mut session.stream, frame.request_id, &hasher);
     Ok(true)
@@ -401,7 +425,14 @@ fn handle_get_chunks(session: &mut Session, frame: &wire::Frame) -> Result<bool>
             );
             return Ok(true);
         };
-        if !send_record(&mut session.stream, frame.request_id, &mut hasher, id, TYPE_CHUNK, &body) {
+        if !send_record(
+            &mut session.stream,
+            frame.request_id,
+            &mut hasher,
+            id,
+            TYPE_CHUNK,
+            &body,
+        ) {
             return Ok(false);
         }
     }
@@ -485,11 +516,9 @@ fn handle_put_records(session: &mut Session, frame: &wire::Frame) -> Result<bool
         }
         hasher.update(&incoming.payload);
         let Some(record) = wire::parse_record(&incoming.payload) else {
-            session.stream.write_error(
-                frame.request_id,
-                wire::error_code::BAD_FRAME,
-                "bad record",
-            );
+            session
+                .stream
+                .write_error(frame.request_id, wire::error_code::BAD_FRAME, "bad record");
             return Ok(true);
         };
         if object_id(record.kind, &record.body) != record.id {
@@ -521,7 +550,14 @@ fn ref_matches(view: &crate::object::view::View, name: &str, expected: Option<Id
         ops::find_tag(view, tag.as_bytes()).map(|index| view.tags[index].target)
     } else {
         ops::find_bookmark(view, name.as_bytes())
-            .and_then(|index| view.bookmarks[index].targets.adds.first().copied().flatten())
+            .and_then(|index| {
+                view.bookmarks[index]
+                    .targets
+                    .adds
+                    .first()
+                    .copied()
+                    .flatten()
+            })
             .or_else(|| ops::find_tag(view, name.as_bytes()).map(|index| view.tags[index].target))
     };
     match expected {
@@ -599,10 +635,9 @@ fn handle_update_refs(session: &mut Session, frame: &wire::Frame) -> Result<bool
     ops::rebuild_heads(txn.view_mut());
     txn.finish("remote push")?;
     session.store.refresh()?;
-    Ok(session.stream.write_simple(
-        wire::kind::UPDATE_REFS_OK,
-        frame.request_id,
-    ))
+    Ok(session
+        .stream
+        .write_simple(wire::kind::UPDATE_REFS_OK, frame.request_id))
 }
 
 fn dispatch(session: &mut Session, frame: &wire::Frame) -> Result<bool> {
@@ -662,16 +697,4 @@ pub fn serve_stdio(repo: &Path, _quota: u64) -> Result<()> {
         }
     }
     Ok(())
-}
-
-pub fn log_line(session: &Session, outcome: &str) {
-    let path = crate::store::layout::veins_dir(&session.repo).join("server.log");
-    let line = format!(
-        "{} {} {} {}\n",
-        crate::time::now_millis(),
-        role_text(session.role),
-        outcome,
-        session.hello_repo
-    );
-    core::append_file(&path, line.as_bytes());
 }

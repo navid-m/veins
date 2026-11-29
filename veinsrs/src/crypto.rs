@@ -78,8 +78,7 @@ pub fn key_fingerprint(public_key: &PublicKey) -> String {
 }
 
 pub fn base64url_encode(raw: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] =
-        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut output = String::with_capacity(raw.len() * 4 / 3 + 4);
     let mut accumulator = 0u32;
     let mut bits = 0usize;
@@ -175,9 +174,7 @@ pub fn key_dir() -> std::path::PathBuf {
 }
 
 fn valid_key_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 128
-        && !name.contains(['/', '\\', '\0'])
+    !name.is_empty() && name.len() <= 128 && !name.contains(['/', '\\', '\0'])
 }
 
 pub fn key_path(name: &str) -> std::path::PathBuf {
@@ -367,11 +364,7 @@ pub fn local_key_exists(name: &str) -> bool {
 fn lookup_credential(directory: &std::path::Path, target: &str) -> Option<String> {
     let data = crate::core::read_file_opt(&target_path(directory, target), 0)?;
     let value = String::from_utf8_lossy(&data).trim().to_string();
-    if value.is_empty() {
-        None
-    } else {
-        Some(value)
-    }
+    if value.is_empty() { None } else { Some(value) }
 }
 
 pub fn key_for_url(url: &str) -> Option<String> {
@@ -543,7 +536,12 @@ pub fn add_access(
     name: &str,
 ) -> bool {
     let mut access = load_access(repo_root);
-    if !access.valid || access.entries.iter().any(|entry| entry.public_key == *public_key) {
+    if !access.valid
+        || access
+            .entries
+            .iter()
+            .any(|entry| entry.public_key == *public_key)
+    {
         return false;
     }
     access.entries.push(AccessEntry {

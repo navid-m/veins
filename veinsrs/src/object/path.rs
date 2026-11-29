@@ -7,9 +7,7 @@ pub fn valid_component(component: &[u8]) -> bool {
     if component == b"." || component == b".." {
         return false;
     }
-    component
-        .iter()
-        .all(|byte| *byte != 0 && *byte != b'/')
+    component.iter().all(|byte| *byte != 0 && *byte != b'/')
 }
 
 pub fn valid_name(name: &[u8]) -> bool {

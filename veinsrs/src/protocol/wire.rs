@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
 
 use crate::error::{Error, Result};
-use crate::object::id::Id;
 use crate::object::MAX_OBJECT_BODY;
+use crate::object::id::Id;
 
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
 

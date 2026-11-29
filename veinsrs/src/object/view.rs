@@ -183,7 +183,10 @@ pub fn decode_view(body: &[u8]) -> Result<View> {
             return Err(Error::new("bookmarks are not sorted"));
         }
         let targets = read_target_set(&mut reader)?;
-        bookmarks.push(Bookmark { name: name.clone(), targets });
+        bookmarks.push(Bookmark {
+            name: name.clone(),
+            targets,
+        });
         previous_name = Some(name);
     }
 
@@ -200,12 +203,16 @@ pub fn decode_view(body: &[u8]) -> Result<View> {
             return Err(Error::new("tags are not sorted"));
         }
         let target = reader.id()?;
-        tags.push(TagRef { name: name.clone(), target });
+        tags.push(TagRef {
+            name: name.clone(),
+            target,
+        });
         previous_name = Some(name);
     }
 
     let remote_count = reader.varint()?;
-    let remote_count = usize::try_from(remote_count).map_err(|_| Error::new("too many remote refs"))?;
+    let remote_count =
+        usize::try_from(remote_count).map_err(|_| Error::new("too many remote refs"))?;
     if remote_count > 1_000_000 {
         return Err(Error::new("remote ref limit exceeded"));
     }
@@ -219,7 +226,11 @@ pub fn decode_view(body: &[u8]) -> Result<View> {
             return Err(Error::new("remote refs are not sorted"));
         }
         let target = reader.id()?;
-        remote_refs.push(RemoteRef { remote, name, target });
+        remote_refs.push(RemoteRef {
+            remote,
+            name,
+            target,
+        });
         previous_pair = Some(key);
     }
 
@@ -233,7 +244,10 @@ pub fn decode_view(body: &[u8]) -> Result<View> {
     let mut previous_name: Option<Vec<u8>> = None;
     for _ in 0..workspace_count {
         let workspace = read_name(&mut reader)?;
-        if previous_name.as_ref().is_some_and(|value| value >= &workspace) {
+        if previous_name
+            .as_ref()
+            .is_some_and(|value| value >= &workspace)
+        {
             return Err(Error::new("workspaces are not sorted"));
         }
         let target = reader.id()?;

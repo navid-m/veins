@@ -2,7 +2,7 @@ use crate::encoding::{Reader, Writer};
 use crate::error::{Error, Result};
 use crate::object::id::Id;
 use crate::object::path::valid_name;
-use crate::object::{MAX_NAME_LEN, MAX_TREE_ENTRIES, MAX_TREE_DEPTH, TYPE_TREE};
+use crate::object::{MAX_NAME_LEN, MAX_TREE_DEPTH, MAX_TREE_ENTRIES, TYPE_TREE};
 use crate::store::reader::Store;
 
 pub const KIND_FILE: u8 = 1;
@@ -151,4 +151,3 @@ pub fn find_entry(tree: &Tree, name: &[u8]) -> Option<usize> {
         .binary_search_by(|entry| entry.name.as_slice().cmp(name))
         .ok()
 }
-

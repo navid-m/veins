@@ -11,7 +11,8 @@ impl TempDirectory {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let path = std::env::temp_dir().join(format!("veins-rust-test-{}-{stamp}", std::process::id()));
+        let path =
+            std::env::temp_dir().join(format!("veins-rust-test-{}-{stamp}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }
@@ -70,8 +71,9 @@ fn commit_log_checkout_and_bookmarks() {
         .lines()
         .find(|line| line.contains("first"))
         .and_then(|line| {
-            line.split_whitespace()
-                .find(|token| token.len() == 12 && token.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            line.split_whitespace().find(|token| {
+                token.len() == 12 && token.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
         })
         .expect("first commit id");
     ok(root, &["co", first]);

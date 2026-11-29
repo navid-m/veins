@@ -89,8 +89,7 @@ fn build_ops_myers(a: &[&[u8]], b: &[&[u8]]) -> Vec<DiffOp> {
         let mut k = -d;
         while k <= d {
             let mut x = if k == -d
-                || (k != d
-                    && v[(offset + k - 1) as usize] < v[(offset + k + 1) as usize])
+                || (k != d && v[(offset + k - 1) as usize] < v[(offset + k + 1) as usize])
             {
                 v[(offset + k + 1) as usize]
             } else {
@@ -123,8 +122,7 @@ fn build_ops_myers(a: &[&[u8]], b: &[&[u8]]) -> Vec<DiffOp> {
         let previous = &trace[d as usize];
         let k = x - y;
         let previous_k = if k == -d
-            || (k != d
-                && previous[(offset + k - 1) as usize] < previous[(offset + k + 1) as usize])
+            || (k != d && previous[(offset + k - 1) as usize] < previous[(offset + k + 1) as usize])
         {
             k + 1
         } else {
@@ -344,9 +342,7 @@ pub fn render_diff(
             (_, Some(id)) => graph::read_blob(store, id)?.unwrap_or_default(),
         };
         if contains_nul(&old_data) || contains_nul(&new_data) {
-            output.push_str(&format!(
-                "Binary files a/{path} and b/{path} differ\n"
-            ));
+            output.push_str(&format!("Binary files a/{path} and b/{path} differ\n"));
             continue;
         }
         output.push_str(&super::output::red("--- "));
@@ -363,7 +359,11 @@ pub fn render_diff(
             output.push_str(&super::output::green(&format!("b/{path}")));
         }
         output.push('\n');
-        render_unified(&split_lines(&old_data), &split_lines(&new_data), &mut output);
+        render_unified(
+            &split_lines(&old_data),
+            &split_lines(&new_data),
+            &mut output,
+        );
     }
     if announce && changes.is_empty() {
         super::output::info_prefix();

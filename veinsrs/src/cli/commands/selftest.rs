@@ -2,7 +2,7 @@ use crate::error::{Error, Result};
 use crate::object::blob::{self, BlobForm};
 use crate::object::chunker::{gear_table, next_chunk};
 use crate::object::commit::{self, Commit, Sig};
-use crate::object::id::{hash_bytes, object_id, Id};
+use crate::object::id::{Id, hash_bytes, object_id};
 use crate::object::tree;
 use crate::object::view::{self, Bookmark, Operation, TargetSet, TimeMs, View, WorkspaceRef};
 use crate::object::{RawObject, TYPE_BLOB, TYPE_CHUNK, TYPE_TREE};
@@ -47,10 +47,14 @@ pub fn run() -> Result<u8> {
     let empty_tree_body = vec![0u8];
     let empty_tree_id = object_id(TYPE_TREE, &empty_tree_body);
     expect(
-        empty_tree_id.to_hex() == "8be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb",
+        empty_tree_id.to_hex()
+            == "8be3caa39b307b2b4a46533174cc7faa49c0ff34317302d188276c9641be35fb",
         "empty tree id",
     )?;
-    expect(tree::decode(&empty_tree_body)?.entries.is_empty(), "empty tree decode")?;
+    expect(
+        tree::decode(&empty_tree_body)?.entries.is_empty(),
+        "empty tree decode",
+    )?;
 
     let inline = blob::encode_inline(b"hello");
     expect(
@@ -60,8 +64,8 @@ pub fn run() -> Result<u8> {
     )?;
 
     let change_id: [u8; 16] = [
-        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
-        0x19, 0x1a,
+        0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19,
+        0x1a,
     ];
     let signature = Sig {
         name: b"Alice".to_vec(),

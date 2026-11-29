@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::Path;
 
 use crate::core;
@@ -7,20 +6,25 @@ use crate::identity;
 use crate::object::blob::{self, BlobForm};
 use crate::object::commit::{self, Commit, Rename, Sig};
 use crate::object::conflict::{self, Conflict, ConflictValue};
-use crate::object::id::{object_id, Id};
-use crate::object::tree::{self, FlatEntry, TreeEntry, KIND_CONFLICT, KIND_SUBTREE};
+use crate::object::id::{Id, object_id};
+use crate::object::tree::{self, FlatEntry, KIND_CONFLICT, KIND_SUBTREE, TreeEntry};
 use crate::object::{TYPE_BLOB, TYPE_CHUNK, TYPE_COMMIT, TYPE_CONFLICT, TYPE_TREE};
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::reader::Store;
 use crate::store::writer::Writer;
-use crate::store::Txn;
 use crate::worktree::snapshot;
 
 fn same(left: Id, right: Id) -> bool {
     left == right
 }
 
-fn read_any(store: &mut Store, writer: Option<&Writer>, kind: u8, id: Id) -> Result<Option<Vec<u8>>> {
+fn read_any(
+    store: &mut Store,
+    writer: Option<&Writer>,
+    kind: u8,
+    id: Id,
+) -> Result<Option<Vec<u8>>> {
     if let Some(writer) = writer
         && let Some(body) = writer.find_cached(kind, id)
     {
@@ -171,7 +175,9 @@ fn find_flat<'a>(entries: &'a [FlatEntry], path: &[u8]) -> Option<&'a FlatEntry>
 
 fn tree_empty(store: &mut Store, writer: Option<&Writer>, id: Id) -> Result<bool> {
     match read_any(store, writer, TYPE_TREE, id)? {
-        Some(body) => Ok(tree::decode(&body).map(|tree| tree.entries.is_empty()).unwrap_or(true)),
+        Some(body) => Ok(tree::decode(&body)
+            .map(|tree| tree.entries.is_empty())
+            .unwrap_or(true)),
         None => Ok(true),
     }
 }
@@ -213,8 +219,8 @@ fn line_similarity(left: &[u8], right: &[u8]) -> u32 {
         output.sort_unstable();
         output
     }
-    let mut a = lines(left);
-    let mut b = lines(right);
+    let a = lines(left);
+    let b = lines(right);
     let mut ia = 0;
     let mut ib = 0;
     let mut intersection = 0;
@@ -259,12 +265,7 @@ fn chunk_similarity(store: &mut Store, writer: Option<&Writer>, a: Id, b: Id) ->
     })
 }
 
-fn similarity(
-    store: &mut Store,
-    writer: Option<&Writer>,
-    a: Id,
-    b: Id,
-) -> Result<u32> {
+fn similarity(store: &mut Store, writer: Option<&Writer>, a: Id, b: Id) -> Result<u32> {
     if same(a, b) {
         return Ok(100);
     }
@@ -329,9 +330,7 @@ pub fn detect(
     if similar_pct > 0 {
         let mut pairs = Vec::new();
         for (old_index, old) in deleted.iter().enumerate() {
-            if used_old[old_index]
-                || !matches!(old.kind, tree::KIND_FILE | tree::KIND_EXECUTABLE)
-            {
+            if used_old[old_index] || !matches!(old.kind, tree::KIND_FILE | tree::KIND_EXECUTABLE) {
                 continue;
             }
             for (new_index, new) in added.iter().enumerate() {
@@ -406,7 +405,6 @@ fn split_lines(data: &[u8]) -> Vec<Vec<u8>> {
 #[derive(Clone, Copy)]
 struct Op {
     tag: u8,
-    ai: usize,
     bi: usize,
 }
 
@@ -424,18 +422,23 @@ fn fallback_ops(a: &[Vec<u8>], b: &[Vec<u8>]) -> Vec<Op> {
     }
     let mut output = Vec::new();
     for index in 0..prefix {
-        output.push(Op { tag: b' ', ai: index, bi: index });
+        output.push(Op {
+            tag: b' ',
+            bi: index,
+        });
     }
-    for index in prefix..a.len() - suffix {
-        output.push(Op { tag: b'-', ai: index, bi: 0 });
+    for _index in prefix..a.len() - suffix {
+        output.push(Op { tag: b'-', bi: 0 });
     }
     for index in prefix..b.len() - suffix {
-        output.push(Op { tag: b'+', ai: 0, bi: index });
+        output.push(Op {
+            tag: b'+',
+            bi: index,
+        });
     }
     for index in 0..suffix {
         output.push(Op {
             tag: b' ',
-            ai: a.len() - suffix + index,
             bi: b.len() - suffix + index,
         });
     }
@@ -463,14 +466,20 @@ fn build_ops(a: &[Vec<u8>], b: &[Vec<u8>]) -> Vec<Op> {
     let mut j = b.len();
     while i > 0 || j > 0 {
         if i > 0 && j > 0 && a[i - 1] == b[j - 1] {
-            output.push(Op { tag: b' ', ai: i - 1, bi: j - 1 });
+            output.push(Op {
+                tag: b' ',
+                bi: j - 1,
+            });
             i -= 1;
             j -= 1;
         } else if j > 0 && (i == 0 || dp[i * columns + j - 1] >= dp[(i - 1) * columns + j]) {
-            output.push(Op { tag: b'+', ai: 0, bi: j - 1 });
+            output.push(Op {
+                tag: b'+',
+                bi: j - 1,
+            });
             j -= 1;
         } else {
-            output.push(Op { tag: b'-', ai: i - 1, bi: 0 });
+            output.push(Op { tag: b'-', bi: 0 });
             i -= 1;
         }
     }
@@ -578,14 +587,7 @@ fn map_position(hunks: &[Hunk], position: usize) -> usize {
     output.max(0) as usize
 }
 
-fn same_hunks(
-    ours: &[Hunk],
-    of: usize,
-    ol: usize,
-    theirs: &[Hunk],
-    tf: usize,
-    tl: usize,
-) -> bool {
+fn same_hunks(ours: &[Hunk], of: usize, ol: usize, theirs: &[Hunk], tf: usize, tl: usize) -> bool {
     let mut left = Vec::new();
     let mut right = Vec::new();
     for hunk in &ours[of..ol] {
@@ -601,12 +603,7 @@ fn same_hunks(
     left == right
 }
 
-pub fn merge_lines(
-    base: &[u8],
-    ours: &[u8],
-    theirs: &[u8],
-    adjacent: bool,
-) -> EditResult {
+pub fn merge_lines(base: &[u8], ours: &[u8], theirs: &[u8], adjacent: bool) -> EditResult {
     let base = split_lines(base);
     let ours = split_lines(ours);
     let theirs = split_lines(theirs);
@@ -624,7 +621,11 @@ pub fn merge_lines(
         let have_ours = oi < ours_hunks.len();
         let have_theirs = ti < theirs_hunks.len();
         let ours_start = if have_ours { ours_hunks[oi].start } else { 0 };
-        let theirs_start = if have_theirs { theirs_hunks[ti].start } else { 0 };
+        let theirs_start = if have_theirs {
+            theirs_hunks[ti].start
+        } else {
+            0
+        };
         let take_ours = have_ours && (!have_theirs || ours_start <= theirs_start);
         let cluster_start = if take_ours { ours_start } else { theirs_start };
         let of = oi;
@@ -674,7 +675,15 @@ pub fn merge_lines(
         }
         end = end.max(cluster_start);
         if seen_ours && !seen_theirs {
-            apply_hunks(&mut result.data, &base, position, end, &ours_hunks, of, o_last);
+            apply_hunks(
+                &mut result.data,
+                &base,
+                position,
+                end,
+                &ours_hunks,
+                of,
+                o_last,
+            );
             position = end;
             oi = o_last;
             ti = t_last;
@@ -693,11 +702,27 @@ pub fn merge_lines(
             ti = t_last;
         } else {
             if same_hunks(&ours_hunks, of, o_last, &theirs_hunks, tf, t_last) {
-                apply_hunks(&mut result.data, &base, position, end, &ours_hunks, of, o_last);
+                apply_hunks(
+                    &mut result.data,
+                    &base,
+                    position,
+                    end,
+                    &ours_hunks,
+                    of,
+                    o_last,
+                );
                 position = end;
             } else {
                 result.conflicted = true;
-                apply_hunks(&mut result.data, &base, position, end, &ours_hunks, of, o_last);
+                apply_hunks(
+                    &mut result.data,
+                    &base,
+                    position,
+                    end,
+                    &ours_hunks,
+                    of,
+                    o_last,
+                );
                 result.ranges.push(MergeRange {
                     base_start: cluster_start,
                     base_end: end,
@@ -872,8 +897,7 @@ fn merge_binary(repo: &Path, path: &[u8]) -> bool {
             continue;
         };
         let base = glob.rsplit('/').next().unwrap_or(glob);
-        if !core::glob_match(glob, &path)
-            && !(!glob.contains('/') && core::glob_match(base, &path))
+        if !core::glob_match(glob, &path) && !(!glob.contains('/') && core::glob_match(base, &path))
         {
             continue;
         }
@@ -892,7 +916,10 @@ fn merge_binary(repo: &Path, path: &[u8]) -> bool {
 
 fn resolution_lookup(repo: &Path, body: &[u8]) -> Option<Id> {
     let key = crate::object::id::hash_bytes(body);
-    let data = core::read_file_opt(&crate::store::layout::resolutions_dir(repo).join(Id(key).to_hex()), 0)?;
+    let data = core::read_file_opt(
+        &crate::store::layout::resolutions_dir(repo).join(Id(key).to_hex()),
+        0,
+    )?;
     if data.len() < 64 {
         return None;
     }
@@ -1077,12 +1104,7 @@ fn build_from_entries(txn: &mut Txn, entries: &mut [OutEntry]) -> Result<Id> {
     build_level(txn, entries, 0, entries.len(), 0)
 }
 
-fn build_subtree(
-    txn: &mut Txn,
-    canon: &[OrigEntry],
-    term: usize,
-    prefix: &[u8],
-) -> Result<Id> {
+fn build_subtree(txn: &mut Txn, canon: &[OrigEntry], term: usize, prefix: &[u8]) -> Result<Id> {
     let mut entries = Vec::new();
     for entry in canon {
         if entry.term == term && has_prefix(&entry.path, prefix) {
@@ -1130,7 +1152,9 @@ fn merge_entry(
         return Ok(Some(OutEntry {
             path: path.to_vec(),
             kind: value.kind,
-            target: value.target.ok_or_else(|| Error::new("missing conflict target"))?,
+            target: value
+                .target
+                .ok_or_else(|| Error::new("missing conflict target"))?,
         }));
     }
     if all_files(&sum)
@@ -1144,7 +1168,8 @@ fn merge_entry(
         let base = sum.removes[0].target.unwrap();
         let ours = sum.adds[0].target.unwrap();
         let theirs = sum.adds[1].target.unwrap();
-        if let Some(merged) = merge_blobs(store, Some(txn.writer()), base, ours, theirs, adjacent)? {
+        if let Some(merged) = merge_blobs(store, Some(txn.writer()), base, ours, theirs, adjacent)?
+        {
             if !merged.conflicted {
                 let blob = add_blob(txn, &merged.data);
                 let mode = merge_mode(&sum);
@@ -1235,10 +1260,13 @@ fn treemerge(
         });
     }
     let find_orig = |term: usize, path: &[u8]| -> Option<&OrigEntry> {
-        orig.iter().find(|entry| entry.term == term && entry.path == path)
+        orig.iter()
+            .find(|entry| entry.term == term && entry.path == path)
     };
     let find_canon = |term: usize, path: &[u8]| -> Option<&OrigEntry> {
-        canon.iter().find(|entry| entry.term == term && entry.path == path)
+        canon
+            .iter()
+            .find(|entry| entry.term == term && entry.path == path)
     };
     let mut output = Vec::new();
     let mut rerere = 0;
@@ -1276,7 +1304,8 @@ fn treemerge(
             }
             entries.push(value);
         }
-        if let Some(merged) = merge_entry(repo, txn, store, path, &entries, adjacent, &mut rerere)? {
+        if let Some(merged) = merge_entry(repo, txn, store, path, &entries, adjacent, &mut rerere)?
+        {
             output.push(merged);
         }
         if !consumed.contains(path) {
@@ -1334,7 +1363,8 @@ fn treemerge(
             }
             entries.push(value);
         }
-        if let Some(merged) = merge_entry(repo, txn, store, &path, &entries, adjacent, &mut rerere)? {
+        if let Some(merged) = merge_entry(repo, txn, store, &path, &entries, adjacent, &mut rerere)?
+        {
             output.push(merged);
         }
         if mixed {
@@ -1399,8 +1429,16 @@ fn base_tree(
     let t1 = tree_of(store, bases[1])?;
     let lcas = merge_bases(store, bases[0], bases[1])?;
     let mut terms = vec![
-        TreeTerm { positive: true, present: t0.is_some(), id: t0.unwrap_or_default() },
-        TreeTerm { positive: true, present: t1.is_some(), id: t1.unwrap_or_default() },
+        TreeTerm {
+            positive: true,
+            present: t0.is_some(),
+            id: t0.unwrap_or_default(),
+        },
+        TreeTerm {
+            positive: true,
+            present: t1.is_some(),
+            id: t1.unwrap_or_default(),
+        },
     ];
     if let Some(first) = lcas.first() {
         let tree = tree_of(store, *first)?;
@@ -1410,11 +1448,22 @@ fn base_tree(
             id: tree.unwrap_or_default(),
         });
     } else {
-        terms.push(TreeTerm { positive: false, present: false, id: Id::default() });
+        terms.push(TreeTerm {
+            positive: false,
+            present: false,
+            id: Id::default(),
+        });
     }
     Ok(Some(
-        treemerge(repo, txn, store, &terms, &[RenameMap::new(), RenameMap::new(), RenameMap::new()], adjacent)?
-            .tree,
+        treemerge(
+            repo,
+            txn,
+            store,
+            &terms,
+            &[RenameMap::new(), RenameMap::new(), RenameMap::new()],
+            adjacent,
+        )?
+        .tree,
     ))
 }
 
@@ -1483,7 +1532,11 @@ pub fn rewrite_tree(
     new_parent_trees: &[Id],
     adjacent: bool,
 ) -> Result<MergeOutcome> {
-    let mut terms = vec![TreeTerm { positive: true, present: true, id: commit_tree }];
+    let mut terms = vec![TreeTerm {
+        positive: true,
+        present: true,
+        id: commit_tree,
+    }];
     let mut maps = Vec::new();
     maps.push(if let Some(parent) = old_parents.first() {
         map_from(store, *parent, old_commit)?
@@ -1492,16 +1545,28 @@ pub fn rewrite_tree(
     });
     if old_parents.is_empty() {
         for tree in new_parent_trees {
-            terms.push(TreeTerm { positive: true, present: true, id: *tree });
+            terms.push(TreeTerm {
+                positive: true,
+                present: true,
+                id: *tree,
+            });
             maps.push(RenameMap::new());
         }
-        terms.push(TreeTerm { positive: false, present: false, id: Id::default() });
+        terms.push(TreeTerm {
+            positive: false,
+            present: false,
+            id: Id::default(),
+        });
         maps.push(RenameMap::new());
     } else {
         for (index, parent) in old_parents.iter().enumerate() {
             let old_tree = tree_of(store, *parent)?;
             let new_tree = new_parent_trees.get(index).copied().unwrap_or_default();
-            terms.push(TreeTerm { positive: true, present: true, id: new_tree });
+            terms.push(TreeTerm {
+                positive: true,
+                present: true,
+                id: new_tree,
+            });
             terms.push(TreeTerm {
                 positive: false,
                 present: old_tree.is_some(),
@@ -1534,7 +1599,14 @@ pub fn make_commit(
     if renames_state == commit::RENAMES_RECORDED {
         for (index, parent) in parents.iter().enumerate() {
             let parent_tree = tree_of(store, *parent)?;
-            let detected = detect(store, Some(txn.writer()), parent_tree, Some(root), 0, index as u64)?;
+            let detected = detect(
+                store,
+                Some(txn.writer()),
+                parent_tree,
+                Some(root),
+                0,
+                index as u64,
+            )?;
             renames.extend(detected);
         }
     }
@@ -1633,7 +1705,10 @@ fn edit_tree_into(
         return Ok(None);
     };
     let tree = tree::decode(&body)?;
-    let cut = path.iter().position(|byte| *byte == b'/').unwrap_or(path.len());
+    let cut = path
+        .iter()
+        .position(|byte| *byte == b'/')
+        .unwrap_or(path.len());
     let name = &path[..cut];
     let mut entries = Vec::new();
     let mut found = false;
@@ -1645,7 +1720,11 @@ fn edit_tree_into(
         found = true;
         if cut == path.len() {
             if present {
-                entries.push(TreeEntry { name: entry.name, kind, target });
+                entries.push(TreeEntry {
+                    name: entry.name,
+                    kind,
+                    target,
+                });
             }
         } else if entry.kind == KIND_SUBTREE {
             if let Some(child) = edit_tree_into(
@@ -1673,7 +1752,11 @@ fn edit_tree_into(
         }
     }
     if !found && cut == path.len() && present {
-        entries.push(TreeEntry { name: name.to_vec(), kind, target });
+        entries.push(TreeEntry {
+            name: name.to_vec(),
+            kind,
+            target,
+        });
     }
     Ok(Some(add_tree(txn, &entries)?))
 }
@@ -1722,5 +1805,3 @@ pub fn tree_of_commit(store: &mut Store, id: Id) -> Result<Option<Id>> {
 pub fn merge_binary_path(repo: &Path, path: &[u8]) -> bool {
     merge_binary(repo, path)
 }
-
-pub fn _unused(_: &mut Store, _: &mut Txn, _: &mut HashMap<Id, Id>) {}

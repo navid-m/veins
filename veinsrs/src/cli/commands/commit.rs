@@ -3,14 +3,14 @@ use std::path::Path;
 use crate::cli::args;
 use crate::error::{Error, Result};
 use crate::identity;
+use crate::object::TYPE_COMMIT;
 use crate::object::commit::{self, Commit};
 use crate::object::id::Id;
-use crate::object::TYPE_COMMIT;
+use crate::store::Txn;
 use crate::store::graph;
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
-use crate::store::Txn;
 use crate::worktree::snapshot;
 
 enum Outcome {
@@ -37,7 +37,12 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     Ok(0)
 }
 
-fn describe(root: &Path, store: &mut Store, message: &str, require_changes: bool) -> Result<Outcome> {
+fn describe(
+    root: &Path,
+    store: &mut Store,
+    message: &str,
+    require_changes: bool,
+) -> Result<Outcome> {
     snapshot::run_with(root, store)?;
     let mut txn = Txn::begin(root, store)?;
     let working_copy =

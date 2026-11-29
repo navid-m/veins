@@ -8,10 +8,10 @@ use crate::core;
 use crate::encoding::{Reader, Writer};
 use crate::error::{Error, Result};
 use crate::object::blob::{self, BlobEntry, BlobForm};
-use crate::object::id::{hash_bytes, Id};
+use crate::object::id::{Id, hash_bytes};
 use crate::object::{
-    type_valid, RawObject, MAX_CHUNK_LEN, MAX_OBJECT_BODY, MAX_STORE_PACK_BYTES, TYPE_BLOB,
-    TYPE_CHUNK,
+    MAX_CHUNK_LEN, MAX_OBJECT_BODY, MAX_STORE_PACK_BYTES, RawObject, TYPE_BLOB, TYPE_CHUNK,
+    type_valid,
 };
 use crate::store::index::{self, IndexEntry};
 
@@ -219,7 +219,6 @@ fn compress_dict(data: &[u8], dictionary: &[u8], level: i32) -> Option<Vec<u8>> 
 }
 
 struct BlobRoot {
-    pending_index: usize,
     entries: Vec<BlobEntry>,
     offsets: Vec<u64>,
     length: u64,
@@ -317,7 +316,6 @@ fn select_pack_deltas(
             offset = offset.saturating_add(entry.length);
         }
         roots.push(BlobRoot {
-            pending_index: index,
             entries,
             offsets,
             length: offset,
@@ -360,27 +358,21 @@ fn select_pack_deltas(
                 solo_sum += solo;
                 let mut best = solo;
                 let position = target_root.offsets[selected];
-                let near = base
-                    .offsets
-                    .partition_point(|value| *value < position);
+                let near = base.offsets.partition_point(|value| *value < position);
                 for delta in -1i64..=1 {
                     let candidate = near as i64 + delta;
                     if candidate < 0 || candidate as usize >= base.entries.len() {
                         continue;
                     }
                     let candidate = candidate as usize;
-                    let Some(base_index) = chunk_index
-                        .get(&base.entries[candidate].id)
-                        .copied()
+                    let Some(base_index) = chunk_index.get(&base.entries[candidate].id).copied()
                     else {
                         continue;
                     };
                     if base_index >= chunk {
                         continue;
                     }
-                    if let Some(frame) =
-                        compress_dict(&bodies[chunk], &bodies[base_index], level)
-                    {
+                    if let Some(frame) = compress_dict(&bodies[chunk], &bodies[base_index], level) {
                         best = best.min(frame.len() + 10);
                     }
                 }
@@ -404,8 +396,7 @@ fn select_pack_deltas(
                 if roots[candidate].length == 0 || roots[root_index].length == 0 {
                     continue;
                 }
-                let ratio =
-                    roots[candidate].length as f64 / roots[root_index].length as f64;
+                let ratio = roots[candidate].length as f64 / roots[root_index].length as f64;
                 if ratio < 0.4 || ratio > 2.5 {
                     continue;
                 }
@@ -447,13 +438,11 @@ fn select_pack_deltas(
                 }
                 bucket += 1;
             }
-            let mut ranked: Vec<(u64, usize)> =
-                nearby.into_iter().map(|(candidate, difference)| (difference, candidate)).collect();
-            ranked.sort_by(|left, right| {
-                left.0
-                    .cmp(&right.0)
-                    .then_with(|| right.1.cmp(&left.1))
-            });
+            let mut ranked: Vec<(u64, usize)> = nearby
+                .into_iter()
+                .map(|(candidate, difference)| (difference, candidate))
+                .collect();
+            ranked.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| right.1.cmp(&left.1)));
             for (_, candidate) in ranked {
                 candidates.push(candidate);
             }
@@ -538,9 +527,7 @@ fn select_pack_deltas(
                     continue;
                 }
                 let candidate = candidate as usize;
-                let Some(base_index) = chunk_index
-                    .get(&base_root.entries[candidate].id)
-                    .copied()
+                let Some(base_index) = chunk_index.get(&base_root.entries[candidate].id).copied()
                 else {
                     continue;
                 };
@@ -640,11 +627,7 @@ pub fn encode(objects: &[RawObject], level: i32) -> PackOutput {
         level,
     );
 
-    let estimate = bodies
-        .iter()
-        .map(|body| body.len() + 64)
-        .sum::<usize>()
-        + 16;
+    let estimate = bodies.iter().map(|body| body.len() + 64).sum::<usize>() + 16;
     let mut writer = Writer::with_capacity(estimate);
     writer.raw(b"VPK1");
     writer.u32le(1);

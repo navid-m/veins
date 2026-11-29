@@ -3,7 +3,7 @@ use std::collections::HashSet;
 use crate::error::{Error, Result};
 use crate::object::blob::{self, BlobForm};
 use crate::object::commit::{self, Commit};
-use crate::object::id::{is_hex_prefix, prefix_matches, Id};
+use crate::object::id::{Id, is_hex_prefix, prefix_matches};
 use crate::object::tree::{self, FlatEntry, KIND_CONFLICT, KIND_MISSING, KIND_SUBTREE};
 use crate::object::view::View;
 use crate::object::{TYPE_BLOB, TYPE_CHUNK, TYPE_COMMIT};

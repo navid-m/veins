@@ -7,5 +7,5 @@ pub mod reader;
 pub mod transaction;
 pub mod writer;
 
-pub use reader::{set_promisor_fetcher, Location, Store};
+pub use reader::{Location, Store, set_promisor_fetcher};
 pub use transaction::Txn;
