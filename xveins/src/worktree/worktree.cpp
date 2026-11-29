@@ -846,8 +846,13 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
             workers = 1;
         workers = std::min<std::size_t>(workers, files.size());
         workers = std::min<std::size_t>(workers, 16);
-        if (workers > 1)
+        if (workers > 1) {
             store.preload();
+            // Promisor fetches add packs while the store is being read; keep
+            // lazy checkouts serial so those refills cannot race the readers.
+            if (store.has_promisor(root))
+                workers = 1;
+        }
         std::atomic<std::size_t> next{0};
         std::atomic<bool> failed{false};
         std::mutex error_mutex;

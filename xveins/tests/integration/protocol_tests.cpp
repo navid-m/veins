@@ -118,6 +118,32 @@ void protocol_pull_fast_forwards_and_detects_divergence(test::Context& t) {
     t.expect(!f.exists("b2.txt", clone_a));
 }
 
+void protocol_lazy_checkout_old_commit(test::Context& t) {
+    VnFixture f;
+    const fs::path source = f.root / "source";
+    fs::create_directories(source);
+    f.init(source);
+    for (int i = 1; i <= 20; ++i)
+        f.write("f" + std::to_string(i) + ".txt", "old " + std::to_string(i) + "\n", source);
+    f.write("a.txt", "hello\n", source);
+    f.vn({"bmk", "set", "master"}, source);
+    f.commit("initial", source);
+    f.vn({"access", "anonymous", "on"}, source);
+
+    for (int i = 1; i <= 20; ++i)
+        f.write("f" + std::to_string(i) + ".txt", "new " + std::to_string(i) + "\n", source);
+    f.write("a.txt", "updated\n", source);
+    f.commit("second", source);
+    const std::string first = f.commit_for_message("initial", source);
+
+    const fs::path clone = f.root / "clone";
+    f.vn({"clone", "file://" + source.string(), clone.string()}, f.root);
+    f.vn({"co", first}, clone);
+    t.expect_eq(f.read("a.txt", clone), "hello\n");
+    t.expect_eq(f.read("f1.txt", clone), "old 1\n");
+    t.expect_contains(f.vn({"stat"}, clone).out, "working copy clean");
+}
+
 void protocol_bad_inputs(test::Context& t) {
     (void)t;
     VnFixture f;
@@ -145,6 +171,7 @@ test::Suite protocol_suite() {
                 {"push_fetch", protocol_push_fetch},
                 {"pull_fast_forwards_and_detects_divergence",
                  protocol_pull_fast_forwards_and_detects_divergence},
+                {"lazy_checkout_old_commit", protocol_lazy_checkout_old_commit},
                 {"bad_inputs", protocol_bad_inputs},
             }};
 }
