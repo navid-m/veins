@@ -6,3 +6,5 @@ Testing
 REPORT.json
 REPORT.md
 compare_impls.py
+BENCH_RS_CPP.json
+BENCH_RS_CPP.md
