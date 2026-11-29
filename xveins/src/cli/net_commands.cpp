@@ -492,12 +492,12 @@ std::string active_remote(const fs::path& root) {
                 return *name;
         }
     }
-    if (config_value(root, remote_key("origin", "url")))
-        return "origin";
+    if (config_value(root, remote_key("o", "url")))
+        return "o";
     const auto names = list_remote_names(root);
     if (!names.empty())
         return names.front();
-    return "origin";
+    return "o";
 }
 
 std::string role_text(std::uint8_t role) {
@@ -726,11 +726,12 @@ int clone_run(const std::vector<std::string>& args) {
         if (auto fallback = auth::key_for_url(url))
             key_name = *fallback;
     }
-    (void)repo_config_set(root, remote_key("origin", "url"), url);
+    (void)repo_config_set(root, remote_key("o", "url"), url);
     if (key_explicit && !key_name.empty())
-        (void)repo_config_set(root, remote_key("origin", "key"), key_name);
+        (void)repo_config_set(root, remote_key("o", "key"), key_name);
     if (!tls_pin.empty())
-        (void)repo_config_set(root, remote_key("origin", "tls-pin"), tls_pin);
+        (void)repo_config_set(root, remote_key("o", "tls-pin"), tls_pin);
+    (void)repo_config_set(root, "remote.default", "o");
 
     const std::string repo_name = proto::url_repo_name(url);
     auto client = proto::Client::connect(url, key_name, repo_name, tls_pin);
@@ -768,12 +769,12 @@ int clone_run(const std::vector<std::string>& args) {
             return 1;
         }
     }
-    if (!apply_refs(root, refs, "origin", true)) {
+    if (!apply_refs(root, refs, "o", true)) {
         error_prefix();
         std::cout << "cannot write repository state\n";
         return 1;
     }
-    (void)repo_config_set(root, "promisor", "origin");
+    (void)repo_config_set(root, "promisor", "o");
     install_promisor_fetcher();
     if (policy == "none") {
         info_prefix();
@@ -811,7 +812,7 @@ int clone_run(const std::vector<std::string>& args) {
 // ---------------------------------------------------------------------------
 
 int fetch_run(const std::vector<std::string>& args) {
-    std::string remote_name = "origin";
+    std::string remote_name;
     std::string path = ".";
     std::string explicit_key;
     std::string explicit_pin;
@@ -845,6 +846,8 @@ int fetch_run(const std::vector<std::string>& args) {
         return 1;
     }
     const fs::path root = *repo;
+    if (!have_remote)
+        remote_name = active_remote(root);
     auto url = config_value(root, remote_key(remote_name, "url"));
     if (!url) {
         error_prefix();
@@ -959,7 +962,7 @@ int gg_run(const std::vector<std::string>& args) {
 // ---------------------------------------------------------------------------
 
 int push_run(const std::vector<std::string>& args) {
-    std::string remote_name = "origin";
+    std::string remote_name;
     std::string bookmark;
     std::string explicit_key;
     std::string explicit_pin;
@@ -996,6 +999,8 @@ int push_run(const std::vector<std::string>& args) {
         return 1;
     }
     const fs::path root = *repo;
+    if (!have_remote)
+        remote_name = active_remote(root);
     if (bookmark.empty()) {
         if (auto current = current_bookmark_name(root))
             bookmark = *current;
@@ -1432,7 +1437,7 @@ int access_run(const std::vector<std::string>& args) {
 // ---------------------------------------------------------------------------
 
 int whoami_run(const std::vector<std::string>& args) {
-    std::string remote = "origin";
+    std::string remote;
     std::string url;
     std::string key;
     std::string repo_name;
@@ -1455,6 +1460,8 @@ int whoami_run(const std::vector<std::string>& args) {
             return 1;
         }
         const fs::path root = *repo;
+        if (remote.empty())
+            remote = active_remote(root);
         auto configured = config_value(root, remote_key(remote, "url"));
         if (!configured) {
             error_prefix();
@@ -1509,14 +1516,15 @@ bool net_help(std::string_view command) {
         std::cout << "  remove <name>             remove a remote\n\n";
         std::cout << "an empty -key: or -pin: value clears that setting\n\n";
         std::cout << "examples:\n";
-        std::cout << "  vn remote add origin veins://127.0.0.1:7419/navid-m/veins2\n";
-        std::cout << "  vn remote set-url origin veins://example/repo -key:my-key\n";
+        std::cout << "  vn remote add o veins://127.0.0.1:7419/navid-m/veins2\n";
+        std::cout << "  vn remote set-url o veins://example/repo -key:my-key\n";
         return true;
     }
     if (command == "clone") {
         std::cout << "usage: vn clone <url> [-blobs:<head|none|all>] [-key:<name>] "
                      "[-pin:<sha256>] [path]\n\n";
         std::cout << "clone a repository over file://, ssh://, or veins://\n\n";
+        std::cout << "records the URL as remote 'o' and makes it the active remote\n";
         std::cout << "without -key, the key stored by 'vn auth use' is used when "
                      "available\n";
         return true;
@@ -1525,6 +1533,7 @@ bool net_help(std::string_view command) {
         std::cout << "usage: vn fetch [-key:<name>] [<remote>] [path]\n\n";
         std::cout << "fetch new history and chunks from a configured native "
                      "remote\n\n";
+        std::cout << "without <remote>, the active remote is used\n";
         std::cout << "auth falls back to remote.<name>.key, then 'vn auth use'\n";
         return true;
     }
@@ -1533,12 +1542,13 @@ bool net_help(std::string_view command) {
         std::cout << "       vn gg <url> [path]\n\n";
         std::cout << "fetch the active remote, or clone when given a URL\n\n";
         std::cout << "the active remote is remote.current, then remote.default,\n";
-        std::cout << "then origin, then the first configured remote\n";
+        std::cout << "then o, then the first configured remote\n";
         return true;
     }
     if (command == "push" || command == "psh") {
         std::cout << "usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]\n\n";
         std::cout << "push a bookmark to a configured native remote\n\n";
+        std::cout << "without <remote>, the active remote is used\n";
         std::cout << "without <bookmark>, the current bookmark is pushed\n";
         std::cout << "tags reachable from the pushed bookmark are pushed too\n";
         std::cout << "auth falls back to remote.<name>.key, then 'vn auth use'\n";

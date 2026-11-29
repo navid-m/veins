@@ -1312,11 +1312,32 @@ std::optional<std::vector<std::uint8_t>> git_read_lazy_blob(const fs::path& root
     return std::move(object->body);
 }
 
+void git_import_configure_remote(const fs::path& root, std::string_view url,
+                                 std::string_view name) {
+    if (name.empty())
+        name = "o";
+    const std::string url_key = git::remote_key(name, "url");
+    if (url.empty()) {
+        if (!repo_config_value(root, url_key)) {
+            warning_prefix();
+            std::cout << "no native remote configured; 'vn psh " << name
+                      << "' will fail until you add one with 'vn remote add " << name
+                      << " <url>'\n";
+        }
+        return;
+    }
+    (void)repo_config_set(root, url_key, url);
+    (void)repo_config_set(root, "remote.default", name);
+}
+
 namespace {
 
 int git_import_cli(const std::vector<std::string>& args) {
     std::string repo_path = ".";
     std::optional<std::string> source;
+    std::string remote_url;
+    std::string remote_name = "o";
+    bool remote_name_given = false;
     for (std::size_t i = 3; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (arg.starts_with("-source:")) {
@@ -1326,6 +1347,21 @@ int git_import_cli(const std::vector<std::string>& args) {
                 return 1;
             }
             source = arg.substr(8);
+        } else if (arg.starts_with("-remote:")) {
+            if (arg.size() == 8) {
+                error_prefix();
+                std::cout << "-remote: requires a URL\n";
+                return 1;
+            }
+            remote_url = arg.substr(8);
+        } else if (arg.starts_with("-remote-name:")) {
+            if (arg.size() == 13) {
+                error_prefix();
+                std::cout << "-remote-name: requires a name\n";
+                return 1;
+            }
+            remote_name = arg.substr(13);
+            remote_name_given = true;
         } else if (!arg.empty() && arg.front() == '-') {
             error_prefix();
             std::cout << "unknown flag: " << arg << "\n";
@@ -1333,6 +1369,11 @@ int git_import_cli(const std::vector<std::string>& args) {
         } else {
             repo_path = arg;
         }
+    }
+    if (remote_name_given && remote_url.empty()) {
+        error_prefix();
+        std::cout << "-remote-name: requires -remote:<url>\n";
+        return 1;
     }
     const auto root = discover_repo(path_from_bytes(repo_path));
     if (!root) {
@@ -1355,7 +1396,11 @@ int git_import_cli(const std::vector<std::string>& args) {
             return 1;
         }
     }
-    return git_import(*root);
+    const int imported = git_import(*root);
+    if (imported != 0)
+        return imported;
+    git_import_configure_remote(*root, remote_url, remote_name);
+    return 0;
 }
 
 int git_export_cli(const std::vector<std::string>& args) {

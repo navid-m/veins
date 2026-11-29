@@ -12,8 +12,7 @@
 namespace vn::integration {
 namespace {
 
-void expect_no_exception(test::Context& t, const CommandResult& result,
-                         std::string_view command) {
+void expect_no_exception(test::Context& t, const CommandResult& result, std::string_view command) {
     (void)command;
     t.expect_not_contains(result.err, "exception:");
 }
@@ -71,25 +70,71 @@ void errors_command_junk(test::Context& t) {
     const std::string huge(200'000, 'x');
     const std::string binary("\x01\x7f\x80\xff", 4);
     const std::vector<std::string> tokens = {
-        "",          "-",         "--",        "-x",          "-r",
-        "-rev",      "-m",        "-message",  "-l",          "-f",
-        "-a",        "-all",      "-short",    "-long",       "-plain",
-        "-p",        "-v",        "-verbose",  "-gen",        "gen",
-        "txt",       "bin",       "eol",       "-eol",        "@",
-        "master",    "HEAD",      "0",         "1",           "999999999999999999999999",
-        "a",         "a/b",       "..",        "../outside",  "/",
-        "//",        ".",         ".veins",    "a.veins",     binary,
-        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "*.txt", "set", "ls", "rm",
-        "mv",        "get",       "list",      "unset",       "log",
-        "restore",   "revert",    "latest",    "theirs",      "ours",
-        "current",   "all()",     "unknown",   huge,
+        "",
+        "-",
+        "--",
+        "-x",
+        "-r",
+        "-rev",
+        "-m",
+        "-message",
+        "-l",
+        "-f",
+        "-a",
+        "-all",
+        "-short",
+        "-long",
+        "-plain",
+        "-p",
+        "-v",
+        "-verbose",
+        "-gen",
+        "gen",
+        "txt",
+        "bin",
+        "eol",
+        "-eol",
+        "@",
+        "master",
+        "HEAD",
+        "0",
+        "1",
+        "999999999999999999999999",
+        "a",
+        "a/b",
+        "..",
+        "../outside",
+        "/",
+        "//",
+        ".",
+        ".veins",
+        "a.veins",
+        binary,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "*.txt",
+        "set",
+        "ls",
+        "rm",
+        "mv",
+        "get",
+        "list",
+        "unset",
+        "log",
+        "restore",
+        "revert",
+        "latest",
+        "theirs",
+        "ours",
+        "current",
+        "all()",
+        "unknown",
+        huge,
     };
     const std::vector<std::string> commands = {
-        "stat",   "ls",     "inf",     "log",     "show",    "hash",    "diff",
-        "new",    "desc",   "go",      "amend",   "co",      "bmk",     "tag",
-        "cfg",    "attr",   "op",      "undo",    "merge",   "rebase",  "xs",
-        "resolve", "fsck",  "repack",  "self-test", "version", "help",   "rm",
-        "mv",     "ex",     "edit",    "init",
+        "stat",      "ls",      "inf",   "log",    "show", "hash",    "diff", "new",
+        "desc",      "go",      "amend", "co",     "bmk",  "tag",     "cfg",  "attr",
+        "op",        "undo",    "merge", "rebase", "xs",   "resolve", "fsck", "repack",
+        "self-test", "version", "help",  "rm",     "mv",   "ex",      "edit", "init",
     };
 
     for (const auto& command : commands) {
@@ -139,13 +184,8 @@ void errors_corrupt_repository(test::Context& t) {
     f.write(".vnexclude", hostile_ignore);
     f.write(".vnattribs", std::string(100'000, 'a') + "\n");
 
-    for (const std::vector<std::string>& command :
-         std::vector<std::vector<std::string>>{{"cfg", "list"},
-                                               {"stat"},
-                                               {"log"},
-                                               {"inf"},
-                                               {"fsck"},
-                                               {"version"}}) {
+    for (const std::vector<std::string>& command : std::vector<std::vector<std::string>>{
+             {"cfg", "list"}, {"stat"}, {"log"}, {"inf"}, {"fsck"}, {"version"}}) {
         CommandResult result = f.vn(command, {}, false);
         expect_no_exception(t, result, join_args(command));
     }
@@ -177,9 +217,15 @@ void errors_corrupt_repository(test::Context& t) {
     }
 
     for (const std::vector<std::string>& command :
-         std::vector<std::vector<std::string>>{
-             {"stat"}, {"log"}, {"fsck"}, {"show"}, {"ls"}, {"hash"}, {"inf"},
-             {"self-test"}, {"repack"}}) {
+         std::vector<std::vector<std::string>>{{"stat"},
+                                               {"log"},
+                                               {"fsck"},
+                                               {"show"},
+                                               {"ls"},
+                                               {"hash"},
+                                               {"inf"},
+                                               {"self-test"},
+                                               {"repack"}}) {
         CommandResult result = f.vn(command, {}, false);
         expect_no_exception(t, result, join_args(command));
     }
@@ -198,4 +244,3 @@ test::Suite errors_suite() {
             }};
 }
 } // namespace vn::integration
-

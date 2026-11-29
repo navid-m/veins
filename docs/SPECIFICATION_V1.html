@@ -2171,6 +2171,9 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <div class="paragraph">
 <p>The initial import of a long history pays git&#8217;s delta resolution cost once, for reading the source. This cost is not paid again on any later clone.</p>
 </div>
+<div class="paragraph">
+<p>Git import does not copy the git mirror&#8217;s remotes into native remotes, because a git host URL is not a veins URL. <code>vn git import -remote:&lt;url&gt; [-remote-name:&lt;name&gt;]</code> records a native remote after a successful import, using <code>o</code> as the default name, and makes it the active remote. <code>vn init -git-import:&lt;gitdir&gt;</code> accepts the same options. If <code>-remote:</code> is omitted, no native remote is configured; the command warns that <code>vn psh o</code> will fail until one is added with <code>vn remote add o &lt;url&gt;</code>.</p>
+</div>
 </div>
 <div class="sect2">
 <h3 id="_lazy_git_backed_import_m1">8.4. Lazy git-backed import (M1)</h3>
@@ -2473,6 +2476,9 @@ This is the intended answer to the case of a 100,000-line generated C file: no h
 <p>In incremental fetches, the client sends <code>GET_CHUNKS</code> only for chunk IDs it does not already hold (found by index lookup). Revisions of a regenerated file share most chunks, so only the changed chunks cross the wire.</p>
 </li>
 </ol>
+</div>
+<div class="paragraph">
+<p>After a successful native clone, the client records the source URL as remote <code>o</code> in local config (<code>remote.o.url</code>, plus <code>remote.o.key</code> and <code>remote.o.tls-pin</code> when supplied) and sets <code>remote.default = o</code>. A clone that promises blobs also sets <code>promisor = o</code>. This lets the user run <code>vn psh o</code> immediately, without first running <code>vn remote add</code>.</p>
 </div>
 <div class="paragraph">
 <p>The client MAY verify hashes lazily in the background (<code>-verify=lazy</code>) but the default is eager. Failed verification MUST abort the operation and discard the received data.</p>
@@ -3005,12 +3011,12 @@ AUTH_OK (server -&gt; client):
 </thead>
 <tbody>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn init [path] [-git-import:&lt;gitdir&gt;]</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Create a repository, optionally importing an existing git repo.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn init [path] [-git-import:&lt;gitdir&gt;] [-remote:&lt;url&gt;] [-remote-name:&lt;name&gt;]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Create a repository, optionally importing an existing git repo and configuring a native remote.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn clone &lt;url&gt; [-blobs head|none|all]</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Clone via the native protocol.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Clone via the native protocol. Records the source as remote <code>o</code>.</p></td>
 </tr>
 <tr>
 <td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn status</code></p></td>
@@ -3073,11 +3079,15 @@ AUTH_OK (server -&gt; client):
 <td class="tableblock halign-left valign-top"><p class="tableblock">Manage named pointers.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn fetch</code>, <code>vn push [&lt;remote&gt;] [&lt;bookmark&gt;]</code></p></td>
-<td class="tableblock halign-left valign-top"><p class="tableblock">Native protocol; <code>push</code> uses the current bookmark when omitted.</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn remote add|set-url|list|remove &#8230;&#8203;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Manage native remotes stored in local config.</p></td>
 </tr>
 <tr>
-<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn git import [-source:&lt;gitdir&gt;] [path]</code>, <code>vn git export</code>, <code>vn git materialize [path]</code>, <code>vn git fetch</code>, <code>vn git push</code>, <code>vn git remote</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn fetch [&lt;remote&gt;]</code>, <code>vn push [&lt;remote&gt;] [&lt;bookmark&gt;]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Native protocol. Both use the active remote when none is given; <code>push</code> uses the current bookmark when omitted.</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>vn git import [-source:&lt;gitdir&gt;] [-remote:&lt;url&gt;] [-remote-name:&lt;name&gt;] [path]</code>, <code>vn git export</code>, <code>vn git materialize [path]</code>, <code>vn git fetch</code>, <code>vn git push</code>, <code>vn git remote</code></p></td>
 <td class="tableblock halign-left valign-top"><p class="tableblock">Git bridge.</p></td>
 </tr>
 <tr>
@@ -3115,6 +3125,9 @@ AUTH_OK (server -&gt; client):
 </div>
 <div class="paragraph">
 <p><code>vn co &lt;bookmark&gt;</code> and <code>vn bmk set &lt;name&gt;</code> set the current bookmark, stored as <code>bookmark.current</code> in local config. <code>vn clone</code> and <code>vn git import</code> initialize it from the default branch (the checked-out or imported <code>HEAD</code>). Snapshots, <code>describe</code>, and <code>go</code> advance the current bookmark, and <code>vn push &lt;remote&gt;</code> uses it when no bookmark argument is given.</p>
+</div>
+<div class="paragraph">
+<p><code>vn fetch</code> and <code>vn push</code> use the active remote when no remote is named: <code>remote.current</code>, then <code>remote.default</code>, then <code>o</code>, then the first configured remote. A native clone records its source as remote <code>o</code> and sets <code>remote.default = o</code>, so <code>vn psh o</code> and bare <code>vn psh</code> work immediately after cloning.</p>
 </div>
 <div class="paragraph">
 <p><code>vn log</code> prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with <code>-no-col-titles</code>. <code>-lN</code> limits the output to the last N commits (newest N), while <code>-fN</code> shows the first N commits (oldest N) in oldest-first order. The separated forms <code>-l N</code> and <code>-f N</code>, and the bare forms <code>lN</code> and <code>fN</code>, are also accepted. Output is colored when standard output is a terminal; setting <code>NO_COLOR</code> disables color.</p>
@@ -3507,7 +3520,7 @@ AUTH_OK (server -&gt; client):
 <div id="footer">
 <div id="footer-text">
 Version 0.1-draft<br>
-Last updated 2026-11-28 19:16:07 UTC
+Last updated 2026-11-29 01:18:57 UTC
 </div>
 </div>
 </body>

@@ -9,7 +9,7 @@
 
 int main(int argc, char** argv) {
     const std::vector<vn::test::Suite> suites = {
-        vn::unit::core_suite(),   vn::unit::object_suite(),  vn::unit::store_suite(),
+        vn::unit::core_suite(),     vn::unit::object_suite(),   vn::unit::store_suite(),
         vn::unit::worktree_suite(), vn::unit::protocol_suite(),
     };
 

@@ -528,6 +528,9 @@ std::size_t render_diff(Store& store, std::optional<Id> old_tree, std::optional<
 int run_init(const std::vector<std::string>& args) {
     std::string path = ".";
     std::optional<std::string> source;
+    std::string remote_url;
+    std::string remote_name = "o";
+    bool remote_name_given = false;
     bool end_flags = false;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const std::string& arg = args[i];
@@ -540,6 +543,21 @@ int run_init(const std::vector<std::string>& args) {
                 std::cout << "-git-import: requires a path\n";
                 return 1;
             }
+        } else if (!end_flags && arg.rfind("-remote:", 0) == 0) {
+            remote_url = arg.substr(8);
+            if (remote_url.empty()) {
+                error_prefix();
+                std::cout << "-remote: requires a URL\n";
+                return 1;
+            }
+        } else if (!end_flags && arg.rfind("-remote-name:", 0) == 0) {
+            remote_name = arg.substr(13);
+            if (remote_name.empty()) {
+                error_prefix();
+                std::cout << "-remote-name: requires a name\n";
+                return 1;
+            }
+            remote_name_given = true;
         } else if (!end_flags && is_flag(arg)) {
             error_prefix();
             std::cout << "unknown flag: " << arg << "\n";
@@ -547,6 +565,16 @@ int run_init(const std::vector<std::string>& args) {
         } else {
             path = arg;
         }
+    }
+    if (remote_name_given && remote_url.empty()) {
+        error_prefix();
+        std::cout << "-remote-name: requires -remote:<url>\n";
+        return 1;
+    }
+    if (!source && !remote_url.empty()) {
+        error_prefix();
+        std::cout << "-remote: requires -git-import:<path>\n";
+        return 1;
     }
     const auto initialized = init_repo(path_from_bytes(path));
     if (!initialized) {
@@ -570,7 +598,10 @@ int run_init(const std::vector<std::string>& args) {
             }
             return 1;
         }
-        return git_import(*initialized);
+        const int imported = git_import(*initialized);
+        if (imported != 0)
+            return imported;
+        git_import_configure_remote(*initialized, remote_url, remote_name);
     }
     return 0;
 }
@@ -2445,7 +2476,8 @@ void usage() {
 }
 
 void show_init() {
-    std::cout << "usage: vn init [path] [-git-import:<gitdir>]\n\n";
+    std::cout << "usage: vn init [path] [-git-import:<gitdir>] [-remote:<url>] "
+                 "[-remote-name:<name>]\n\n";
     std::cout << "create a veins repository, optionally importing an existing "
                  "git repository\n\n";
     std::cout << "arguments:\n";
@@ -2453,6 +2485,10 @@ void show_init() {
     std::cout << "options:\n";
     std::cout << "  -git-import:<gitdir>      import from <gitdir> (a directory "
                  "containing .git)\n";
+    std::cout << "  -remote:<url>             configure a native remote after import\n";
+    std::cout << "  -remote-name:<name>       remote name to configure (default: o)\n";
+    std::cout << "\nwithout -remote:, no native remote is configured and 'vn psh o'\n";
+    std::cout << "will fail until one is added with 'vn remote add o <url>'\n";
 }
 
 void show_status() {
@@ -2754,7 +2790,8 @@ void show_git() {
 }
 
 void show_git_import() {
-    std::cout << "usage: vn git import [-source:<gitdir>] [path]\n\n";
+    std::cout << "usage: vn git import [-source:<gitdir>] [-remote:<url>] "
+                 "[-remote-name:<name>] [path]\n\n";
     std::cout << "import commits and refs reachable from a git repository\n\n";
     std::cout << "an empty working tree is checked out to the imported head\n\n";
     std::cout << "arguments:\n";
@@ -2762,6 +2799,10 @@ void show_git_import() {
     std::cout << "options:\n";
     std::cout << "  -source:<gitdir>          source git root to mirror (a directory "
                  "containing .git)\n";
+    std::cout << "  -remote:<url>             configure a native remote after import\n";
+    std::cout << "  -remote-name:<name>       remote name to configure (default: o)\n";
+    std::cout << "\nwithout -remote:, no native remote is configured and 'vn psh o'\n";
+    std::cout << "will fail until one is added with 'vn remote add o <url>'\n";
 }
 
 void show_git_export() {
@@ -2974,7 +3015,7 @@ int cli_run(const std::vector<std::string>& args) {
         return fetch_run(args);
     if (cmd == "gg")
         return gg_run(args);
-    if (cmd == "push" || "psh")
+    if (cmd == "push" || cmd == "psh")
         return push_run(args);
     if (cmd == "serve")
         return serve_run(args);

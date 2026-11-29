@@ -4,8 +4,8 @@
 
 #include "core/common.h"
 
-#include <array>
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <map>

@@ -12,8 +12,7 @@ namespace {
 
 void test_varint(test::Context& t) {
     const std::vector<std::uint64_t> values = {
-        0,   1,   2,         127,        128,        255,
-        256, 300, 16384,     1'000'000,  0xffffffffull,
+        0, 1, 2, 127, 128, 255, 256, 300, 16384, 1'000'000, 0xffffffffull,
     };
     for (std::uint64_t value : values) {
         ByteWriter writer;
@@ -45,8 +44,7 @@ void test_varint(test::Context& t) {
     Reader truncated_reader(Bytes(truncated, sizeof(truncated)));
     t.expect(!truncated_reader.varint().has_value());
 
-    const std::uint8_t overflow[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-                                     0xff, 0xff, 0x02};
+    const std::uint8_t overflow[] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x02};
     Reader overflow_reader(Bytes(overflow, sizeof(overflow)));
     const auto overflowing = overflow_reader.varint();
     t.expect(!overflowing.has_value());

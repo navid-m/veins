@@ -10,6 +10,7 @@
 namespace vn {
 
 int git_import(const fs::path& root);
+void git_import_configure_remote(const fs::path& root, std::string_view url, std::string_view name);
 int git_export(const fs::path& root);
 int git_materialize(const fs::path& root);
 int git_fetch(const fs::path& root, std::string_view remote);

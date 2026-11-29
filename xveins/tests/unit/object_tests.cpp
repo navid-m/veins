@@ -79,8 +79,8 @@ void expect_all_prefixes_rejected(test::Context& t, const std::vector<std::uint8
 template <typename Decode>
 void exercise_mutations(const std::vector<std::uint8_t>& body, Decode decode) {
     for (std::size_t i = 0; i < body.size(); ++i) {
-        for (const std::uint8_t mask : {std::uint8_t{0x01}, std::uint8_t{0x80},
-                                        std::uint8_t{0xff}}) {
+        for (const std::uint8_t mask :
+             {std::uint8_t{0x01}, std::uint8_t{0x80}, std::uint8_t{0xff}}) {
             auto copy = body;
             copy[i] = static_cast<std::uint8_t>(copy[i] ^ mask);
             (void)decode(bytes_of(copy));

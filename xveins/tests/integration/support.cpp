@@ -159,8 +159,6 @@ CommandResult run_shell(const std::vector<std::string>& command, const fs::path&
 #endif
 }
 
-
-
 bool git_available() {
     return run_shell({"git", "--version"}, fs::current_path()).code == 0;
 }

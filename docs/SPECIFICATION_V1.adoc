@@ -758,6 +758,8 @@ Lookups MUST work in both directions in O(log n) or better. Mappings are written
 
 The initial import of a long history pays git's delta resolution cost once, for reading the source. This cost is not paid again on any later clone.
 
+Git import does not copy the git mirror's remotes into native remotes, because a git host URL is not a veins URL. `vn git import -remote:<url> [-remote-name:<name>]` records a native remote after a successful import, using `o` as the default name, and makes it the active remote. `vn init -git-import:<gitdir>` accepts the same options. If `-remote:` is omitted, no native remote is configured; the command warns that `vn psh o` will fail until one is added with `vn remote add o <url>`.
+
 === Lazy git-backed import (M1)
 
 To keep import time independent of blob count and blob size, the M1 importer uses lazy blob IDs. It converts commits, trees, refs, the view, and the operation log, but it does not read, chunk, hash, or recompress blob bodies. A blob referenced by an imported tree is represented by a 32-byte lazy ID:
@@ -885,6 +887,8 @@ Multiple requests MAY be outstanding. Responses for different `request_id`s MAY 
  * `all`: fetch every chunk in history.
 . For `head` or `all`, the client computes the set of chunk IDs it lacks from the received manifests and issues `GET_CHUNKS`. On an initial clone with `all`, the server MAY satisfy this directly by streaming its packs, because it knows the client has nothing.
 . In incremental fetches, the client sends `GET_CHUNKS` only for chunk IDs it does not already hold (found by index lookup). Revisions of a regenerated file share most chunks, so only the changed chunks cross the wire.
+
+After a successful native clone, the client records the source URL as remote `o` in local config (`remote.o.url`, plus `remote.o.key` and `remote.o.tls-pin` when supplied) and sets `remote.default = o`. A clone that promises blobs also sets `promisor = o`. This lets the user run `vn psh o` immediately, without first running `vn remote add`.
 
 The client MAY verify hashes lazily in the background (`-verify=lazy`) but the default is eager. Failed verification MUST abort the operation and discard the received data.
 
@@ -1121,8 +1125,8 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 |===
 | Command | Description
 
-| `vn init [path] [-git-import:<gitdir>]` | Create a repository, optionally importing an existing git repo.
-| `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol.
+| `vn init [path] [-git-import:<gitdir>] [-remote:<url>] [-remote-name:<name>]` | Create a repository, optionally importing an existing git repo and configuring a native remote.
+| `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol. Records the source as remote `o`.
 | `vn status` | Working-copy changes, conflicts, files needing regeneration.
 | `vn log [-rev <revset>] [-lN \| -fN] [-no-col-titles]` | Show history, newest first, flagging conflicted and divergent changes.
 | `vn inf [-inc-gen]` | Show repository, language and author statistics; generated paths are excluded unless `-inc-gen` is passed.
@@ -1138,8 +1142,9 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn regenerate` | Run configured regeneration commands for `merge=regenerate` paths.
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
 | `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers.
-| `vn fetch`, `vn push [<remote>] [<bookmark>]` | Native protocol; `push` uses the current bookmark when omitted.
-| `vn git import [-source:<gitdir>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
+| `vn remote add\|set-url\|list\|remove ...` | Manage native remotes stored in local config.
+| `vn fetch [<remote>]`, `vn push [<remote>] [<bookmark>]` | Native protocol. Both use the active remote when none is given; `push` uses the current bookmark when omitted.
+| `vn git import [-source:<gitdir>] [-remote:<url>] [-remote-name:<name>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
 | `vn serve -stdio <repo>`, `vn serve -listen <addr:port> -root <dir> ...` | Run the native server over stdio or TLS.
 | `vn key generate\|list\|show\|import` | Manage client keys.
 | `vn access add\|list\|remove\|anonymous` | Manage a served repository's access file (server side, local only).
@@ -1152,6 +1157,8 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 `vn cfg` reads and writes `.veins/config` by default. With `-global`, it edits the user-level `~/.local/config/veins/veins.toml`. `vn cfg <key>` prints a value, `vn cfg <key> <value>` sets one, `vn cfg -unset <key>` removes one, and `vn cfg` with no arguments lists the configuration.
 
 `vn co <bookmark>` and `vn bmk set <name>` set the current bookmark, stored as `bookmark.current` in local config. `vn clone` and `vn git import` initialize it from the default branch (the checked-out or imported `HEAD`). Snapshots, `describe`, and `go` advance the current bookmark, and `vn push <remote>` uses it when no bookmark argument is given.
+
+`vn fetch` and `vn push` use the active remote when no remote is named: `remote.current`, then `remote.default`, then `o`, then the first configured remote. A native clone records its source as remote `o` and sets `remote.default = o`, so `vn psh o` and bare `vn psh` work immediately after cloning.
 
 `vn log` prints commits newest first in aligned columns with no borders. Column titles are shown by default and can be omitted with `-no-col-titles`. `-lN` limits the output to the last N commits (newest N), while `-fN` shows the first N commits (oldest N) in oldest-first order. The separated forms `-l N` and `-f N`, and the bare forms `lN` and `fN`, are also accepted. Output is colored when standard output is a terminal; setting `NO_COLOR` disables color.
 

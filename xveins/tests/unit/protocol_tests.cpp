@@ -134,12 +134,10 @@ void test_protocol_roundtrips(test::Context& t) {
     t.expect(decoded_negotiate_ok.has_value());
     if (decoded_negotiate_ok)
         t.expect_eq(decoded_negotiate_ok->size(), 3u);
-    expect_all_prefixes_rejected(t, negotiate_ok_bytes, [](Bytes bytes) {
-        return proto::decode_negotiate_ok(bytes);
-    });
-    exercise_mutations(negotiate_ok_bytes, [](Bytes bytes) {
-        return proto::decode_negotiate_ok(bytes);
-    });
+    expect_all_prefixes_rejected(t, negotiate_ok_bytes,
+                                 [](Bytes bytes) { return proto::decode_negotiate_ok(bytes); });
+    exercise_mutations(negotiate_ok_bytes,
+                       [](Bytes bytes) { return proto::decode_negotiate_ok(bytes); });
 
     auto bitmap_bytes = proto::encode_bitmap({1, 0, 1, 1});
     const auto decoded_bitmap = proto::decode_bitmap(bytes_of(bitmap_bytes));
@@ -161,14 +159,13 @@ void test_protocol_roundtrips(test::Context& t) {
         t.expect_eq(decoded_updates->size(), 2u);
     expect_all_prefixes_rejected(t, updates_bytes,
                                  [](Bytes bytes) { return proto::decode_update_refs(bytes); });
-    exercise_mutations(updates_bytes,
-                       [](Bytes bytes) { return proto::decode_update_refs(bytes); });
+    exercise_mutations(updates_bytes, [](Bytes bytes) { return proto::decode_update_refs(bytes); });
 
     t.expect_eq(proto::role_name(2), "write");
     t.expect_eq(proto::role_name(1), "read");
     t.expect_eq(proto::role_name(0), "anonymous");
-    const std::string message = proto::auth_message(1, "repo", bytes_of("server"),
-                                                    bytes_of("client"), bytes_of("binding"));
+    const std::string message =
+        proto::auth_message(1, "repo", bytes_of("server"), bytes_of("client"), bytes_of("binding"));
     t.expect(!message.empty());
 }
 
@@ -197,8 +194,7 @@ void test_wire_records(test::Context& t) {
         t.expect_eq(record->kind, TYPE_BLOB);
         t.expect_eq(to_string(bytes_of(record->body)), body);
     }
-    expect_all_prefixes_rejected(t, encoded,
-                                 [](Bytes bytes) { return wire::parse_record(bytes); });
+    expect_all_prefixes_rejected(t, encoded, [](Bytes bytes) { return wire::parse_record(bytes); });
     exercise_mutations(encoded, [](Bytes bytes) { return wire::parse_record(bytes); });
 
     ByteWriter claimed_huge;
@@ -278,8 +274,7 @@ void test_git_parsers(test::Context& t) {
     t.expect(!git::parse_sig("Name <mail@example.com> 1 +000").has_value());
     t.expect(!git::parse_sig("Name <mail@example.com> nope +0000").has_value());
     t.expect(!git::parse_sig("Name mail@example.com 1 +0000").has_value());
-    t.expect(!git::parse_sig("Name <mail@example.com> 999999999999999999999999 +0000")
-                 .has_value());
+    t.expect(!git::parse_sig("Name <mail@example.com> 999999999999999999999999 +0000").has_value());
 
     git::ParsedCommit commit;
     const auto tree_oid = git::oid_from_hex(std::string(40, '1'));
@@ -304,8 +299,7 @@ void test_git_parsers(test::Context& t) {
     }
     for (std::size_t length = 0; length < commit_body.size(); ++length)
         (void)git::parse_commit(bytes_of(commit_body).first(length));
-    exercise_mutations(commit_body,
-                       [](Bytes bytes) { return git::parse_commit(bytes); });
+    exercise_mutations(commit_body, [](Bytes bytes) { return git::parse_commit(bytes); });
 
     std::vector<std::uint8_t> tree_body;
     const std::string mode = "100644";
@@ -328,8 +322,7 @@ void test_git_parsers(test::Context& t) {
         (void)git::parse_tree(bytes_of(tree_body).first(length));
     exercise_mutations(tree_body, [](Bytes bytes) { return git::parse_tree(bytes); });
 
-    const std::string tag_text = "object " + git::oid_hex(*tree_oid) +
-                                 "\ntype commit\n\nmessage\n";
+    const std::string tag_text = "object " + git::oid_hex(*tree_oid) + "\ntype commit\n\nmessage\n";
     const auto parsed_tag = git::parse_tag(bytes_of(tag_text));
     t.expect(parsed_tag.has_value());
     if (parsed_tag) {

@@ -15,8 +15,13 @@ void protocol_clone_whoami(test::Context& t) {
     t.expect_eq(f.read("a.txt", clone), "hello\n");
     t.expect_contains(f.vn({"log"}, clone).out, "initial");
     t.expect_contains(f.vn({"stat"}, clone).out, "working copy clean");
-    t.expect_contains(f.vn({"remote", "list"}, clone).out, "origin");
-    t.expect_contains(f.vn({"whoami", "origin"}, clone).out, "role: read");
+    const std::string remotes = f.vn({"remote", "list"}, clone).out;
+    t.expect_contains(remotes, "o\t");
+    t.expect_not_contains(remotes, "origin");
+    t.expect_contains(f.vn({"cfg", "remote.o.url"}, clone).out, "file://");
+    t.expect_contains(f.vn({"cfg", "remote.default"}, clone).out, "o");
+    t.expect_contains(f.vn({"whoami", "o"}, clone).out, "role: read");
+    t.expect_contains(f.vn({"whoami"}, clone).out, "role: read");
 }
 
 void protocol_push_fetch(test::Context& t) {
@@ -40,30 +45,32 @@ void protocol_push_fetch(test::Context& t) {
 
     const fs::path clone_a = f.root / "clone-a";
     f.vn({"clone", "file://" + source.string(), clone_a.string()}, f.root);
-    f.vn({"cfg", "remote.origin.key", "integration"}, clone_a);
+    f.vn({"cfg", "remote.o.key", "integration"}, clone_a);
     f.write("a.txt", "from clone a\n", clone_a);
     f.commit("clone a change", clone_a);
     f.write("c.txt", "from clone a again\n", clone_a);
     f.commit("clone a second change", clone_a);
-    const CommandResult pushed = f.vn({"push", "origin", "master"}, clone_a);
+    const CommandResult pushed = f.vn({"psh", "o", "master"}, clone_a);
     t.expect_contains(pushed.out, "pushed master");
     t.expect_contains(f.vn({"log"}, source).out, "clone a change");
     t.expect_contains(f.vn({"log"}, source).out, "clone a second change");
-    t.expect_contains(f.vn({"whoami", "origin"}, clone_a).out, "role: write");
+    t.expect_contains(f.vn({"whoami", "o"}, clone_a).out, "role: write");
 
     f.vn({"tag", "set", "v0.0.1"}, clone_a);
-    const CommandResult tag_pushed = f.vn({"push", "origin", "master"}, clone_a);
+    const CommandResult tag_pushed = f.vn({"push"}, clone_a);
     t.expect_contains(tag_pushed.out, "pushed 1 tag(s)");
     t.expect_contains(f.vn({"tag", "ls"}, source).out, "v0.0.1");
 
     const fs::path clone_b = f.root / "clone-b";
     f.vn({"clone", "file://" + source.string(), clone_b.string()}, f.root);
-    f.vn({"cfg", "remote.origin.key", "integration"}, clone_b);
+    f.vn({"cfg", "remote.o.key", "integration"}, clone_b);
     f.write("b.txt", "from clone b\n", clone_b);
     f.commit("clone b change", clone_b);
-    f.vn({"push", "origin", "master"}, clone_b);
-    f.vn({"fetch", "origin"}, clone_a);
-    t.expect_contains(f.vn({"log", "-rev", "origin/master"}, clone_a).out, "clone b change");
+    f.vn({"push", "o", "master"}, clone_b);
+    f.vn({"fetch", "o"}, clone_a);
+    t.expect_contains(f.vn({"log", "-rev", "o/master"}, clone_a).out, "clone b change");
+    f.vn({"fetch"}, clone_a);
+    t.expect_contains(f.vn({"log", "-rev", "o/master"}, clone_a).out, "clone b change");
 }
 
 void protocol_bad_inputs(test::Context& t) {
