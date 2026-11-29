@@ -2796,7 +2796,7 @@ int run_help(const std::vector<std::string>& args) {
         show_ls();
     else if (cmd == "inf")
         show_inf();
-    else if (cmd == "log")
+    else if (cmd == "log" || cmd == "l")
         show_log();
     else if (cmd == "show")
         show_show();
