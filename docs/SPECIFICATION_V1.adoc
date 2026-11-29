@@ -795,6 +795,8 @@ Lazy import is an importer fast path. Repositories created by a native veins clo
 
 Bookmarks map to git branches (`refs/heads/<name>`), and tags to git tags (`refs/tags/<name>`). Tags are created natively with `vn tag set` or imported from git. A bookmark's remote tracking state is stored in `remote_refs` of the view and mirrored under `refs/remotes/<remote>/` in the mirror. Fetching moves remote refs, not local bookmarks. Local bookmarks move on explicit command or merge.
 
+`vn git mirror push [<remote>]` exports every bookmark and tag and force-pushes them to the selected git remote. `vn git mirror psh` is an alias. `-prune` deletes remote branches and tags absent from the current view; `-dry-run` previews the push, and `-strict` fails when a ref cannot be exported. `vn git mirror pt <tag> [<remote>]` exports and force-pushes one tag only. Without an explicit remote, the commands use `git.mirror`, then `origin`, then the only configured git remote.
+
 === Pull request workflow
 
 . `vn git push <remote> <bookmark>` exports and runs `git push` from the mirror. Branch protection on the host prevents contributors pushing to your main branch.
@@ -1144,7 +1146,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers.
 | `vn remote add\|set-url\|list\|remove ...` | Manage native remotes stored in local config.
 | `vn fetch [<remote>]`, `vn pull [<remote>]`, `vn push [<remote>] [<bookmark>]` | Native protocol. All use the active remote when none is given; `push` uses the current bookmark when omitted. `pull` fast-forwards the current bookmark and checks it out.
-| `vn git import [-source:<gitdir>] [-remote:<url>] [-remote-name:<name>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git remote` | Git bridge.
+| `vn git import [-source:<gitdir>] [-remote:<url>] [-remote-name:<name>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git mirror`, `vn git remote` | Git bridge.
 | `vn serve -stdio <repo>`, `vn serve -listen <addr:port> -root <dir> ...` | Run the native server over stdio or TLS.
 | `vn key generate\|list\|show\|import` | Manage client keys.
 | `vn access add\|list\|remove\|anonymous` | Manage a served repository's access file (server side, local only).

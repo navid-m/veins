@@ -91,6 +91,69 @@ void git_bridge_import_remote_options(test::Context& t) {
 #endif
 }
 
+void git_mirror_push_and_tag(test::Context& t) {
+#if defined(_WIN32)
+    t.expect(true);
+#else
+    if (!git_available()) {
+        t.expect(true);
+        return;
+    }
+    VnFixture f;
+    f.init();
+    f.write("a.txt", "one\n");
+    f.vn({"bmk", "set", "master"});
+    f.commit("first");
+
+    const fs::path mirror = f.root / "mirror.git";
+    fs::create_directories(mirror);
+    require_shell(t, run_shell({"git", "init", "--bare", mirror.string()}, f.root),
+                  "git init bare");
+    f.vn({"git", "remote", "add", "mirror", mirror.string()});
+
+    const CommandResult pushed = f.vn({"git", "mirror", "psh"}, f.repo);
+    t.expect_contains(pushed.out, "mirrored 1 bookmark(s)");
+    CommandResult heads =
+        run_shell({"git", "--git-dir", mirror.string(), "show-ref", "--heads"}, f.root);
+    require_shell(t, heads, "git show-ref heads");
+    t.expect_contains(heads.out, "refs/heads/master");
+
+    f.vn({"tag", "set", "v0.0.1"});
+    f.vn({"tag", "set", "v0.0.2"});
+    f.vn({"git", "mirror", "pt", "v0.0.1", "mirror"});
+    CommandResult tags =
+        run_shell({"git", "--git-dir", mirror.string(), "show-ref", "--tags"}, f.root);
+    require_shell(t, tags, "git show-ref tags");
+    t.expect_contains(tags.out, "refs/tags/v0.0.1");
+    t.expect_not_contains(tags.out, "refs/tags/v0.0.2");
+
+    f.vn({"tag", "set", "v0.0.3"});
+    f.vn({"git", "mirror", "pt", "v0.0.3", "mirror", "-dry-run"});
+    tags = run_shell({"git", "--git-dir", mirror.string(), "show-ref", "--tags"}, f.root);
+    require_shell(t, tags, "git show-ref tags after dry run");
+    t.expect_not_contains(tags.out, "refs/tags/v0.0.3");
+
+    f.vn({"git", "mirror", "push", "mirror"});
+    tags = run_shell({"git", "--git-dir", mirror.string(), "show-ref", "--tags"}, f.root);
+    require_shell(t, tags, "git show-ref tags after full push");
+    t.expect_contains(tags.out, "refs/tags/v0.0.2");
+    t.expect_contains(tags.out, "refs/tags/v0.0.3");
+
+    f.vn({"tag", "rm", "v0.0.2"});
+    f.vn({"git", "mirror", "push", "mirror"});
+    tags = run_shell({"git", "--git-dir", mirror.string(), "show-ref", "--tags"}, f.root);
+    require_shell(t, tags, "git show-ref tags without prune");
+    t.expect_contains(tags.out, "refs/tags/v0.0.2");
+
+    f.vn({"git", "mirror", "push", "mirror", "-prune"});
+    tags = run_shell({"git", "--git-dir", mirror.string(), "show-ref", "--tags"}, f.root);
+    require_shell(t, tags, "git show-ref tags after prune");
+    t.expect_not_contains(tags.out, "refs/tags/v0.0.2");
+
+    f.failed({"git", "mirror", "pt", "missing", "mirror"}, "unknown tag");
+#endif
+}
+
 } // namespace
 
 test::Suite git_suite() {
@@ -99,6 +162,7 @@ test::Suite git_suite() {
                 {"import_materialize_export", git_bridge_import_materialize_export},
                 {"invalid_import", git_bridge_invalid_import},
                 {"import_remote_options", git_bridge_import_remote_options},
+                {"mirror_push_and_tag", git_mirror_push_and_tag},
             }};
 }
 } // namespace vn::integration

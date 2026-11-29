@@ -2799,6 +2799,7 @@ void show_git() {
     std::cout << "  fetch [<remote>] [path]   git fetch into the mirror, then import\n";
     std::cout << "  push [<remote>] <bookmark> [path]\n";
     std::cout << "                            export and git push a bookmark\n";
+    std::cout << "  mirror <push|pt> ...      mirror all refs or one tag to a git remote\n";
     std::cout << "  remote <add|list|remove>  manage git remotes\n\n";
     std::cout << "run 'vn help git <subcommand>' for details\n";
 }
@@ -2829,6 +2830,23 @@ void show_git_materialize() {
     std::cout << "replace lazy git-backed blobs with canonical stored blobs.\n";
     std::cout << "rewrites affected trees, commits, and refs and records one "
                  "operation\n";
+}
+
+void show_git_mirror() {
+    std::cout << "usage: vn git mirror <push|pt> ...\n\n";
+    std::cout << "mirror Veins refs to a git remote\n\n";
+    std::cout << "subcommands:\n";
+    std::cout << "  push, psh [<remote>] [path]\n";
+    std::cout << "                            export and push all bookmarks and tags\n";
+    std::cout << "  pt <tag> [<remote>] [path]\n";
+    std::cout << "                            export and push one tag\n\n";
+    std::cout << "options:\n";
+    std::cout << "  -dry-run                  show what would be pushed\n";
+    std::cout << "  -prune                    delete remote refs absent from Veins\n";
+    std::cout << "  -strict                   fail if any ref cannot be exported\n";
+    std::cout << "  -no-force                 do not force-push\n\n";
+    std::cout << "the default remote is git.mirror, then origin, then the only\n";
+    std::cout << "configured git remote\n";
 }
 
 void show_unimplemented(std::string_view command) {
@@ -2921,6 +2939,8 @@ int run_help(const std::vector<std::string>& args) {
                 std::cout << "usage: vn git fetch [<remote>] [path]\n";
             else if (sub == "push")
                 std::cout << "usage: vn git push [<remote>] <bookmark> [path]\n";
+            else if (sub == "mirror")
+                show_git_mirror();
             else if (sub == "remote")
                 std::cout << "usage: vn git remote <add|list|remove> ...\n";
             else {
