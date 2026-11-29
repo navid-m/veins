@@ -8,7 +8,7 @@ use crate::store::pack::{self, PackOutput};
 #[derive(Default)]
 pub struct Writer {
     objects: Vec<RawObject>,
-    cache: Vec<RawObject>,
+    cache: std::collections::HashMap<(u8, Id), usize>,
     seen: HashSet<Id>,
     cache_chunks: bool,
     limit: u64,
@@ -51,7 +51,7 @@ impl Writer {
             return id;
         }
         if kind != TYPE_CHUNK || self.cache_chunks {
-            self.cache.push(RawObject::known(kind, id, body.clone()));
+            self.cache.insert((kind, id), self.objects.len());
         }
         self.objects.push(RawObject::known(kind, id, body));
         id
@@ -62,7 +62,7 @@ impl Writer {
             return id;
         }
         if kind != TYPE_CHUNK || self.cache_chunks {
-            self.cache.push(RawObject::known(kind, id, body.clone()));
+            self.cache.insert((kind, id), self.objects.len());
         }
         self.objects.push(RawObject::known(kind, id, body));
         id
@@ -70,8 +70,8 @@ impl Writer {
 
     pub fn find_cached(&self, kind: u8, id: Id) -> Option<&[u8]> {
         self.cache
-            .iter()
-            .find(|object| object.kind == kind && object.id == id)
+            .get(&(kind, id))
+            .and_then(|index| self.objects.get(*index))
             .map(|object| object.body.as_slice())
     }
 

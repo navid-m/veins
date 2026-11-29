@@ -72,14 +72,16 @@ pub fn decode(body: &[u8]) -> Result<Tree> {
     if count > MAX_TREE_ENTRIES {
         return Err(Error::new("tree entry limit exceeded"));
     }
-    let mut entries = Vec::with_capacity(count);
-    let mut previous: Option<Vec<u8>> = None;
+    let mut entries: Vec<TreeEntry> = Vec::with_capacity(count);
     for _ in 0..count {
-        let name = reader.bytes(MAX_NAME_LEN)?.to_vec();
-        if !valid_name(&name) {
+        let name = reader.bytes(MAX_NAME_LEN)?;
+        if !valid_name(name) {
             return Err(Error::new("invalid tree entry name"));
         }
-        if previous.as_ref().is_some_and(|value| value >= &name) {
+        if entries
+            .last()
+            .is_some_and(|previous| previous.name.as_slice() >= name)
+        {
             return Err(Error::new("tree entries are not sorted"));
         }
         let kind = reader.u8()?;
@@ -90,11 +92,45 @@ pub fn decode(body: &[u8]) -> Result<Tree> {
         if kind == KIND_SUBMODULE && !valid_submodule_target(target) {
             return Err(Error::new("invalid submodule target"));
         }
-        entries.push(TreeEntry { name, kind, target });
-        previous = Some(entries.last().unwrap().name.clone());
+        entries.push(TreeEntry {
+            name: name.to_vec(),
+            kind,
+            target,
+        });
     }
     reader.finish()?;
     Ok(Tree { entries })
+}
+
+/// Visit every entry of an encoded tree without copying names.
+pub fn scan(body: &[u8], mut visit: impl FnMut(&[u8], u8, Id) -> Result<()>) -> Result<()> {
+    let mut reader = Reader::new(body);
+    let count = reader.varint()?;
+    let count = usize::try_from(count).map_err(|_| Error::new("tree too large"))?;
+    if count > MAX_TREE_ENTRIES {
+        return Err(Error::new("tree entry limit exceeded"));
+    }
+    let mut previous: Option<&[u8]> = None;
+    for _ in 0..count {
+        let name = reader.bytes(MAX_NAME_LEN)?;
+        if !valid_name(name) {
+            return Err(Error::new("invalid tree entry name"));
+        }
+        if previous.is_some_and(|value| value >= name) {
+            return Err(Error::new("tree entries are not sorted"));
+        }
+        let kind = reader.u8()?;
+        if !valid_kind(kind) {
+            return Err(Error::new("invalid tree entry kind"));
+        }
+        let target = reader.id()?;
+        if kind == KIND_SUBMODULE && !valid_submodule_target(target) {
+            return Err(Error::new("invalid submodule target"));
+        }
+        visit(name, kind, target)?;
+        previous = Some(name);
+    }
+    reader.finish()
 }
 
 fn flatten_into(
@@ -110,25 +146,24 @@ fn flatten_into(
     let body = store
         .body(tree_id, TYPE_TREE)?
         .ok_or_else(|| Error::new(format!("missing tree {}", tree_id.to_hex())))?;
-    let tree = decode(&body)?;
-    for entry in tree.entries {
+    scan(&body, |name, kind, target| {
         let old_length = prefix.len();
         if !prefix.is_empty() {
             prefix.push(b'/');
         }
-        prefix.extend_from_slice(&entry.name);
-        if entry.kind == KIND_SUBTREE {
-            flatten_into(store, entry.target, prefix, output, depth + 1)?;
+        prefix.extend_from_slice(name);
+        if kind == KIND_SUBTREE {
+            flatten_into(store, target, prefix, output, depth + 1)?;
         } else {
             output.push(FlatEntry {
                 path: prefix.clone(),
-                kind: entry.kind,
-                target: entry.target,
+                kind,
+                target,
             });
         }
         prefix.truncate(old_length);
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn flatten(store: &mut Store, tree_id: Id) -> Result<Vec<FlatEntry>> {

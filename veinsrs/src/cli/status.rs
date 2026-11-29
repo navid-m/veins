@@ -57,6 +57,7 @@ pub fn run() -> Result<u8> {
     let mut stack = vec![working_copy];
     let mut seen = HashSet::new();
     let mut conflicted_commits = 0usize;
+    let mut conflict_cache = std::collections::HashMap::new();
     while let Some(id) = stack.pop() {
         if !seen.insert(id) {
             continue;
@@ -64,7 +65,7 @@ pub fn run() -> Result<u8> {
         let Some(commit) = graph::load_commit(&mut store, id)? else {
             continue;
         };
-        if graph::tree_conflicted(&mut store, commit.root_tree)? {
+        if graph::tree_conflicted_with(&mut store, commit.root_tree, &mut conflict_cache)? {
             conflicted_commits += 1;
         }
         stack.extend(commit.parents);

@@ -754,11 +754,48 @@ struct GlobState {
     ti: usize,
 }
 
+/// LIFO of match states that keeps small searches off the heap.
+struct GlobStack {
+    inline: [GlobState; 128],
+    spilled: Vec<GlobState>,
+    length: usize,
+}
+
+impl GlobStack {
+    fn new() -> Self {
+        Self {
+            inline: [GlobState { pi: 0, ti: 0 }; 128],
+            spilled: Vec::new(),
+            length: 0,
+        }
+    }
+
+    fn push(&mut self, state: GlobState) {
+        if self.length < self.inline.len() {
+            self.inline[self.length] = state;
+            self.length += 1;
+        } else {
+            self.spilled.push(state);
+        }
+    }
+
+    fn pop(&mut self) -> Option<GlobState> {
+        if let Some(state) = self.spilled.pop() {
+            return Some(state);
+        }
+        if self.length == 0 {
+            return None;
+        }
+        self.length -= 1;
+        Some(self.inline[self.length])
+    }
+}
+
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     let pattern = pattern.as_bytes();
     let text = text.as_bytes();
     const MAX_WORK: usize = 1_000_000;
-    fn push(stack: &mut Vec<GlobState>, work: &mut usize, state: GlobState) -> bool {
+    fn push(stack: &mut GlobStack, work: &mut usize, state: GlobState) -> bool {
         if *work >= MAX_WORK {
             return false;
         }
@@ -766,7 +803,7 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
         stack.push(state);
         true
     }
-    let mut stack = Vec::new();
+    let mut stack = GlobStack::new();
     let mut work = 0usize;
     if !push(&mut stack, &mut work, GlobState { pi: 0, ti: 0 }) {
         return false;

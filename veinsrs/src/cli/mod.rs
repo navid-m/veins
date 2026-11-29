@@ -56,6 +56,10 @@ fn dispatch(arguments: &[String]) -> Result<u8> {
         "fsck" => info::fsck(rest),
         "repack" | "gc" => info::repack(rest),
         "inf" => info::inf(rest),
+        "about" => {
+            println!("navid m or whatever");
+            Ok(0)
+        }
         "self-test" => commands::selftest::run(),
         "version" | "-version" | "-v" => info::version(),
         "merge" | "rebase" | "xs" | "resolve" => merge_cmd::run(command, rest),

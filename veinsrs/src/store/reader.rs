@@ -43,6 +43,19 @@ pub struct Location {
     pub compression: u8,
 }
 
+fn read_at_into(file: &File, offset: u64, buffer: &mut [u8]) -> Option<usize> {
+    let mut done = 0;
+    while done < buffer.len() {
+        match file.read_at(&mut buffer[done..], offset + done as u64) {
+            Ok(0) => break,
+            Ok(count) => done += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    Some(done)
+}
+
 struct PackFile {
     path: PathBuf,
     mtime_ns: u64,
@@ -157,21 +170,16 @@ impl Store {
         }
         let file = self.packs.get(index)?.file.as_ref()?;
         let mut data = vec![0u8; length];
-        let mut done = 0;
-        while done < length {
-            match file.read_at(&mut data[done..], offset + done as u64) {
-                Ok(0) => break,
-                Ok(count) => done += count,
-                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(_) => return None,
-            }
-        }
+        let done = read_at_into(file, offset, &mut data)?;
         data.truncate(done);
         Some(data)
     }
 
     fn record_at(&self, pack_index: usize, offset: u64, expected: Option<Id>) -> Option<Location> {
-        let header = self.read_at_shared(pack_index, offset, 96)?;
+        let mut buffer = [0u8; 96];
+        let file = self.packs.get(pack_index)?.file.as_ref()?;
+        let length = read_at_into(file, offset, &mut buffer)?;
+        let header = &buffer[..length];
         if header.len() < 34 {
             return None;
         }

@@ -173,8 +173,10 @@ pub fn log(arguments: &[String]) -> Result<u8> {
             records.truncate(limit);
         }
     }
+    let mut conflict_cache = std::collections::HashMap::new();
     for record in &mut records {
-        record.conflicted = graph::tree_conflicted(&mut store, record.root_tree)?;
+        record.conflicted =
+            graph::tree_conflicted_with(&mut store, record.root_tree, &mut conflict_cache)?;
     }
 
     let mut change_ids: Vec<String> = records.iter().map(|record| record.change.clone()).collect();

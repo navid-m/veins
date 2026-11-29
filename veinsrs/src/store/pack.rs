@@ -227,7 +227,7 @@ struct BlobRoot {
 fn select_pack_deltas(
     ids: &[Id],
     kinds: &[u8],
-    bodies: &[Vec<u8>],
+    bodies: &[&[u8]],
     compression: &mut [u8],
     compressed: &mut [Vec<u8>],
     base: &mut [Option<usize>],
@@ -280,7 +280,7 @@ fn select_pack_deltas(
                 id: Id,
                 depth: usize,
                 blob_index: &HashMap<Id, usize>,
-                bodies: &[Vec<u8>],
+                bodies: &[&[u8]],
                 output: &mut Vec<BlobEntry>,
             ) -> bool {
                 if depth > 64 {
@@ -595,7 +595,7 @@ pub fn encode(objects: &[RawObject], level: i32) -> PackOutput {
 
     let mut ids: Vec<Id> = unique.iter().map(|object| object.id).collect();
     let mut kinds: Vec<u8> = unique.iter().map(|object| object.kind).collect();
-    let mut bodies: Vec<Vec<u8>> = unique.iter().map(|object| object.body.clone()).collect();
+    let mut bodies: Vec<&[u8]> = unique.iter().map(|object| object.body.as_slice()).collect();
     let mut compression = vec![0u8; unique.len()];
     let mut compressed: Vec<Vec<u8>> = vec![Vec::new(); unique.len()];
     let mut base: Vec<Option<usize>> = vec![None; unique.len()];

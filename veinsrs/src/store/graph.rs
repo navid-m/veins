@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::error::{Error, Result};
 use crate::object::blob::{self, BlobForm};
@@ -389,27 +389,53 @@ pub fn flatten(store: &mut Store, tree_id: Id) -> Result<Vec<FlatEntry>> {
     tree::flatten(store, tree_id)
 }
 
-fn conflicted_into(store: &mut Store, tree_id: Id, depth: usize) -> Result<bool> {
+fn conflicted_into(
+    store: &mut Store,
+    tree_id: Id,
+    depth: usize,
+    cache: &mut HashMap<Id, bool>,
+) -> Result<bool> {
     if depth > crate::object::MAX_TREE_DEPTH {
         return Ok(true);
     }
-    let Some(body) = store.body(tree_id, crate::object::TYPE_TREE)? else {
-        return Ok(true);
-    };
-    let Ok(tree) = tree::decode(&body) else {
-        return Ok(true);
-    };
-    for entry in tree.entries {
-        if entry.kind == KIND_CONFLICT {
-            return Ok(true);
-        }
-        if entry.kind == KIND_SUBTREE && conflicted_into(store, entry.target, depth + 1)? {
-            return Ok(true);
-        }
+    if let Some(known) = cache.get(&tree_id) {
+        return Ok(*known);
     }
-    Ok(false)
+    let Some(body) = store.body(tree_id, crate::object::TYPE_TREE)? else {
+        cache.insert(tree_id, true);
+        return Ok(true);
+    };
+    let mut found = false;
+    let scanned = tree::scan(&body, |_name, kind, target| {
+        if found {
+            return Ok(());
+        }
+        if kind == KIND_CONFLICT {
+            found = true;
+            return Ok(());
+        }
+        if kind == KIND_SUBTREE && conflicted_into(store, target, depth + 1, cache)? {
+            found = true;
+        }
+        Ok(())
+    });
+    if scanned.is_err() {
+        cache.insert(tree_id, true);
+        return Ok(true);
+    }
+    cache.insert(tree_id, found);
+    Ok(found)
+}
+
+pub fn tree_conflicted_with(
+    store: &mut Store,
+    tree_id: Id,
+    cache: &mut std::collections::HashMap<Id, bool>,
+) -> Result<bool> {
+    conflicted_into(store, tree_id, 0, cache)
 }
 
 pub fn tree_conflicted(store: &mut Store, tree_id: Id) -> Result<bool> {
-    conflicted_into(store, tree_id, 0)
+    let mut cache = std::collections::HashMap::new();
+    conflicted_into(store, tree_id, 0, &mut cache)
 }
