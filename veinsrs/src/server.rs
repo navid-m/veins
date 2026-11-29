@@ -606,6 +606,30 @@ fn apply_ref(view: &mut crate::object::view::View, name: &str, target: Option<Id
     }
 }
 
+fn valid_ref_name(name: &str) -> bool {
+    if name.is_empty()
+        || name.len() > crate::object::MAX_NAME_LEN
+        || matches!(name, "@" | "." | "..")
+    {
+        return false;
+    }
+    if matches!(name.as_bytes()[0], b'-' | b'/')
+        || matches!(name.as_bytes()[name.len() - 1], b'/' | b'.')
+    {
+        return false;
+    }
+    if name.contains("..") || name.contains("@{") || name.contains("//") || name.ends_with(".lock")
+    {
+        return false;
+    }
+    name.bytes().all(|byte| {
+        byte >= 32
+            && byte != 127
+            && byte != b' '
+            && !matches!(byte, b'~' | b'^' | b':' | b'?' | b'*' | b'[' | b'\\')
+    })
+}
+
 fn handle_update_refs(session: &mut Session, frame: &wire::Frame) -> Result<bool> {
     if deny(session, frame.request_id, true) {
         return Ok(true);
@@ -620,6 +644,18 @@ fn handle_update_refs(session: &mut Session, frame: &wire::Frame) -> Result<bool
     };
     let mut txn = Txn::begin(&session.repo, &mut session.store)?;
     for update in &updates {
+        let ref_name = update
+            .name
+            .strip_prefix("refs/tags/")
+            .unwrap_or(&update.name);
+        if update.target.is_some() && !valid_ref_name(ref_name) {
+            session.stream.write_error(
+                frame.request_id,
+                wire::error_code::REJECTED,
+                "invalid ref name",
+            );
+            return Ok(true);
+        }
         if !ref_matches(txn.view(), &update.name, update.expected) {
             session.stream.write_error(
                 frame.request_id,

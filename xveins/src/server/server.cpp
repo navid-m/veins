@@ -802,6 +802,28 @@ void apply_ref(View& view, std::string_view name, const std::optional<Id>& targe
     view.bookmarks.push_back(std::move(bookmark));
 }
 
+bool valid_ref_name(std::string_view name) {
+    if (name == "@" || name == "." || name == "..")
+        return false;
+    if (name.empty() || name.size() > MAX_NAME_LEN)
+        return false;
+    if (name.front() == '-' || name.front() == '/' || name.back() == '/' || name.back() == '.')
+        return false;
+    if (name.find("..") != std::string_view::npos || name.find("@{") != std::string_view::npos ||
+        name.find("//") != std::string_view::npos)
+        return false;
+    if (name.size() >= 5 && name.substr(name.size() - 5) == ".lock")
+        return false;
+    for (char raw : name) {
+        const auto c = static_cast<unsigned char>(raw);
+        if (c == 0 || c == ' ' || c < 32 || c == 127)
+            return false;
+        if (c == '~' || c == '^' || c == ':' || c == '?' || c == '*' || c == '[' || c == '\\')
+            return false;
+    }
+    return true;
+}
+
 bool handle_update_refs(Session& session, const wire::Frame& frame) {
     if (deny(session, frame.request_id, true))
         return true;
@@ -823,6 +845,14 @@ bool handle_update_refs(Session& session, const wire::Frame& frame) {
         return true;
     }
     for (const auto& update : *updates) {
+        std::string_view ref_name = update.name;
+        if (ref_name.starts_with("refs/tags/"))
+            ref_name = ref_name.substr(10);
+        if (update.target && !valid_ref_name(ref_name)) {
+            wire::write_error(session.stream, frame.request_id, wire::ERR_REJECTED,
+                              "invalid ref name");
+            return true;
+        }
         if (!ref_matches(tx->view(), update.name, update.expected)) {
             wire::write_error(session.stream, frame.request_id, wire::ERR_REF_CONFLICT,
                               "ref changed");

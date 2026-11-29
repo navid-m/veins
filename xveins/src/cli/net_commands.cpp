@@ -1170,12 +1170,19 @@ int push_run(const std::vector<std::string>& args) {
         auto view = current_view(root, store);
         View empty;
         const View& current = view ? *view : empty;
-        target = resolve_revision(store, current, bookmark);
-        if (!target) {
+        const auto bookmark_index = find_bookmark(current, bookmark);
+        if (!bookmark_index) {
             error_prefix();
             std::cout << "unknown bookmark: " << bookmark << "\n";
             return 1;
         }
+        const auto& bookmark_targets = current.bookmarks[*bookmark_index].targets;
+        if (bookmark_targets.adds.size() != 1 || !bookmark_targets.adds.front()) {
+            error_prefix();
+            std::cout << "bookmark is conflicted: " << bookmark << "\n";
+            return 1;
+        }
+        target = bookmark_targets.adds.front();
         for (const auto& tag : current.tags)
             tags.emplace_back(tag.name, tag.target);
     }
