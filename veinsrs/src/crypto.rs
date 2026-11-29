@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 use ring::signature::KeyPair;
 
@@ -187,7 +186,7 @@ pub fn load_key(name: &str) -> Option<Key> {
     }
     let path = key_path(name);
     let metadata = fs::metadata(&path).ok()?;
-    if metadata.permissions().mode() & 63 != 0 {
+    if crate::platform::permissions_mode(&metadata) & 63 != 0 {
         return None;
     }
     let data = fs::read(path).ok()?;
@@ -210,7 +209,7 @@ pub fn generate_key(name: &str) -> Option<Key> {
     }
     let directory = key_dir();
     fs::create_dir_all(&directory).ok()?;
-    let _ = fs::set_permissions(&directory, fs::Permissions::from_mode(0o700));
+    let _ = crate::platform::set_mode(&directory, 0o700);
     let seed = secure_random(32);
     if seed.len() != 32 {
         return None;
@@ -221,7 +220,7 @@ pub fn generate_key(name: &str) -> Option<Key> {
     body.extend_from_slice(&seed);
     let path = key_path(name);
     fs::write(&path, &body).ok()?;
-    let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+    let _ = crate::platform::set_mode(&path, 0o600);
     Some(Key {
         name: name.to_string(),
         fingerprint: key_fingerprint(&public_key),
@@ -413,7 +412,7 @@ pub fn access_path(repo_root: &std::path::Path) -> std::path::PathBuf {
 pub fn load_access(repo_root: &std::path::Path) -> Access {
     let path = access_path(repo_root);
     if let Ok(metadata) = fs::metadata(&path)
-        && metadata.permissions().mode() & 18 != 0
+        && crate::platform::permissions_mode(&metadata) & 18 != 0
     {
         return Access {
             valid: false,
@@ -481,7 +480,7 @@ pub fn load_access(repo_root: &std::path::Path) -> Access {
 }
 
 fn set_mode(path: &std::path::Path, mode: u32) {
-    let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let _ = crate::platform::set_mode(path, mode);
 }
 
 pub fn write_access(repo_root: &std::path::Path, access: &Access) -> bool {

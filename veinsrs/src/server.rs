@@ -369,7 +369,14 @@ fn handle_auth(session: &mut Session, frame: &wire::Frame) -> bool {
         );
         return true;
     }
-    let public_key = public_key.unwrap();
+    let Some(public_key) = public_key else {
+        session.stream.write_error(
+            frame.request_id,
+            wire::error_code::AUTH_FAILED,
+            "authentication failed",
+        );
+        return true;
+    };
     session.authed = true;
     session.role = role;
     session.public_key = Some(public_key);

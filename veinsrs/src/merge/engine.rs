@@ -1164,10 +1164,12 @@ fn merge_entry(
         && sum.adds[1].kind != 0
         && sum.removes[0].kind != 0
         && !merge_binary(repo, path)
+        && let (Some(base), Some(ours), Some(theirs)) = (
+            sum.removes[0].target,
+            sum.adds[0].target,
+            sum.adds[1].target,
+        )
     {
-        let base = sum.removes[0].target.unwrap();
-        let ours = sum.adds[0].target.unwrap();
-        let theirs = sum.adds[1].target.unwrap();
         if let Some(merged) = merge_blobs(store, Some(txn.writer()), base, ours, theirs, adjacent)?
         {
             if !merged.conflicted {
@@ -1666,12 +1668,17 @@ pub fn conflict_ranges(
     if ours.kind == KIND_SUBTREE || theirs.kind == KIND_SUBTREE || base.kind == KIND_SUBTREE {
         return Ok(None);
     }
+    let (Some(base_id), Some(ours_id), Some(theirs_id)) =
+        (base.target, ours.target, theirs.target)
+    else {
+        return Ok(None);
+    };
     merge_blobs(
         store,
         None,
-        base.target.unwrap(),
-        ours.target.unwrap(),
-        theirs.target.unwrap(),
+        base_id,
+        ours_id,
+        theirs_id,
         adjacent,
     )
 }

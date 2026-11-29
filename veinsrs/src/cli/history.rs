@@ -34,6 +34,7 @@ struct LogRecord {
     message: String,
     author: String,
     conflicted: bool,
+    has_changes: bool,
 }
 
 pub fn log(arguments: &[String]) -> Result<u8> {
@@ -130,6 +131,11 @@ pub fn log(arguments: &[String]) -> Result<u8> {
             continue;
         };
         let message = first_line(&commit.message);
+        let has_changes = if working_copy == Some(id) {
+            graph::has_changes(&mut store, &commit)?
+        } else {
+            false
+        };
         records.push(LogRecord {
             id,
             root_tree: commit.root_tree,
@@ -139,6 +145,7 @@ pub fn log(arguments: &[String]) -> Result<u8> {
             message,
             author: String::from_utf8_lossy(&commit.author.name).into_owned(),
             conflicted: false,
+            has_changes,
         });
         for parent in commit.parents {
             if seen.insert(parent) {
@@ -193,36 +200,47 @@ pub fn log(arguments: &[String]) -> Result<u8> {
         change_ids[position] = graph::short_change_id(&change_ids, position);
     }
 
+    let color = output::enabled();
     let mut rendered = String::new();
     if titles {
+        rendered.push_str(&cell("", 1, &[], color));
         rendered.push(' ');
-        rendered.push(' ');
-        rendered.push_str(&format!("{:<12}", "Commit"));
+        rendered.push_str(&cell("Commit", 12, &[], color));
         rendered.push_str("  ");
-        rendered.push_str(&format!("{:<change_width$}", "Change"));
+        rendered.push_str(&cell("Change", change_width, &[], color));
         rendered.push_str("  ");
-        rendered.push_str(&format!("{:<19}", "Date"));
+        rendered.push_str(&cell("Date", 19, &[], color));
         rendered.push_str("  ");
-        rendered.push_str(&format!("{:<author_width$}", "Author"));
+        rendered.push_str(&cell("Author", author_width, &[], color));
         rendered.push_str("  Message\n");
     }
     for (position, record) in records.iter().enumerate() {
         let is_working = working_copy == Some(record.id);
         let marker = if is_working { "@" } else { " " };
-        rendered.push_str(marker);
+        let marker_codes: &[&str] = if is_working {
+            if record.has_changes { &["96"] } else { &["31"] }
+        } else {
+            &[]
+        };
+        rendered.push_str(&cell(marker, 1, marker_codes, color));
         rendered.push(' ');
-        rendered.push_str(&format!("{:<12}", record.id.short()));
+        rendered.push_str(&cell(&record.id.short(), 12, &["31"], color));
         rendered.push_str("  ");
-        rendered.push_str(&format!("{:<change_width$}", change_ids[position]));
+        rendered.push_str(&cell(&change_ids[position], change_width, &["31"], color));
         rendered.push_str("  ");
-        rendered.push_str(&format!("{:<19}", crate::time::format_utc(record.seconds)));
+        rendered.push_str(&cell(
+            &crate::time::format_utc(record.seconds),
+            19,
+            &["2", "36"],
+            color,
+        ));
         rendered.push_str("  ");
-        rendered.push_str(&format!("{:<author_width$}", record.author));
+        rendered.push_str(&cell(&record.author, author_width, &["36"], color));
         rendered.push_str("  ");
         if record.message.is_empty() {
-            rendered.push_str("<unset>");
+            rendered.push_str(&paint("<unset>", &["90"], color));
         } else {
-            rendered.push_str(&record.message);
+            rendered.push_str(&paint(&record.message, &["32"], color));
         }
         for name in ops::bookmark_names(&view, record.id) {
             rendered.push_str(&format!(" [{}]", String::from_utf8_lossy(&name)));
@@ -240,6 +258,30 @@ pub fn log(arguments: &[String]) -> Result<u8> {
     }
     output::pager_output(&root, &rendered, pager);
     Ok(0)
+}
+
+fn paint(text: &str, codes: &[&str], color: bool) -> String {
+    if !color || codes.is_empty() {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for code in codes {
+        out.push_str("\x1b[");
+        out.push_str(code);
+        out.push('m');
+    }
+    out.push_str(text);
+    out.push_str("\x1b[0m");
+    out
+}
+
+/// Colours a cell and pads it to `width` using visible (uncoloured) length.
+fn cell(text: &str, width: usize, codes: &[&str], color: bool) -> String {
+    let mut out = paint(text, codes, color);
+    for _ in text.chars().count()..width {
+        out.push(' ');
+    }
+    out
 }
 
 fn first_line(message: &[u8]) -> String {

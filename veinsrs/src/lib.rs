@@ -7,6 +7,7 @@ pub mod git;
 pub mod identity;
 pub mod merge;
 pub mod object;
+pub mod platform;
 pub mod protocol;
 pub mod server;
 pub mod store;

@@ -2,11 +2,10 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::io::{Read, Write};
-use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+use crate::platform;
 
 pub fn is_flag(argument: &str) -> bool {
     !argument.is_empty() && argument.starts_with('-')
@@ -31,15 +30,15 @@ pub fn trim_bytes(text: &[u8]) -> &[u8] {
 }
 
 pub fn path_from_bytes(bytes: &[u8]) -> PathBuf {
-    PathBuf::from(std::ffi::OsString::from_vec(bytes.to_vec()))
+    platform::path_from_bytes(bytes)
 }
 
 pub fn path_to_bytes(path: &Path) -> Vec<u8> {
-    path.as_os_str().as_bytes().to_vec()
+    platform::path_to_bytes(path)
 }
 
 pub fn path_display(path: &Path) -> String {
-    String::from_utf8_lossy(path.as_os_str().as_bytes()).into_owned()
+    platform::path_display(path)
 }
 
 pub fn read_file_opt(path: &Path, maximum: u64) -> Option<Vec<u8>> {
@@ -107,20 +106,11 @@ pub fn append_file(path: &Path, data: &[u8]) -> bool {
 }
 
 fn sync_file(path: &Path) -> bool {
-    use std::os::unix::io::AsRawFd;
-    let Ok(file) = fs::File::open(path) else {
-        return false;
-    };
-    unsafe { libc::fsync(file.as_raw_fd()) == 0 }
+    platform::sync_file(path).is_ok()
 }
 
 fn sync_directory(path: &Path) {
-    use std::os::unix::io::AsRawFd;
-    if let Ok(directory) = fs::File::open(path) {
-        unsafe {
-            libc::fsync(directory.as_raw_fd());
-        }
-    }
+    platform::sync_directory(path);
 }
 
 pub fn write_atomic(tmp_path: &Path, final_path: &Path, data: &[u8]) -> bool {
@@ -181,7 +171,7 @@ pub fn list_directory(path: &Path) -> Vec<Vec<u8>> {
         return names;
     };
     for entry in entries.flatten() {
-        names.push(entry.file_name().into_vec());
+        names.push(platform::os_string_to_bytes(entry.file_name()));
     }
     names
 }
@@ -205,7 +195,7 @@ pub fn basename_string(path: &Path) -> String {
 pub fn path_read_symlink(path: &Path) -> Option<Vec<u8>> {
     fs::read_link(path)
         .ok()
-        .map(|target| target.as_os_str().as_bytes().to_vec())
+        .map(|target| platform::path_to_bytes(&target))
 }
 
 #[derive(Clone, Copy)]
@@ -231,12 +221,10 @@ pub fn stat_path(path: &Path) -> Option<StatInfo> {
     };
     Some(StatInfo {
         kind,
-        executable: metadata.mode() & 0o111 != 0,
-        size: metadata.size(),
-        mtime_ns: (metadata.mtime() as u64)
-            .wrapping_mul(1_000_000_000)
-            .wrapping_add(metadata.mtime_nsec() as u64),
-        inode: metadata.ino(),
+        executable: platform::executable(&metadata),
+        size: metadata.len(),
+        mtime_ns: platform::mtime_ns(&metadata),
+        inode: platform::inode(&metadata),
     })
 }
 
@@ -495,16 +483,7 @@ pub fn user_config_remove(key: &str) -> bool {
 }
 
 pub fn shell_quote_arg(value: &str) -> String {
-    let mut output = String::from("'");
-    for character in value.chars() {
-        if character == '\'' {
-            output.push_str("'\\''");
-        } else {
-            output.push(character);
-        }
-    }
-    output.push('\'');
-    output
+    platform::shell_quote(value)
 }
 
 pub fn editor_command(root: &Path) -> String {
@@ -527,7 +506,7 @@ pub fn editor_command(root: &Path) -> String {
             return value;
         }
     }
-    "vi".to_string()
+    platform::default_editor().to_string()
 }
 
 pub fn run_editor(root: &Path, paths: &[String], message_file: Option<&Path>) -> bool {
@@ -540,15 +519,13 @@ pub fn run_editor(root: &Path, paths: &[String], message_file: Option<&Path>) ->
         command.push(' ');
         command.push_str(&shell_quote_arg(&path_display(file)));
     }
-    std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
+    platform::shell(&command)
         .status()
         .is_ok_and(|status| status.success())
 }
 
 pub fn stdin_is_terminal() -> bool {
-    unsafe { libc::isatty(libc::STDIN_FILENO) == 1 }
+    platform::stdin_is_terminal()
 }
 
 pub fn colors_enabled() -> bool {
@@ -570,11 +547,11 @@ pub fn colors_enabled() -> bool {
 }
 
 pub fn stdout_is_terminal() -> bool {
-    unsafe { libc::isatty(libc::STDOUT_FILENO) == 1 }
+    platform::stdout_is_terminal()
 }
 
 pub fn stderr_is_terminal() -> bool {
-    unsafe { libc::isatty(libc::STDERR_FILENO) == 1 }
+    platform::stderr_is_terminal()
 }
 
 pub fn pager_command(root: &Path) -> String {
@@ -597,7 +574,7 @@ pub fn pager_command(root: &Path) -> String {
             return value;
         }
     }
-    "less -R".to_string()
+    platform::default_pager().to_string()
 }
 
 pub fn run_pager(root: &Path, text: &str) -> bool {
@@ -615,9 +592,7 @@ pub fn run_pager(root: &Path, text: &str) -> bool {
         pager_command(root),
         shell_quote_arg(&path_display(&file))
     );
-    let ok = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(command)
+    let ok = platform::shell(&command)
         .status()
         .is_ok_and(|status| status.success());
     let _ = fs::remove_file(&file);

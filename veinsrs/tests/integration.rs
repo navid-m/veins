@@ -28,6 +28,12 @@ impl Fixture {
     }
 
     fn command(&self, arguments: &[&str], cwd: &Path) -> Output {
+        let owned: Vec<std::ffi::OsString> =
+            arguments.iter().map(std::ffi::OsString::from).collect();
+        self.command_os(&owned, cwd)
+    }
+
+    fn command_os(&self, arguments: &[std::ffi::OsString], cwd: &Path) -> Output {
         Command::new(env!("CARGO_BIN_EXE_vn"))
             .args(arguments)
             .current_dir(cwd)
@@ -446,6 +452,39 @@ fn error_handling_never_panics() {
             );
             assert!(!text.contains("panic"), "{command} {token}: {text}");
         }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn invalid_utf8_arguments_do_not_panic() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let f = Fixture::new();
+    f.init();
+    f.write("tracked.txt", "one\n");
+    f.commit("initial");
+    let cases = [
+        vec![
+            OsString::from("go"),
+            OsString::from("-m"),
+            OsString::from_vec(b"caf\xe9 raw \xff\xfe".to_vec()),
+        ],
+        vec![
+            OsString::from("co"),
+            OsString::from_vec(b"caf\xe9".to_vec()),
+        ],
+    ];
+    for arguments in cases {
+        let output = f.command_os(&arguments, &f.repo);
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(!text.contains("panicked"), "{arguments:?}: {text}");
+        assert!(!text.contains("panic"), "{arguments:?}: {text}");
     }
 }
 

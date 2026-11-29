@@ -1,9 +1,9 @@
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 
 use crate::error::{Error, Result};
+use crate::platform;
 
 pub fn veins_dir(root: &Path) -> PathBuf {
     root.join(".veins")
@@ -124,36 +124,25 @@ pub fn write_atomic(final_path: &Path, data: &[u8]) -> Result<()> {
 }
 
 fn sync_file(path: &Path) -> Result<()> {
-    let file = File::open(path)?;
-    if unsafe { libc::fsync(file.as_raw_fd()) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    Ok(())
+    Ok(platform::sync_file(path)?)
 }
 
 fn sync_directory(path: &Path) {
-    if let Ok(directory) = File::open(path) {
-        unsafe {
-            libc::fsync(directory.as_raw_fd());
-        }
-    }
+    platform::sync_directory(path);
 }
 
 pub fn read_directory(path: &Path) -> Result<Vec<Vec<u8>>> {
-    use std::os::unix::ffi::OsStringExt;
-
     let mut names = Vec::new();
     for entry in fs::read_dir(path)? {
         let entry = entry?;
-        names.push(entry.file_name().into_vec());
+        names.push(platform::os_string_to_bytes(entry.file_name()));
     }
     names.sort();
     Ok(names)
 }
 
 pub fn os_string(bytes: &[u8]) -> std::ffi::OsString {
-    use std::os::unix::ffi::OsStringExt;
-    std::ffi::OsString::from_vec(bytes.to_vec())
+    platform::os_string_from_bytes(bytes)
 }
 
 pub fn append_file(path: &Path, data: &[u8]) -> Result<()> {

@@ -1,10 +1,10 @@
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use crate::encoding::{Reader, Writer};
 use crate::error::Result;
 use crate::object::id::Id;
+use crate::platform;
 use crate::store::layout;
 
 #[derive(Clone)]
@@ -109,7 +109,9 @@ pub fn save(root: &Path, entries: &mut [CacheEntry], written_ms: i64) -> Result<
         writer.id(entry.target);
     }
     let path = layout::working_copy_dir(root).join("stat-cache");
-    crate::core::write_atomic_name(&path, &writer.into_vec());
+    // The stat cache is rebuildable; matching C++, write it without fsync so a
+    // cache refresh does not pay two sync barriers.
+    crate::core::write_file(&path, &writer.into_vec());
     Ok(())
 }
 
@@ -130,9 +132,9 @@ pub fn matches(
 ) -> bool {
     let kind = file_kind(metadata);
     let mtime_ns = mtime_ns(metadata);
-    if entry.size != metadata.size()
+    if entry.size != metadata.len()
         || entry.mtime_ns != mtime_ns
-        || entry.inode != metadata.ino()
+        || entry.inode != platform::inode(metadata)
         || entry.executable != executable
         || entry.kind != kind
     {
@@ -154,11 +156,7 @@ pub fn matches(
 }
 
 pub fn mtime_ns(metadata: &fs::Metadata) -> u64 {
-    let seconds = metadata.mtime();
-    let nanoseconds = metadata.mtime_nsec();
-    (seconds as u64)
-        .wrapping_mul(1_000_000_000)
-        .wrapping_add(nanoseconds as u64)
+    platform::mtime_ns(metadata)
 }
 
 pub fn file_kind(metadata: &fs::Metadata) -> u8 {
@@ -173,5 +171,5 @@ pub fn file_kind(metadata: &fs::Metadata) -> u8 {
 }
 
 pub fn executable(metadata: &fs::Metadata) -> bool {
-    metadata.mode() & 0o111 != 0
+    platform::executable(metadata)
 }

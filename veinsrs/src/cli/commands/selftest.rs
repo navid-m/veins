@@ -41,7 +41,10 @@ pub fn run() -> Result<u8> {
         build.root.to_hex() == "937fe1a8d674aa28cb9fa074a76ea84cdc1d6c61e209f47bbdebbe4361b698cf",
         "manifest blob id",
     )?;
-    let manifest = blob::decode(&build.objects.last().unwrap().body)?;
+    let Some(manifest_object) = build.objects.last() else {
+        return expect(false, "manifest object present").map(|()| 0);
+    };
+    let manifest = blob::decode(&manifest_object.body)?;
     expect(manifest.form == BlobForm::Leaf, "manifest form")?;
 
     let empty_tree_body = vec![0u8];

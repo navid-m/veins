@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -10,6 +9,7 @@ use crate::object::conflict::{self, Conflict, ConflictValue};
 use crate::object::id::Id;
 use crate::object::path::valid_checkout_path;
 use crate::object::tree::{self, FlatEntry};
+use crate::platform;
 use crate::store::Txn;
 use crate::store::graph;
 use crate::store::layout;
@@ -231,7 +231,7 @@ fn write_bytes(root: &Path, relative: &[u8], data: &[u8], executable: bool) -> R
         return Err(Error::new("cannot write checkout file"));
     }
     let mode = if executable { 0o755 } else { 0o644 };
-    fs::set_permissions(&path, fs::Permissions::from_mode(mode))?;
+    platform::set_mode(&path, mode)?;
     Ok(())
 }
 
@@ -247,7 +247,7 @@ fn write_symlink(root: &Path, relative: &[u8], target: &[u8]) -> Result<()> {
         }
         remove_any(&path)?;
     }
-    std::os::unix::fs::symlink(core::path_from_bytes(target), &path)?;
+    platform::create_symlink(&core::path_from_bytes(target), &path)?;
     Ok(())
 }
 

@@ -1,5 +1,4 @@
 use std::fs::{self, File};
-use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -8,6 +7,7 @@ use crate::error::{Error, Result};
 use crate::object::id::{Id, object_id};
 use crate::object::view::{self, Operation, View};
 use crate::object::{MAX_STORE_PACK_BYTES, TYPE_CHUNK, type_valid};
+use crate::platform::{self, Mapping};
 use crate::store::index::{self, Index};
 use crate::store::layout;
 use crate::store::pack::{self, Pack, record_limit};
@@ -46,7 +46,7 @@ pub struct Location {
 fn read_at_into(file: &File, offset: u64, buffer: &mut [u8]) -> Option<usize> {
     let mut done = 0;
     while done < buffer.len() {
-        match file.read_at(&mut buffer[done..], offset + done as u64) {
+        match platform::read_at(file, &mut buffer[done..], offset + done as u64) {
             Ok(0) => break,
             Ok(count) => done += count,
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
@@ -61,6 +61,7 @@ struct PackFile {
     mtime_ns: u64,
     index: Option<Index>,
     file: Option<File>,
+    map: Option<Mapping>,
 }
 
 pub struct Store {
@@ -100,18 +101,14 @@ impl Store {
                 let mtime_ns = entry
                     .metadata()
                     .ok()
-                    .map(|metadata| {
-                        use std::os::unix::fs::MetadataExt;
-                        (metadata.mtime() as u64)
-                            .wrapping_mul(1_000_000_000)
-                            .wrapping_add(metadata.mtime_nsec() as u64)
-                    })
+                    .map(|metadata| platform::mtime_ns(&metadata))
                     .unwrap_or(0);
                 self.packs.push(PackFile {
                     path,
                     mtime_ns,
                     index: None,
                     file: None,
+                    map: None,
                 });
             }
         }
@@ -164,11 +161,28 @@ impl Store {
         }
     }
 
+    fn ensure_mapping(&mut self, index: usize) {
+        let pack = &mut self.packs[index];
+        if pack.map.is_none() {
+            pack.map = Mapping::open(&pack.path);
+        }
+    }
+
     fn read_at_shared(&self, index: usize, offset: u64, length: usize) -> Option<Vec<u8>> {
         if length as u64 > MAX_STORE_PACK_BYTES {
             return None;
         }
-        let file = self.packs.get(index)?.file.as_ref()?;
+        let pack = self.packs.get(index)?;
+        if let Some(map) = &pack.map {
+            let data = map.as_slice();
+            let start = usize::try_from(offset).ok()?;
+            if start >= data.len() {
+                return None;
+            }
+            let end = start.saturating_add(length).min(data.len());
+            return Some(data[start..end].to_vec());
+        }
+        let file = pack.file.as_ref()?;
         let mut data = vec![0u8; length];
         let done = read_at_into(file, offset, &mut data)?;
         data.truncate(done);
@@ -176,14 +190,27 @@ impl Store {
     }
 
     fn record_at(&self, pack_index: usize, offset: u64, expected: Option<Id>) -> Option<Location> {
-        let mut buffer = [0u8; 96];
-        let file = self.packs.get(pack_index)?.file.as_ref()?;
-        let length = read_at_into(file, offset, &mut buffer)?;
-        let header = &buffer[..length];
+        let mut header_buffer = [0u8; 96];
+        let header: &[u8] = {
+            let pack = self.packs.get(pack_index)?;
+            if let Some(map) = &pack.map {
+                let data = map.as_slice();
+                let start = usize::try_from(offset).ok()?;
+                if start >= data.len() {
+                    return None;
+                }
+                let end = start.saturating_add(header_buffer.len()).min(data.len());
+                &data[start..end]
+            } else {
+                let file = pack.file.as_ref()?;
+                let length = read_at_into(file, offset, &mut header_buffer)?;
+                &header_buffer[..length]
+            }
+        };
         if header.len() < 34 {
             return None;
         }
-        let mut reader = Reader::new(&header);
+        let mut reader = Reader::new(header);
         let id = reader.id().ok()?;
         let kind = reader.u8().ok()?;
         let compression = reader.u8().ok()?;
@@ -248,6 +275,7 @@ impl Store {
             if !self.open_file(index) {
                 continue;
             }
+            self.ensure_mapping(index);
             if let Some(location) = self.record_at(index, offset, Some(id)) {
                 return Some(location);
             }
@@ -303,6 +331,7 @@ impl Store {
             return Err(Error::new("pack location out of range"));
         }
         self.open_file(location.pack);
+        self.ensure_mapping(location.pack);
         self.get_at(location, 0)
     }
 

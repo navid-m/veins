@@ -178,8 +178,8 @@ fn build_dir(
         let old_index = old_tree
             .as_ref()
             .and_then(|tree| tree::find_entry(tree, name));
-        if let Some(found) = old_index
-            && old_tree.as_ref().unwrap().entries[found].kind == KIND_CONFLICT
+        if let (Some(found), Some(tree)) = (old_index, old_tree.as_ref())
+            && tree.entries[found].kind == KIND_CONFLICT
         {
             plans.push(Plan {
                 kind: PlanKind::Conflict,
@@ -187,7 +187,7 @@ fn build_dir(
                 rel: relative,
                 path: directory.join(core::path_from_bytes(name)),
                 info,
-                target: Some(old_tree.as_ref().unwrap().entries[found].target),
+                target: Some(tree.entries[found].target),
                 child_old: None,
                 executable: false,
                 needs_read: false,
@@ -217,8 +217,8 @@ fn build_dir(
             trusted: false,
         };
         if is_dir {
-            if let Some(found) = old_index {
-                let entry = &old_tree.as_ref().unwrap().entries[found];
+            if let (Some(found), Some(tree)) = (old_index, old_tree.as_ref()) {
+                let entry = &tree.entries[found];
                 if entry.kind == KIND_SUBTREE {
                     plan.child_old = Some(entry.target);
                 }
@@ -250,7 +250,10 @@ fn build_dir(
         .collect();
     let job_bytes: u64 = jobs.iter().map(|index| plans[*index].info.size).sum();
 
-    let built: Vec<Option<blob::BlobBuild>> = if job_bytes >= 1_000_000 {
+    // Spinning up rayon costs more than it saves for the small, common case;
+    // only parallelise once there is enough hashing work to amortise it.
+    const PARALLEL_HASH_MIN_BYTES: u64 = 32 * 1024 * 1024;
+    let built: Vec<Option<blob::BlobBuild>> = if job_bytes >= PARALLEL_HASH_MIN_BYTES {
         jobs.par_iter()
             .map(|index| read_build(&plans[*index].path, &plans[*index].rel, attributes))
             .collect()

@@ -376,8 +376,9 @@ pub fn edit(arguments: &[String]) -> Result<u8> {
     if paths.is_empty() {
         paths.push(".".to_string());
     }
-    let root =
-        layout::discover(Path::new(".")).unwrap_or_else(|_| std::env::current_dir().unwrap());
+    let root = layout::discover(Path::new("."))
+        .or_else(|_| std::env::current_dir())
+        .map_err(|_| Error::new("cannot determine the current directory"))?;
     if !core::run_editor(&root, &paths, None) {
         return Err(Error::new("editor exited with an error"));
     }
@@ -612,8 +613,10 @@ fn attr_set(attr: Attr, arguments: &[String]) -> Result<u8> {
             }
             lines[index].attrs = attrs;
         } else {
-            if lines.last().is_some_and(|line| line.eol.is_empty()) {
-                lines.last_mut().unwrap().eol = "\n".to_string();
+            if let Some(last) = lines.last_mut() {
+                if last.eol.is_empty() {
+                    last.eol = "\n".to_string();
+                }
             }
             lines.push(Line {
                 text: String::new(),

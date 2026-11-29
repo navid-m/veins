@@ -1,4 +1,3 @@
-use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
 use crate::core;
@@ -11,7 +10,7 @@ pub fn cwd_relative(root: &Path) -> Option<String> {
         return Some(String::new());
     }
     let relative = current.strip_prefix(&root).ok()?;
-    Some(String::from_utf8_lossy(relative.as_os_str().as_bytes()).into_owned())
+    Some(String::from_utf8_lossy(&core::path_to_bytes(relative)).into_owned())
 }
 
 fn normalize_components(input: &str) -> Option<String> {
