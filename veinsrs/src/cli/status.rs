@@ -37,14 +37,18 @@ pub fn run() -> Result<u8> {
     for change in &changes {
         let path = output::status_path(&change.path, &cwd);
         if change.old_kind == crate::object::tree::KIND_MISSING {
-            println!("A {path}");
+            output::print_styled("92", "A");
+            println!(" {path}");
         } else if change.new_kind == crate::object::tree::KIND_MISSING {
-            println!("D {path}");
+            output::print_styled("31", "D");
+            println!(" {path}");
         } else if change.new_kind == KIND_CONFLICT {
-            println!("C {path}");
+            output::print_styled("91", "C");
+            println!(" {path}");
             conflicts += 1;
         } else {
-            println!("M {path}");
+            output::print_styled("36", "M");
+            println!(" {path}");
         }
     }
     if changes.is_empty() {
