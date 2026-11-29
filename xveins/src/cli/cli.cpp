@@ -3063,7 +3063,13 @@ int cli_run(const std::vector<std::string>& args) {
         return access_run(args);
     if (cmd == "whoami")
         return whoami_run(args);
-
+    if (cmd == "about") {
+        std::cout << "Veins v" << vn_version() << " - Where the source code lives.\n";
+        std::cout << "(C) Navid Momtahen - 2026\n";
+        std::cout << "https://veins.pages.dev\n";
+        std::cout << "https://veinsforge.top/navid/veins";
+        return 0;
+    }
     if (cmd == "git")
         return git_cli_run(args);
     if (cmd == "bench-import") {
