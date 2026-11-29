@@ -29,6 +29,30 @@ bool is_flag(std::string_view arg) {
     return !arg.empty() && arg.front() == '-';
 }
 
+bool view_ref_named(const View& view, std::string_view name) {
+    if (find_bookmark(view, name) || find_tag(view, name))
+        return true;
+    for (const auto& ref : view.remote_refs) {
+        const std::size_t joined = ref.remote.size() + 1 + ref.name.size();
+        if (name.size() == joined && name.starts_with(ref.remote) &&
+            name[ref.remote.size()] == '/' && name.substr(ref.remote.size() + 1) == ref.name)
+            return true;
+    }
+    return false;
+}
+
+bool existing_directory_operand(std::string_view text) {
+    if (text.empty() || text.find('\0') != std::string_view::npos)
+        return false;
+    std::error_code ec;
+    fs::path path = path_from_bytes(text);
+    if (!path.is_absolute())
+        path = fs::current_path(ec) / path;
+    if (ec)
+        return false;
+    return path_is_dir(path);
+}
+
 std::optional<fs::path> open_repo() {
     const auto root = discover_repo(".");
     if (!root) {
@@ -1208,16 +1232,8 @@ int run_diff(const std::vector<std::string>& args) {
     const auto root = open_repo();
     if (!root)
         return 1;
-    const int snap = snapshot_run(*root);
-    if (snap != 0)
-        return snap;
     Store store = Store::open_all(*root);
     auto view = current_view(*root, store);
-    if (!view) {
-        error_prefix();
-        std::cout << "no operation state\n";
-        return 1;
-    }
 
     std::vector<std::string> revs = flag_revs;
     std::optional<std::string> path_filter;
@@ -1237,7 +1253,10 @@ int run_diff(const std::vector<std::string>& args) {
             }
             revs.push_back(operands[0]);
             revs.push_back(operands[1]);
-        } else if (resolve_revision(store, *view, operands.front())) {
+        } else if (existing_directory_operand(operands.front()) &&
+                   (!view || !view_ref_named(*view, operands.front()))) {
+            path_filter = operands.front();
+        } else if (view && resolve_revision(store, *view, operands.front())) {
             revs.push_back(operands.front());
         } else {
             path_filter = operands.front();
@@ -1264,6 +1283,44 @@ int run_diff(const std::vector<std::string>& args) {
         path_filter = std::move(*normalized);
     }
 
+    bool needs_snapshot = revs.empty();
+    std::optional<std::vector<std::optional<Id>>> pre_resolved;
+    if (!needs_snapshot) {
+        if (!view) {
+            needs_snapshot = true;
+        } else {
+            const auto wc = working_copy_id(*view);
+            std::vector<std::optional<Id>> resolved;
+            resolved.reserve(revs.size());
+            for (const auto& rev : revs) {
+                if (rev.empty() || rev == "@") {
+                    needs_snapshot = true;
+                    break;
+                }
+                auto id = resolve_revision(store, *view, rev);
+                if (!id || (wc && std::memcmp(id->data(), wc->data(), ID_LEN) == 0)) {
+                    needs_snapshot = true;
+                    break;
+                }
+                resolved.push_back(*id);
+            }
+            if (!needs_snapshot)
+                pre_resolved = std::move(resolved);
+        }
+    }
+    if (needs_snapshot) {
+        const int snap = snapshot_run(*root, store);
+        if (snap != 0)
+            return snap;
+        view = current_view(*root, store);
+        pre_resolved.reset();
+    }
+    if (!view) {
+        error_prefix();
+        std::cout << "no operation state\n";
+        return 1;
+    }
+
     std::optional<Id> old_tree;
     std::optional<Id> new_tree;
     bool failed = false;
@@ -1282,9 +1339,14 @@ int run_diff(const std::vector<std::string>& args) {
             return std::nullopt;
         return parent->commit.root_tree;
     };
+    auto resolve_for_diff = [&](std::size_t index) -> std::optional<Id> {
+        if (pre_resolved && index < pre_resolved->size())
+            return (*pre_resolved)[index];
+        return resolve_revision(store, *view, revs[index]);
+    };
     if (revs.size() == 2) {
-        auto a = resolve_revision(store, *view, revs[0]);
-        auto b = resolve_revision(store, *view, revs[1]);
+        auto a = resolve_for_diff(0);
+        auto b = resolve_for_diff(1);
         if (!a || !b)
             failed = true;
         else {
@@ -1292,7 +1354,7 @@ int run_diff(const std::vector<std::string>& args) {
             new_tree = tree_of(*b);
         }
     } else if (revs.size() == 1) {
-        auto a = resolve_revision(store, *view, revs[0]);
+        auto a = resolve_for_diff(0);
         if (!a)
             failed = true;
         else {

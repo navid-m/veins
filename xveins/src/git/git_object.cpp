@@ -690,9 +690,8 @@ std::optional<Sig> parse_sig(std::string_view value) {
         if (sec_text[i] < '0' || sec_text[i] > '9')
             return std::nullopt;
         const std::uint64_t digit = static_cast<std::uint64_t>(sec_text[i] - '0');
-        if (magnitude > (static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) -
-                         digit) /
-                            10)
+        if (magnitude >
+            (static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) - digit) / 10)
             return std::nullopt;
         magnitude = magnitude * 10 + digit;
     }

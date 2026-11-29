@@ -139,10 +139,26 @@ void history_diff_path_filter(test::Context& t) {
 
     f.vn({"go", "-m", "second"});
     const std::string second = f.commit_for_message("second");
-    const std::string revision_diff = f.vn({"diff", "-rev", second, "one.txt"}).out;
+    const std::string second_full = f.hash(second);
+    const std::string revision_diff = f.vn({"diff", "-rev", second_full, "one.txt"}).out;
     t.expect_contains(revision_diff, "+one changed");
     t.expect_not_contains(revision_diff, "+two changed");
     t.expect_contains(f.vn({"diff"}).out, "no diff to show");
+
+    // A historical revision diff must not snapshot (and therefore must not
+    // rewrite) the working copy just to print its result.
+    const fs::path heads = f.repo / ".veins" / "op-heads";
+    const std::size_t heads_before = list_directory(heads).size();
+    f.write("one.txt", "one dirty\n");
+    const std::string dirty_historical = f.vn({"diff", "-rev", second_full, "one.txt"}).out;
+    t.expect_contains(dirty_historical, "+one changed");
+    t.expect_not_contains(dirty_historical, "+one dirty");
+    t.expect_eq(list_directory(heads).size(), heads_before);
+
+    // A bookmark that points at the working copy still includes uncommitted
+    // changes, so resolving it must trigger a snapshot.
+    f.vn({"bmk", "set", "master"});
+    t.expect_contains(f.vn({"diff", "master"}).out, "+one dirty");
     t.expect_contains(f.vn({"help", "diff"}).out, "-a, -all");
 }
 

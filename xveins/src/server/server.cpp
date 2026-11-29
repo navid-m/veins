@@ -209,8 +209,8 @@ void collect_tree(Session& session, std::uint32_t request_id, blake3_hasher& has
             collect_object(session, request_id, hasher, entry.target, TYPE_CONFLICT, seen, send,
                            failed, depth + 1);
         } else if (entry.kind != KIND_SUBMODULE) {
-            collect_object(session, request_id, hasher, entry.target, TYPE_BLOB, seen, send,
-                           failed, depth + 1);
+            collect_object(session, request_id, hasher, entry.target, TYPE_BLOB, seen, send, failed,
+                           depth + 1);
         }
         if (failed)
             return;
@@ -238,8 +238,8 @@ void collect_object(Session& session, std::uint32_t request_id, blake3_hasher& h
         }
         if (blob->form == BlobForm::Interior) {
             for (const auto& entry : blob->entries) {
-                collect_object(session, request_id, hasher, entry.id, TYPE_BLOB, seen, send,
-                               failed, depth + 1);
+                collect_object(session, request_id, hasher, entry.id, TYPE_BLOB, seen, send, failed,
+                               depth + 1);
                 if (failed)
                     return;
             }

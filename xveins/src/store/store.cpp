@@ -2102,6 +2102,20 @@ static bool is_hex_prefix(std::string_view text) {
     return true;
 }
 
+// Change ids use a lowercase base32 alphabet. A path or an arbitrary word can
+// be rejected without walking history, which keeps `vn diff <path>` cheap on
+// large repositories.
+static bool is_change_id_prefix(std::string_view text) {
+    if (text.empty() || text.size() > 26)
+        return false;
+    for (char raw : text) {
+        const char c = (raw >= 'A' && raw <= 'Z') ? static_cast<char>(raw + 32) : raw;
+        if (!((c >= 'a' && c <= 'z') || (c >= '2' && c <= '7')))
+            return false;
+    }
+    return true;
+}
+
 std::optional<Id> resolve_revision(Store& store, const View& view, std::string_view rev) {
     if (rev.empty() || rev == "@")
         return working_copy_id(view);
@@ -2112,16 +2126,32 @@ std::optional<Id> resolve_revision(Store& store, const View& view, std::string_v
     if (auto id = remote_target(view, rev))
         return id;
 
+    // A full commit hash can be checked directly. Walking every reachable
+    // commit just to rediscover an exact hash made `vn diff <hash>` scale with
+    // total history even though the answer was already addressable.
+    if (rev.size() == ID_LEN * 2) {
+        if (auto full = parse_id(rev)) {
+            if (load_commit(store, *full))
+                return full;
+        }
+        return std::nullopt;
+    }
+
+    const bool hex_prefix = is_hex_prefix(rev);
+    const bool change_prefix = is_change_id_prefix(rev);
+    if (!hex_prefix && !change_prefix)
+        return std::nullopt;
+
     const auto ids = all_commits(store, view);
     std::vector<Id> matches;
-    if (is_hex_prefix(rev)) {
+    if (hex_prefix) {
         for (const auto& id : ids) {
             const std::string full = hex_encode(id);
             if (base32_prefix_matches(full, rev))
                 matches.push_back(id);
         }
     }
-    if (matches.empty()) {
+    if (matches.empty() && change_prefix) {
         for (const auto& id : ids) {
             auto loaded = load_commit(store, id);
             if (!loaded)
@@ -2266,6 +2296,10 @@ bool tree_conflicted(Store& store, const Id& tree_id) {
 
 std::vector<TreeChange> compare_trees(Store& store, std::optional<Id> old_tree,
                                       std::optional<Id> new_tree) {
+    if (!old_tree && !new_tree)
+        return {};
+    if (old_tree && new_tree && id_equal(*old_tree, *new_tree))
+        return {};
     const auto old_entries = flatten_or_empty(store, old_tree);
     const auto new_entries = flatten_or_empty(store, new_tree);
     std::vector<TreeChange> out;
