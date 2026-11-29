@@ -24,7 +24,6 @@ std::string key_fingerprint(const PublicKey& public_key);
 // RFC 4648 base32 with no padding. The reference implementation emits
 // fingerprints in uppercase, so this matches it.
 std::string base32_text(Bytes raw);
-// Unpadded base64url.
 std::string base64url_encode(Bytes raw);
 std::optional<std::vector<std::uint8_t>> base64url_decode(std::string_view text);
 
