@@ -356,6 +356,11 @@ Result<std::size_t> Reader::list_len(std::size_t max) {
         return unexpected(n.error());
     if (*n > max)
         return fail(ErrorKind::LimitExceeded, at);
+    // Every list element occupies at least one byte. Rejecting counts larger
+    // than the remaining payload keeps a tiny hostile input from reserving
+    // gigabytes before the first element is even read.
+    if (*n > remaining())
+        return fail(ErrorKind::UnexpectedEnd, at);
     return static_cast<std::size_t>(*n);
 }
 
@@ -424,6 +429,8 @@ Result<Reader::TimeMs> Reader::time_ms() {
 }
 
 std::uint64_t Reader::read_u64le_at(Bytes data, std::size_t off) {
+    if (off > data.size() || data.size() - off < 8)
+        return 0;
     std::uint64_t v = 0;
     for (std::size_t i = 0; i < 8; ++i)
         v |= static_cast<std::uint64_t>(data[off + i]) << (i * 8);
@@ -1969,63 +1976,88 @@ void ignore_load_root(IgnoreRules& rules, const fs::path& repo_root) {
     ignore_load_file(rules, repo_root, "", ".gitignore");
 }
 
+struct GlobState {
+    std::size_t pi = 0;
+    std::size_t ti = 0;
+};
+
+// Wildcards backtrack, so the naive implementation recursed once per possible
+// match and could exhaust the stack on a hostile pattern. Walk the same state
+// graph with an explicit stack and a work budget instead.
 static bool glob_here(std::string_view pattern, std::size_t pi, std::string_view text,
                       std::size_t ti) {
-    if (pi >= pattern.size())
-        return ti >= text.size();
-    const char pc = pattern[pi];
-    if (pc == '*') {
-        const bool dbl = pi + 1 < pattern.size() && pattern[pi + 1] == '*';
-        if (dbl) {
-            const std::size_t next = pi + 2;
-            if (next < pattern.size() && pattern[next] == '/') {
-                const std::size_t after = next + 1;
-                std::size_t j = ti;
-                for (;;) {
-                    if (glob_here(pattern, after, text, j))
-                        return true;
-                    if (j >= text.size())
-                        break;
-                    if (text[j] == '/') {
-                        ++j;
-                        continue;
-                    }
-                    ++j;
-                    while (j < text.size() && text[j] != '/')
-                        ++j;
-                }
-                return false;
-            }
-            std::size_t j = ti;
-            for (;;) {
-                if (glob_here(pattern, next, text, j))
-                    return true;
-                if (j >= text.size())
-                    break;
-                ++j;
-            }
+    constexpr std::size_t max_work = 1'000'000;
+    std::vector<GlobState> stack;
+    std::size_t work = 0;
+    auto push = [&](GlobState state) -> bool {
+        if (work >= max_work)
             return false;
-        }
-        std::size_t j = ti;
-        for (;;) {
-            if (glob_here(pattern, pi + 1, text, j))
+        ++work;
+        stack.push_back(state);
+        return true;
+    };
+    if (!push(GlobState{pi, ti}))
+        return false;
+    while (!stack.empty()) {
+        const GlobState state = stack.back();
+        stack.pop_back();
+        const std::size_t p = state.pi;
+        const std::size_t t = state.ti;
+        if (p >= pattern.size()) {
+            if (t >= text.size())
                 return true;
-            if (j >= text.size() || text[j] == '/')
-                break;
-            ++j;
+            continue;
         }
-        return false;
+        const char pc = pattern[p];
+        if (pc == '*') {
+            const bool dbl = p + 1 < pattern.size() && pattern[p + 1] == '*';
+            if (dbl) {
+                const std::size_t next = p + 2;
+                if (next < pattern.size() && pattern[next] == '/') {
+                    const std::size_t after = next + 1;
+                    std::size_t j = t;
+                    for (;;) {
+                        if (!push(GlobState{after, j}))
+                            return false;
+                        if (j >= text.size())
+                            break;
+                        if (text[j] == '/') {
+                            ++j;
+                            continue;
+                        }
+                        ++j;
+                        while (j < text.size() && text[j] != '/')
+                            ++j;
+                    }
+                } else {
+                    for (std::size_t j = t;; ++j) {
+                        if (!push(GlobState{next, j}))
+                            return false;
+                        if (j >= text.size())
+                            break;
+                    }
+                }
+            } else {
+                for (std::size_t j = t;; ++j) {
+                    if (!push(GlobState{p + 1, j}))
+                        return false;
+                    if (j >= text.size() || text[j] == '/')
+                        break;
+                }
+            }
+            continue;
+        }
+        if (t >= text.size())
+            continue;
+        if (pc == '?') {
+            if (text[t] != '/')
+                (void)push(GlobState{p + 1, t + 1});
+            continue;
+        }
+        if (pc == text[t])
+            (void)push(GlobState{p + 1, t + 1});
     }
-    if (ti >= text.size())
-        return false;
-    if (pc == '?') {
-        if (text[ti] == '/')
-            return false;
-        return glob_here(pattern, pi + 1, text, ti + 1);
-    }
-    if (pc != text[ti])
-        return false;
-    return glob_here(pattern, pi + 1, text, ti + 1);
+    return false;
 }
 
 bool glob_match(std::string_view pattern, std::string_view text) {

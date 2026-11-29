@@ -1,0 +1,97 @@
+#include "test_support.h"
+
+#include "integration/support.h"
+
+namespace vn::integration {
+namespace {
+
+void protocol_clone_whoami(test::Context& t) {
+    VnFixture f;
+    make_source_repository(f);
+    const fs::path source = f.root / "source";
+    const fs::path clone = f.root / "clone";
+    fs::create_directories(clone);
+    f.vn({"clone", "file://" + source.string(), clone.string()}, f.root);
+    t.expect_eq(f.read("a.txt", clone), "hello\n");
+    t.expect_contains(f.vn({"log"}, clone).out, "initial");
+    t.expect_contains(f.vn({"stat"}, clone).out, "working copy clean");
+    t.expect_contains(f.vn({"remote", "list"}, clone).out, "origin");
+    t.expect_contains(f.vn({"whoami", "origin"}, clone).out, "role: read");
+}
+
+void protocol_push_fetch(test::Context& t) {
+    VnFixture f;
+    make_source_repository(f);
+    const fs::path source = f.root / "source";
+    const std::string key_info = f.vn({"key", "generate", "integration"}, source).out;
+    std::string public_key;
+    for (const std::string& line : split_lines(key_info)) {
+        if (line.starts_with("public key: ")) {
+            public_key = line.substr(std::string("public key: ").size());
+            break;
+        }
+    }
+    t.expect(!public_key.empty());
+    f.vn({"access", "add", "-role", "write", "-key", public_key, "-name", "integration"}, source);
+    t.expect_contains(f.vn({"key", "show", "integration"}, source).out, "fingerprint:");
+    t.expect_contains(f.vn({"key", "list"}, source).out, "integration");
+    f.vn({"auth", "use", "integration"}, source);
+    t.expect_contains(f.vn({"auth", "list"}, source).out, "integration");
+
+    const fs::path clone_a = f.root / "clone-a";
+    f.vn({"clone", "file://" + source.string(), clone_a.string()}, f.root);
+    f.vn({"cfg", "remote.origin.key", "integration"}, clone_a);
+    f.write("a.txt", "from clone a\n", clone_a);
+    f.commit("clone a change", clone_a);
+    f.write("c.txt", "from clone a again\n", clone_a);
+    f.commit("clone a second change", clone_a);
+    const CommandResult pushed = f.vn({"push", "origin", "master"}, clone_a);
+    t.expect_contains(pushed.out, "pushed master");
+    t.expect_contains(f.vn({"log"}, source).out, "clone a change");
+    t.expect_contains(f.vn({"log"}, source).out, "clone a second change");
+    t.expect_contains(f.vn({"whoami", "origin"}, clone_a).out, "role: write");
+
+    f.vn({"tag", "set", "v0.0.1"}, clone_a);
+    const CommandResult tag_pushed = f.vn({"push", "origin", "master"}, clone_a);
+    t.expect_contains(tag_pushed.out, "pushed 1 tag(s)");
+    t.expect_contains(f.vn({"tag", "ls"}, source).out, "v0.0.1");
+
+    const fs::path clone_b = f.root / "clone-b";
+    f.vn({"clone", "file://" + source.string(), clone_b.string()}, f.root);
+    f.vn({"cfg", "remote.origin.key", "integration"}, clone_b);
+    f.write("b.txt", "from clone b\n", clone_b);
+    f.commit("clone b change", clone_b);
+    f.vn({"push", "origin", "master"}, clone_b);
+    f.vn({"fetch", "origin"}, clone_a);
+    t.expect_contains(f.vn({"log", "-rev", "origin/master"}, clone_a).out, "clone b change");
+}
+
+void protocol_bad_inputs(test::Context& t) {
+    (void)t;
+    VnFixture f;
+    f.init();
+    f.failed({"clone", "not-a-url", "dest"}, "unsupported URL");
+    f.failed({"clone", "file:///does/not/exist", "dest"}, "error:");
+
+    const fs::path occupied = f.root / "occupied";
+    fs::create_directories(occupied);
+    if (!write_file(occupied / "keep.txt", bytes_of("keep\n")))
+        throw test::Failure("cannot write occupied directory file");
+    const std::string source = "file://" + f.repo.string();
+    f.failed({"clone", source, occupied.string()}, "destination directory is not empty", f.root);
+    f.failed({"gg", source, occupied.string()}, "destination directory is not empty", f.root);
+    f.failed({"clone", source, (occupied / "keep.txt").string()},
+             "destination already exists and is not a directory", f.root);
+}
+
+} // namespace
+
+test::Suite protocol_suite() {
+    return {"protocol",
+            {
+                {"clone_whoami", protocol_clone_whoami},
+                {"push_fetch", protocol_push_fetch},
+                {"bad_inputs", protocol_bad_inputs},
+            }};
+}
+} // namespace vn::integration

@@ -271,13 +271,42 @@ set_target_properties(vn PROPERTIES
 
 include(CTest)
 if(BUILD_TESTING)
-    add_executable(vn-unit-tests tests/unit_tests.cpp)
+    add_executable(vn-unit-tests
+        tests/unit/main.cpp
+        tests/unit/core_tests.cpp
+        tests/unit/object_tests.cpp
+        tests/unit/store_tests.cpp
+        tests/unit/worktree_tests.cpp
+        tests/unit/protocol_tests.cpp
+    )
     vn_configure_target(vn-unit-tests)
+    target_include_directories(vn-unit-tests PRIVATE tests)
     target_link_libraries(vn-unit-tests PRIVATE vn_core vn_version)
     add_test(NAME vn-unit-tests COMMAND vn-unit-tests)
+    set(VN_UNIT_SUITES core object store worktree protocol)
+    foreach(suite IN LISTS VN_UNIT_SUITES)
+        add_test(
+            NAME "vn-unit-${suite}"
+            COMMAND vn-unit-tests --suite "unit-${suite}"
+        )
+    endforeach()
 
-    add_executable(vn-integration-tests tests/integration_tests.cpp)
+    add_executable(vn-integration-tests
+        tests/integration/main.cpp
+        tests/integration/support.cpp
+        tests/integration/core_tests.cpp
+        tests/integration/worktree_tests.cpp
+        tests/integration/history_tests.cpp
+        tests/integration/refs_tests.cpp
+        tests/integration/config_tests.cpp
+        tests/integration/merge_tests.cpp
+        tests/integration/rebase_tests.cpp
+        tests/integration/git_tests.cpp
+        tests/integration/protocol_tests.cpp
+        tests/integration/errors_tests.cpp
+    )
     vn_configure_target(vn-integration-tests)
+    target_include_directories(vn-integration-tests PRIVATE tests)
     target_link_libraries(vn-integration-tests PRIVATE vn_core vn_version)
 
     add_test(NAME vn-self-test COMMAND vn self-test)

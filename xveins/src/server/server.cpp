@@ -182,11 +182,12 @@ std::uint8_t value_kind_to_type(std::uint8_t kind) {
 }
 
 void collect_object(Session& session, std::uint32_t request_id, blake3_hasher& hasher, const Id& id,
-                    std::uint8_t kind, std::set<Id>& seen, bool send, bool& failed);
+                    std::uint8_t kind, std::set<Id>& seen, bool send, bool& failed,
+                    std::size_t depth);
 
 void collect_tree(Session& session, std::uint32_t request_id, blake3_hasher& hasher, const Id& id,
-                  std::set<Id>& seen, bool send, bool& failed) {
-    if (!seen.insert(id).second)
+                  std::set<Id>& seen, bool send, bool& failed, std::size_t depth) {
+    if (depth > MAX_TREE_DEPTH || !seen.insert(id).second)
         return;
     auto body = session.store.read_body(id, TYPE_TREE);
     if (!body) {
@@ -203,13 +204,13 @@ void collect_tree(Session& session, std::uint32_t request_id, blake3_hasher& has
     }
     for (const auto& entry : tree->entries) {
         if (entry.kind == KIND_SUBTREE) {
-            collect_tree(session, request_id, hasher, entry.target, seen, send, failed);
+            collect_tree(session, request_id, hasher, entry.target, seen, send, failed, depth + 1);
         } else if (entry.kind == KIND_CONFLICT) {
             collect_object(session, request_id, hasher, entry.target, TYPE_CONFLICT, seen, send,
-                           failed);
+                           failed, depth + 1);
         } else if (entry.kind != KIND_SUBMODULE) {
             collect_object(session, request_id, hasher, entry.target, TYPE_BLOB, seen, send,
-                           failed);
+                           failed, depth + 1);
         }
         if (failed)
             return;
@@ -217,8 +218,9 @@ void collect_tree(Session& session, std::uint32_t request_id, blake3_hasher& has
 }
 
 void collect_object(Session& session, std::uint32_t request_id, blake3_hasher& hasher, const Id& id,
-                    std::uint8_t kind, std::set<Id>& seen, bool send, bool& failed) {
-    if (!seen.insert(id).second)
+                    std::uint8_t kind, std::set<Id>& seen, bool send, bool& failed,
+                    std::size_t depth) {
+    if (depth > MAX_TREE_DEPTH || !seen.insert(id).second)
         return;
     auto body = session.store.read_body(id, kind);
     if (!body) {
@@ -237,7 +239,7 @@ void collect_object(Session& session, std::uint32_t request_id, blake3_hasher& h
         if (blob->form == BlobForm::Interior) {
             for (const auto& entry : blob->entries) {
                 collect_object(session, request_id, hasher, entry.id, TYPE_BLOB, seen, send,
-                               failed);
+                               failed, depth + 1);
                 if (failed)
                     return;
             }
@@ -254,7 +256,7 @@ void collect_object(Session& session, std::uint32_t request_id, blake3_hasher& h
             const std::uint8_t child = value_kind_to_type(value.kind);
             if (child != 0)
                 collect_object(session, request_id, hasher, *value.target, child, seen, send,
-                               failed);
+                               failed, depth + 1);
             if (failed)
                 return;
         }
@@ -264,7 +266,7 @@ void collect_object(Session& session, std::uint32_t request_id, blake3_hasher& h
             const std::uint8_t child = value_kind_to_type(value.kind);
             if (child != 0)
                 collect_object(session, request_id, hasher, *value.target, child, seen, send,
-                               failed);
+                               failed, depth + 1);
             if (failed)
                 return;
         }
@@ -489,7 +491,7 @@ bool handle_fetch(Session& session, const wire::Frame& frame) {
             break;
         }
         collect_tree(session, frame.request_id, hasher, loaded->commit.root_tree, seen, true,
-                     failed);
+                     failed, 0);
         if (failed)
             break;
     }

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <string_view>
@@ -144,9 +145,11 @@ std::optional<Varint> read_be_varint(Bytes data, std::size_t start) {
     std::size_t pos = start + 1;
     bool more = (c0 & 0x80) != 0;
     while (more) {
-        if (pos >= data.size())
+        if (pos >= data.size() || shift >= 64)
             return std::nullopt;
         const std::uint8_t c = data[pos++];
+        if (shift == 63 && (c & 0x7f) > 1)
+            return std::nullopt;
         value |= (static_cast<std::uint64_t>(c & 0x7f) << shift);
         shift += 7;
         more = (c & 0x80) != 0;
@@ -485,7 +488,10 @@ void read_packed_refs(const fs::path& git_dir, std::vector<Ref>& branches, std::
     }
 }
 
-void read_ref_dir(const fs::path& base, std::string_view rel, std::vector<Ref>& refs) {
+void read_ref_dir(const fs::path& base, std::string_view rel, std::vector<Ref>& refs,
+                  std::size_t depth = 0) {
+    if (depth > 64)
+        return;
     const fs::path dir = rel.empty() ? base : base / path_from_bytes(rel);
     for (const auto& name : list_directory(dir)) {
         std::string child_rel(rel);
@@ -494,8 +500,11 @@ void read_ref_dir(const fs::path& base, std::string_view rel, std::vector<Ref>& 
         child_rel += name;
         const fs::path child = base / path_from_bytes(child_rel);
         std::error_code ec;
-        if (fs::is_directory(child, ec)) {
-            read_ref_dir(base, child_rel, refs);
+        const auto status = fs::symlink_status(child, ec);
+        if (ec || fs::is_symlink(status))
+            continue;
+        if (fs::is_directory(status)) {
+            read_ref_dir(base, child_rel, refs, depth + 1);
         } else {
             auto content = read_file_opt(child);
             if (!content)
@@ -536,7 +545,9 @@ std::optional<fs::path> resolve_source(const fs::path& source) {
     return std::nullopt;
 }
 
-bool copy_tree(const fs::path& src, const fs::path& dst) {
+bool copy_tree(const fs::path& src, const fs::path& dst, std::size_t depth = 0) {
+    if (depth > 64)
+        return false;
     std::error_code ec;
     fs::create_directories(dst, ec);
     if (ec)
@@ -544,10 +555,13 @@ bool copy_tree(const fs::path& src, const fs::path& dst) {
     for (const auto& name : list_directory(src)) {
         const fs::path s = src / path_from_bytes(name);
         const fs::path d = dst / path_from_bytes(name);
-        if (fs::is_directory(s, ec)) {
-            if (!copy_tree(s, d))
+        const auto status = fs::symlink_status(s, ec);
+        if (ec || fs::is_symlink(status))
+            continue;
+        if (fs::is_directory(status)) {
+            if (!copy_tree(s, d, depth + 1))
                 return false;
-        } else if (fs::is_regular_file(s, ec)) {
+        } else if (fs::is_regular_file(status)) {
             fs::create_hard_link(s, d, ec);
             if (ec) {
                 ec.clear();
@@ -663,7 +677,7 @@ std::optional<Sig> parse_sig(std::string_view value) {
     const std::string_view tz_text = value.substr(tz_space + 1);
     if (sec_text.empty() || tz_text.size() != 5 || (tz_text[0] != '+' && tz_text[0] != '-'))
         return std::nullopt;
-    std::int64_t seconds = 0;
+    std::uint64_t magnitude = 0;
     bool negative = false;
     std::size_t i = 0;
     if (sec_text[0] == '-') {
@@ -675,8 +689,14 @@ std::optional<Sig> parse_sig(std::string_view value) {
     for (; i < sec_text.size(); ++i) {
         if (sec_text[i] < '0' || sec_text[i] > '9')
             return std::nullopt;
-        seconds = seconds * 10 + (sec_text[i] - '0');
+        const std::uint64_t digit = static_cast<std::uint64_t>(sec_text[i] - '0');
+        if (magnitude > (static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max()) -
+                         digit) /
+                            10)
+            return std::nullopt;
+        magnitude = magnitude * 10 + digit;
     }
+    std::int64_t seconds = static_cast<std::int64_t>(magnitude);
     if (negative)
         seconds = -seconds;
     std::int64_t hh = 0;
