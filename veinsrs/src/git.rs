@@ -171,12 +171,15 @@ fn import_inner(root: &Path) -> Result<()> {
         .collect();
     ordered.reverse();
     ordered.reverse();
+    let progress = crate::core::Progress::new("importing commits", ordered.len());
     for oid_text in ordered {
         let Some(oid) = Oid::from_hex(&oid_text) else {
             continue;
         };
         import_commit(&mirror, &mut txn, &mut store, oid, &mut mapped)?;
+        progress.advance(1);
     }
+    progress.finish();
     for (name, oid) in bookmarks {
         if let Some(target) = mapped.get(&oid.hex()) {
             set_bookmark(txn.view_mut(), &name, *target);
@@ -504,7 +507,14 @@ pub fn materialize(root: &Path) -> i32 {
         if let Some(working) = ops::working_copy_id(&view)
             && let Some(commit) = graph::load_commit(&mut store, working)?
         {
-            crate::worktree::checkout::materialize(root, &mut store, None, commit.root_tree)?;
+            let progress = crate::core::Progress::new("checking out files", 0);
+            crate::worktree::checkout::materialize_with_progress(
+                root,
+                &mut store,
+                None,
+                commit.root_tree,
+                Some(&progress),
+            )?;
         }
         Ok(())
     })();

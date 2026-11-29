@@ -17,7 +17,8 @@ pub fn run(arguments: &[String]) -> u8 {
     match dispatch(arguments) {
         Ok(code) => code,
         Err(error) => {
-            eprintln!("error: {error}");
+            output::error_prefix();
+            println!("{error}");
             1
         }
     }
@@ -96,7 +97,7 @@ fn usage() {
     println!("  xs           list conflicted paths");
     println!("  resolve      resolve a conflicted path");
     println!("  new          start a new change");
-    println!("  bmk          manage named branch pointers");
+    println!("  bmk          manage named branch pointers (set, rename, ls, rm)");
     println!("  tag          manage named tags");
     println!("  cfg          read and write configuration");
     println!("  edit         open paths in the configured text editor");

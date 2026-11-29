@@ -19,16 +19,38 @@ pub struct Client {
 }
 
 impl Client {
-    pub fn connect(url: &str, key_name: &str, repo_name: &str) -> Result<Self> {
+    pub fn connect(url: &str, key_name: &str, repo_name: &str, pin: &str) -> Result<Self> {
         let parsed = messages::parse_url(url).ok_or_else(|| Error::new("invalid remote URL"))?;
-        if parsed.tls || parsed.ssh {
-            return Err(Error::new("only file:// transports are supported"));
-        }
-        let stream = Stream::spawn(&[
-            "serve".to_string(),
-            "-stdio".to_string(),
-            parsed.path.clone(),
-        ])?;
+        let stream = if parsed.ssh {
+            let remote = [
+                "vn".to_string(),
+                "serve".to_string(),
+                "-stdio".to_string(),
+                parsed.path.clone(),
+            ]
+            .iter()
+            .map(|part| crate::core::shell_quote_arg(part))
+            .collect::<Vec<_>>()
+            .join(" ");
+            let mut arguments = Vec::new();
+            if parsed.port != 22 {
+                arguments.push("-p".to_string());
+                arguments.push(parsed.port.to_string());
+            }
+            arguments.push(parsed.host.clone());
+            arguments.push(remote);
+            Stream::spawn_program("ssh", &arguments)
+                .map_err(|_| Error::new("cannot start the SSH transport"))?
+        } else if parsed.tls {
+            super::tls::connect(&parsed.host, parsed.port, pin)?
+        } else {
+            Stream::spawn(&[
+                "serve".to_string(),
+                "-stdio".to_string(),
+                parsed.path.clone(),
+            ])?
+        };
+        let binding = stream.binding().to_vec();
         let mut client = Self {
             stream,
             role: 0,
@@ -82,7 +104,7 @@ impl Client {
                 repo_name,
                 &hello_ok.server_nonce,
                 &hello.client_nonce,
-                &[],
+                &binding,
             );
             if let Some(signature) = crypto::ed25519_sign(&key.seed, &message) {
                 let auth = messages::Auth {
@@ -231,7 +253,12 @@ impl Client {
         messages::decode_bitmap(&frame.payload).ok_or_else(|| Error::new("invalid bitmap"))
     }
 
-    pub fn push_objects(&mut self, repo: &Path, ids: &[Id]) -> Result<()> {
+    pub fn push_objects(
+        &mut self,
+        repo: &Path,
+        ids: &[Id],
+        progress: Option<&crate::core::Progress>,
+    ) -> Result<()> {
         let request_id = (time::now_millis() & 0x7fff_ffff) as u32;
         if !self
             .stream
@@ -255,6 +282,9 @@ impl Client {
                 .write_frame(wire::kind::RECORDS, request_id, &record)
             {
                 return Err(Error::new("connection closed while sending object"));
+            }
+            if let Some(progress) = progress {
+                progress.advance(1);
             }
         }
         let digest = hasher.finalize();

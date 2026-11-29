@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::Path;
 
+use rayon::prelude::*;
+
 use crate::core;
 use crate::error::{Error, Result};
 use crate::object::tree::{self, KIND_CONFLICT, KIND_SUBTREE};
@@ -63,7 +65,10 @@ pub fn help(arguments: &[String]) -> Result<u8> {
         "mv" => "usage: vn mv <source> <destination>\n\nmove a tracked file\n",
         "ex" => "usage: vn ex <pattern>...\n\nadd exclude rules\n",
         "edit" => "usage: vn edit [path]...\n\nopen paths in the configured editor\n",
-        "bmk" => "usage: vn bmk <set|mv|ls|rm> ...\n\nmanage named branch pointers\n",
+        "bmk" => {
+            "usage: vn bmk <set|rename|ls|rm> ...\n\nmanage named branch pointers\n\
+             \nsubcommands:\n  set <name> [-rev <rev>]   create or move a bookmark\n  rename <old> <new>        rename a bookmark\n  ls                        list bookmarks\n  rm <name>                 delete a bookmark\n"
+        }
         "tag" => "usage: vn tag <set|ls|rm|latest> ...\n\nmanage named tags\n",
         "op" => "usage: vn op <log|restore|revert> ...\n\noperation log commands\n",
         "undo" => "usage: vn undo\n\nrestore the previous operation view\n",
@@ -76,7 +81,7 @@ pub fn help(arguments: &[String]) -> Result<u8> {
         }
         "remote" => "usage: vn remote <add|set-url|list|remove> ...\n\nmanage native remotes\n",
         "clone" => {
-            "usage: vn clone <url> [-blobs:head|none|all] [-key:<name>] [path]\n\nclone a repository\n"
+            "usage: vn clone <url> [-blobs:head|none|all] [-key:<name>] [-pin:<sha256>] [path]\n\nclone a repository\n"
         }
         "fetch" => "usage: vn fetch [<remote>] [path]\n\nfetch from a native remote\n",
         "pull" => {
@@ -85,7 +90,11 @@ pub fn help(arguments: &[String]) -> Result<u8> {
         "push" | "psh" => {
             "usage: vn push [<remote>] [<bookmark>] [path]\n\npush a bookmark to a native remote\n"
         }
-        "serve" => "usage: vn serve [-stdio] [path]\n\nrun the native server\n",
+        "serve" => {
+            "usage: vn serve -stdio <repo> [-quota <bytes>]\n\
+             \x20      vn serve -listen <addr:port> -root <dir> -tls-cert <cert> -tls-key <key> [-quota <bytes>]\n\
+             \nrun the native server over standard input/output or TLS 1.3\n"
+        }
         "key" => "usage: vn key <generate|show|list> ...\n\nmanage local Ed25519 keys\n",
         "auth" => {
             "usage: vn auth <use|list|remove> ...\n\nremember keys for hosts and set a default\n"
@@ -492,7 +501,12 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
     for argument in arguments {
         if !end_flags && argument == "--" {
             end_flags = true;
-        } else if !end_flags && matches!(argument.as_str(), "-inc-gen" | "-include-generated") {
+        } else if !end_flags
+            && matches!(
+                argument.as_str(),
+                "-inc-gen" | "-include-generated" | "--include-generated"
+            )
+        {
             include_generated = true;
         } else if !end_flags && core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
@@ -503,49 +517,101 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
     let view = ops::current_view(&root, &mut store)?.unwrap_or_default();
     let working = ops::working_copy_id(&view);
     let rules = AttributeRules::load(&root);
-    let mut total_files = 0usize;
+
+    let mut total_files = 0u64;
     let mut total_lines = 0u64;
-    let mut generated_files = 0usize;
+    let mut generated_files = 0u64;
     let mut generated_lines = 0u64;
     let mut generated_bytes = 0u64;
-    let mut by_ext: HashMap<String, (usize, u64, u64)> = HashMap::new();
-    if let Some(working) = working
-        && let Some(commit) = graph::load_commit(&mut store, working)?
-    {
-        for entry in tree::flatten(&mut store, commit.root_tree)? {
-            if !matches!(entry.kind, tree::KIND_FILE | tree::KIND_EXECUTABLE) {
-                continue;
-            }
+    let mut by_ext: HashMap<String, (u64, u64, u64)> = HashMap::new();
+
+    let tree = match working {
+        Some(working) => graph::load_commit(&mut store, working)?.map(|commit| commit.root_tree),
+        None => None,
+    };
+    if let Some(tree) = tree {
+        let entries = tree::flatten(&mut store, tree)?;
+        let files: Vec<&tree::FlatEntry> = entries
+            .iter()
+            .filter(|entry| matches!(entry.kind, tree::KIND_FILE | tree::KIND_EXECUTABLE))
+            .collect();
+        store.preload()?;
+
+        struct FileResult {
+            ext: String,
+            lines: u64,
+            bytes: u64,
+            generated: bool,
+        }
+
+        let measure = |entry: &&tree::FlatEntry| -> FileResult {
             let attributes = rules.lookup(&String::from_utf8_lossy(&entry.path));
-            let data = graph::read_blob(&mut store, entry.target)?.unwrap_or_default();
+            let data = graph::read_blob_loaded(&store, entry.target)
+                .ok()
+                .flatten()
+                .unwrap_or_default();
             let binary = attributes.text == AttributeText::Binary
                 || (attributes.text == AttributeText::Auto
                     && data.iter().take(8192).any(|byte| *byte == 0));
-            let lines = if binary { 0 } else { count_nonblank(&data) };
-            if attributes.generated {
+            FileResult {
+                ext: ext_of(&entry.path),
+                lines: if binary { 0 } else { count_nonblank(&data) },
+                bytes: data.len() as u64,
+                generated: attributes.generated,
+            }
+        };
+
+        let mut workers = std::thread::available_parallelism()
+            .map(|value| value.get())
+            .unwrap_or(1);
+        workers = workers.min(files.len()).min(16);
+        let results: Vec<FileResult> = if workers <= 1 {
+            files.iter().map(measure).collect()
+        } else {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .map_err(|error| Error::new(error.to_string()))?;
+            pool.install(|| files.par_iter().map(measure).collect())
+        };
+
+        for result in results {
+            if result.generated {
                 generated_files += 1;
-                generated_lines += lines;
-                generated_bytes += data.len() as u64;
+                generated_lines += result.lines;
+                generated_bytes += result.bytes;
                 if !include_generated {
                     continue;
                 }
             }
             total_files += 1;
-            total_lines += lines;
-            let ext = extension(&entry.path);
-            let stat = by_ext.entry(ext).or_insert((0, 0, 0));
+            total_lines += result.lines;
+            let stat = by_ext.entry(result.ext).or_insert((0, 0, 0));
             stat.0 += 1;
-            stat.1 += lines;
-            stat.2 += data.len() as u64;
+            stat.1 += result.lines;
+            stat.2 += result.bytes;
         }
     }
-    let mut commits = 0usize;
-    let mut authors: HashMap<String, usize> = HashMap::new();
+
+    let mut commits = 0u64;
+    let mut has_time = false;
+    let mut created = 0i64;
+    let mut last = 0i64;
+    let mut authors: HashMap<String, u64> = HashMap::new();
     for id in graph::collect_commits(&mut store, &graph::view_roots(&view))? {
         let Some(commit) = graph::load_commit(&mut store, id)? else {
             continue;
         };
         commits += 1;
+        let seconds = commit.committer.seconds;
+        if has_time {
+            created = created.min(seconds);
+            last = last.max(seconds);
+        } else {
+            created = seconds;
+            last = seconds;
+            has_time = true;
+        }
         let name = if commit.author.name.is_empty() {
             "(unknown)".to_string()
         } else {
@@ -553,28 +619,36 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
         };
         *authors.entry(name).or_insert(0) += 1;
     }
+
     println!();
     println!("{}", output::bold_cyan("Repository overview"));
     println!();
-    println!(
-        "Project       {}",
-        root.file_name().unwrap_or_default().to_string_lossy()
+    row_value(
+        "Project",
+        &root.file_name().unwrap_or_default().to_string_lossy(),
     );
-    println!(
-        "HEAD          {}",
-        working
-            .map(|id| id.short())
-            .unwrap_or_else(|| "<none>".to_string())
-    );
-    println!("Changes       {commits}");
-    println!("Bookmarks     {}", view.bookmarks.len());
-    println!("Tags          {}", view.tags.len());
-    println!("Files         {total_files}");
-    println!("Lines         {total_lines}");
-    println!("Authors       {}", authors.len());
+    print_left("HEAD", 14, None, true);
+    match working {
+        Some(id) => println!("{}", id.short()),
+        None => println!("<none>"),
+    }
+    row_number("Changes", commits);
+    row_number("Bookmarks", view.bookmarks.len() as u64);
+    row_number("Tags", view.tags.len() as u64);
+    row_number("Files", total_files);
+    row_number("Lines", total_lines);
+    row_number("Authors", authors.len() as u64);
+    if has_time {
+        show_date("Created", created);
+        show_date("Last change", last);
+    }
+    print_left("Size", 14, None, true);
+    println!("{}", size_text(dir_size(&layout::veins_dir(&root), 0)));
     if generated_files > 0 {
+        print_left("Generated", 14, None, true);
         print!(
-            "Generated     {generated_files} files  {generated_lines} lines  {generated_bytes} B"
+            "{generated_files} files  {generated_lines} lines  {}",
+            size_text(generated_bytes)
         );
         if !include_generated {
             print!("  (excluded; use -inc-gen)");
@@ -582,27 +656,184 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
         println!();
     }
     println!();
+
     println!("{}", output::bold_cyan("Languages"));
     println!();
     if by_ext.is_empty() {
         println!("  no tracked files");
     } else {
         let mut entries: Vec<_> = by_ext.into_iter().collect();
-        entries.sort_by(|left, right| right.1.1.cmp(&left.1.1).then_with(|| left.0.cmp(&right.0)));
-        for (ext, (files, lines, _)) in entries {
-            println!("{ext:<8}  {lines} lines  {files} files");
+        entries.sort_by(|left, right| {
+            right
+                .1
+                .1
+                .cmp(&left.1.1)
+                .then_with(|| left.0.as_bytes().cmp(right.0.as_bytes()))
+        });
+        let width = entries
+            .iter()
+            .fold(6usize, |width, (ext, _)| width.max(ext.len()));
+        for (index, (ext, (files, lines, _))) in entries.into_iter().enumerate() {
+            print_left(&ext, width, None, false);
+            print!("  ");
+            print_bar(lines, total_lines, index);
+            print!("  ");
+            print_percent(percent(lines, total_lines));
+            println!("%  {lines} lines  {files} files");
         }
     }
     println!();
+
     println!("{}", output::bold_cyan("Authors"));
     println!();
-    let mut authors: Vec<_> = authors.into_iter().collect();
-    authors.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
-    for (name, count) in authors {
-        println!("{name:<12}  {count} commits");
+    if authors.is_empty() {
+        println!("  no commits");
+    } else {
+        let mut entries: Vec<_> = authors.into_iter().collect();
+        entries.sort_by(|left, right| {
+            right
+                .1
+                .cmp(&left.1)
+                .then_with(|| left.0.as_bytes().cmp(right.0.as_bytes()))
+        });
+        let width = entries
+            .iter()
+            .fold(6usize, |width, (name, _)| width.max(name.len()));
+        for (index, (name, count)) in entries.into_iter().enumerate() {
+            print_left(&name, width, Some("36"), false);
+            print!("  ");
+            print_bar(count, commits, index);
+            print!("  ");
+            print_percent(percent(count, commits));
+            println!("%  {count} commits");
+        }
     }
     println!();
     Ok(0)
+}
+
+fn percent(value: u64, total: u64) -> u64 {
+    if total == 0 {
+        0
+    } else {
+        (value * 100 + total / 2) / total
+    }
+}
+
+fn print_percent(value: u64) {
+    if value < 10 {
+        print!("  {value}");
+    } else if value < 100 {
+        print!(" {value}");
+    } else {
+        print!("{value}");
+    }
+}
+
+fn bar_color(index: usize) -> &'static str {
+    const COLORS: [&str; 8] = ["96", "92", "93", "95", "94", "91", "36", "32"];
+    COLORS[index % COLORS.len()]
+}
+
+fn print_bar(value: u64, total: u64, index: usize) {
+    let mut filled = 0u64;
+    if total > 0 && value > 0 {
+        filled = (value * 24 + total / 2) / total;
+        if filled == 0 {
+            filled = 1;
+        }
+        if filled > 24 {
+            filled = 24;
+        }
+    }
+    for _ in 0..filled {
+        output::print_styled(bar_color(index), "\u{2588}");
+    }
+    for _ in filled..24 {
+        output::print_styled("90", "\u{2591}");
+    }
+}
+
+fn print_left(text: &str, width: usize, color: Option<&str>, dim: bool) {
+    if dim {
+        output::print_styled("2", text);
+    } else if let Some(color) = color {
+        output::print_styled(color, text);
+    } else {
+        print!("{text}");
+    }
+    for _ in text.len()..width {
+        print!(" ");
+    }
+}
+
+fn row_value(label: &str, value: &str) {
+    print_left(label, 14, None, true);
+    println!("{value}");
+}
+
+fn row_number(label: &str, value: u64) {
+    print_left(label, 14, None, true);
+    println!("{value}");
+}
+
+fn show_date(label: &str, seconds: i64) {
+    let stamp = crate::time::format_utc(seconds);
+    print_left(label, 14, None, true);
+    println!("{}", &stamp[..10.min(stamp.len())]);
+}
+
+fn dir_size(path: &Path, depth: usize) -> u64 {
+    if depth > 64 {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_file() {
+            total += metadata.len();
+        } else if metadata.is_dir() {
+            total += dir_size(&entry.path(), depth + 1);
+        }
+    }
+    total
+}
+
+fn size_text(value: u64) -> String {
+    if value >= 1_073_741_824 {
+        format!(
+            "{}.{} GiB",
+            value / 1_073_741_824,
+            ((value % 1_073_741_824) * 10) / 1_073_741_824
+        )
+    } else if value >= 1_048_576 {
+        format!(
+            "{}.{} MiB",
+            value / 1_048_576,
+            ((value % 1_048_576) * 10) / 1_048_576
+        )
+    } else if value >= 1024 {
+        format!("{}.{} KiB", value / 1024, ((value % 1024) * 10) / 1024)
+    } else {
+        format!("{value} B")
+    }
+}
+
+fn ext_of(path: &[u8]) -> String {
+    let text = String::from_utf8_lossy(path);
+    let base_start = text.rfind('/').map(|index| index + 1).unwrap_or(0);
+    let dot = text.rfind('.');
+    match dot {
+        Some(position) if position > base_start && position + 1 < text.len() => {
+            text[position..].to_ascii_lowercase()
+        }
+        _ => "(none)".to_string(),
+    }
 }
 
 fn count_nonblank(data: &[u8]) -> u64 {
@@ -626,15 +857,4 @@ fn count_nonblank(data: &[u8]) -> u64 {
         start = end + 1;
     }
     count
-}
-
-fn extension(path: &[u8]) -> String {
-    let text = String::from_utf8_lossy(path);
-    let base = text.rsplit('/').next().unwrap_or(&text);
-    match base.rfind('.') {
-        Some(position) if position > 0 && position + 1 < base.len() => {
-            base[position..].to_lowercase()
-        }
-        _ => "(none)".to_string(),
-    }
 }

@@ -47,6 +47,7 @@ pub fn bookmark(arguments: &[String]) -> Result<u8> {
     };
     match sub.as_str() {
         "set" | "mv" => bookmark_set(&arguments[1..]),
+        "rename" | "move" => bookmark_rename(&arguments[1..]),
         "ls" => bookmark_list(&arguments[1..]),
         "rm" => bookmark_remove(&arguments[1..]),
         "help" | "-h" => {
@@ -63,15 +64,60 @@ pub fn bookmark(arguments: &[String]) -> Result<u8> {
 }
 
 fn bookmark_usage() {
-    println!("usage: vn bmk <set|mv|ls|rm> ...");
+    println!("usage: vn bmk <set|rename|ls|rm> ...");
     println!();
     println!("manage named, movable pointers to commits (branches)");
     println!();
     println!("subcommands:");
     println!("  set <name> [-rev <rev>]   create or move a bookmark (default: @)");
     println!("  mv <name> [-rev <rev>]    alias of set");
+    println!("  rename <old> <new>        rename a bookmark");
     println!("  ls [-no-col-titles]       list bookmarks");
     println!("  rm <name>                 delete a bookmark");
+}
+
+fn bookmark_rename(arguments: &[String]) -> Result<u8> {
+    let mut names = Vec::new();
+    let mut end_flags = false;
+    for argument in arguments {
+        if !end_flags && argument == "--" {
+            end_flags = true;
+        } else if !end_flags && core::is_flag(argument) {
+            return Err(Error::new(format!("unknown flag: {argument}")));
+        } else {
+            names.push(argument.clone());
+        }
+    }
+    if names.len() != 2 {
+        return Err(Error::new("bmk rename requires an old and a new name"));
+    }
+    let (old, new) = (&names[0], &names[1]);
+    if !valid_ref_name(new) {
+        return Err(Error::new(format!("invalid bookmark name: {new}")));
+    }
+    if old == new {
+        return Err(Error::new("new bookmark name matches the old name"));
+    }
+    let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+    let mut store = Store::open(&root)?;
+    let mut txn = Txn::begin(&root, &mut store)?;
+    let Some(index) = ops::find_bookmark(txn.view(), old.as_bytes()) else {
+        return Err(Error::new(format!("no such bookmark: {old}")));
+    };
+    if ops::find_bookmark(txn.view(), new.as_bytes()).is_some() {
+        return Err(Error::new(format!("bookmark already exists: {new}")));
+    }
+    let mut bookmark = txn.view_mut().bookmarks.remove(index);
+    bookmark.name = new.as_bytes().to_vec();
+    txn.view_mut().bookmarks.push(bookmark);
+    ops::rebuild_heads(txn.view_mut());
+    txn.finish(&format!("bookmark rename {old} {new}"))?;
+    if core::current_bookmark_name(&root).is_some_and(|current| current == *old) {
+        core::set_current_bookmark(&root, new);
+    }
+    output::info_prefix();
+    println!("renamed bookmark {old} to {new}");
+    Ok(0)
 }
 
 fn bookmark_set(arguments: &[String]) -> Result<u8> {

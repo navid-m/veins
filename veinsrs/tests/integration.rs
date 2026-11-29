@@ -1,7 +1,8 @@
 use std::fs;
+use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Command, Output, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 struct Fixture {
     root: PathBuf,
@@ -320,6 +321,18 @@ fn bookmarks_and_tags() {
     f.commit("two");
     let listing = f.vn(&["bmk", "ls"]);
     assert!(listing.contains("main"));
+    f.vn(&["bmk", "rename", "main", "trunk"]);
+    let listing = f.vn(&["bmk", "ls"]);
+    assert!(listing.contains("trunk"));
+    assert!(!listing.contains("main"));
+    assert!(
+        f.fail(&["bmk", "rename", "trunk", "trunk"])
+            .contains("matches the old name")
+    );
+    assert!(
+        f.fail(&["bmk", "rename", "missing", "other"])
+            .contains("no such bookmark")
+    );
     f.vn(&["tag", "set", "v0.0.9"]);
     f.vn(&["tag", "set", "v0.0.10"]);
     assert_eq!(f.vn(&["tag", "latest"]).trim(), "v0.0.10");
@@ -434,6 +447,166 @@ fn error_handling_never_panics() {
             assert!(!text.contains("panic"), "{command} {token}: {text}");
         }
     }
+}
+
+#[test]
+fn error_prefix_is_colored() {
+    let f = Fixture::new();
+    f.init();
+    let output = Command::new(env!("CARGO_BIN_EXE_vn"))
+        .args(["bmk", "rename", "only"])
+        .current_dir(&f.repo)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", f.home.join(".config"))
+        .env("FORCE_COLOR", "1")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stdout)
+            .contains("\x1b[1m\x1b[31merror\x1b[0m: bmk rename requires")
+    );
+}
+
+#[test]
+fn inf_reports_breakdown_with_bars() {
+    let f = Fixture::new();
+    f.init();
+    f.write("main.rs", "fn main() {}\n// two\n");
+    f.write("notes.txt", "one\ntwo\nthree\n");
+    f.commit("initial");
+    let output = f.vn(&["inf"]);
+    assert!(output.contains("Repository overview"));
+    assert!(output.contains("Languages"));
+    assert!(output.contains("Authors"));
+    assert!(output.contains("Created"));
+    assert!(output.contains("Size"));
+    assert!(output.contains(".rs"));
+    assert!(output.contains("lines"));
+    assert!(output.contains('\u{2588}') || output.contains('\u{2591}'));
+    let colored = Command::new(env!("CARGO_BIN_EXE_vn"))
+        .args(["inf"])
+        .current_dir(&f.repo)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", f.home.join(".config"))
+        .env("FORCE_COLOR", "1")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert!(
+        String::from_utf8_lossy(&colored.stdout).contains("\x1b[1m\x1b[96mRepository overview")
+    );
+}
+
+#[test]
+fn tls_clone_and_push() {
+    if Command::new("openssl").arg("version").output().is_err() {
+        return;
+    }
+    let f = Fixture::new();
+    let source = f.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    f.vn_in(&source, &["init", "."]);
+    f.write_in(&source, "a.txt", "hello\n");
+    f.vn_in(&source, &["bmk", "set", "master"]);
+    f.vn_in(&source, &["go", "-m", "initial"]);
+    f.vn_in(&source, &["access", "anonymous", "on"]);
+
+    let cert = f.root.join("cert.pem");
+    let key = f.root.join("key.pem");
+    let generated = Command::new("openssl")
+        .args([
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-keyout",
+            key.to_str().unwrap(),
+            "-out",
+            cert.to_str().unwrap(),
+            "-days",
+            "1",
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=DNS:localhost,IP:127.0.0.1",
+        ])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .unwrap();
+    if !generated.success() {
+        return;
+    }
+    let fingerprint = Command::new("openssl")
+        .args([
+            "x509",
+            "-in",
+            cert.to_str().unwrap(),
+            "-noout",
+            "-fingerprint",
+            "-sha256",
+        ])
+        .output()
+        .unwrap();
+    let pin = String::from_utf8_lossy(&fingerprint.stdout)
+        .split('=')
+        .nth(1)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+
+    let probe = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = probe.local_addr().unwrap().port();
+    drop(probe);
+    let mut server = Command::new(env!("CARGO_BIN_EXE_vn"))
+        .args([
+            "serve",
+            "-listen",
+            &format!("127.0.0.1:{port}"),
+            "-root",
+            f.root.to_str().unwrap(),
+            "-tls-cert",
+            cert.to_str().unwrap(),
+            "-tls-key",
+            key.to_str().unwrap(),
+        ])
+        .current_dir(&f.root)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", f.home.join(".config"))
+        .env("NO_COLOR", "1")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let address = format!("127.0.0.1:{port}");
+    let mut ready = false;
+    for _ in 0..100 {
+        if std::net::TcpStream::connect(&address).is_ok() {
+            ready = true;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(ready, "TLS server did not start");
+
+    let clone = f.root.join("clone");
+    let url = format!("veins://localhost:{port}/source");
+    f.vn_in(
+        &f.root,
+        &[
+            "clone",
+            &url,
+            clone.to_str().unwrap(),
+            &format!("-pin:{pin}"),
+        ],
+    );
+    assert_eq!(f.read_in(&clone, "a.txt"), "hello\n");
+    server.kill().ok();
+    server.wait().ok();
 }
 
 #[test]

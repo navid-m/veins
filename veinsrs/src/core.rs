@@ -551,6 +551,24 @@ pub fn stdin_is_terminal() -> bool {
     unsafe { libc::isatty(libc::STDIN_FILENO) == 1 }
 }
 
+pub fn colors_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        if env::var_os("NO_COLOR").is_some() {
+            return false;
+        }
+        let forced =
+            env::var_os("FORCE_COLOR").is_some_and(|value| !value.is_empty() && value != "0");
+        if forced {
+            return true;
+        }
+        if !stdout_is_terminal() {
+            return false;
+        }
+        !env::var("TERM").is_ok_and(|term| term == "dumb")
+    })
+}
+
 pub fn stdout_is_terminal() -> bool {
     unsafe { libc::isatty(libc::STDOUT_FILENO) == 1 }
 }
@@ -908,4 +926,229 @@ pub fn ignore_path_ignored(root: &Path, path: &str) -> bool {
         }
     }
     ignore_ignored(&rules, path, false)
+}
+
+const PROGRESS_WIDTH: usize = 24;
+
+fn progress_enabled() -> bool {
+    for name in ["NO_PROGRESS", "VN_NO_PROGRESS"] {
+        if env::var_os(name).is_some_and(|value| !value.is_empty() && value != "0") {
+            return false;
+        }
+    }
+    if env::var_os("VN_PROGRESS").is_some_and(|value| !value.is_empty() && value != "0") {
+        return true;
+    }
+    if env::var("TERM").is_ok_and(|term| term == "dumb") {
+        return false;
+    }
+    stderr_is_terminal()
+}
+
+fn styled_info_prefix(color: bool) -> &'static str {
+    if color {
+        "\r\x1b[2K\x1b[1m\x1b[36minfo\x1b[0m: "
+    } else {
+        "\r\x1b[2Kinfo: "
+    }
+}
+
+struct ProgressState {
+    total: usize,
+    done: usize,
+    last_done: usize,
+    last_total: usize,
+    last_draw: Option<std::time::Instant>,
+    drawn: bool,
+    finished: bool,
+}
+
+pub struct Progress {
+    label: String,
+    enabled: bool,
+    state: std::sync::Mutex<ProgressState>,
+}
+
+impl Progress {
+    pub fn new(label: impl Into<String>, total: usize) -> Self {
+        Self {
+            label: label.into(),
+            enabled: progress_enabled(),
+            state: std::sync::Mutex::new(ProgressState {
+                total,
+                done: 0,
+                last_done: usize::MAX,
+                last_total: usize::MAX,
+                last_draw: None,
+                drawn: false,
+                finished: false,
+            }),
+        }
+    }
+
+    pub fn set_total(&self, total: usize) {
+        if let Ok(mut state) = self.state.lock() {
+            state.total = total;
+            self.refresh(&mut state, true);
+        }
+    }
+
+    pub fn update(&self, done: usize, force: bool) {
+        if let Ok(mut state) = self.state.lock() {
+            state.done = done;
+            self.refresh(&mut state, force);
+        }
+    }
+
+    pub fn advance(&self, amount: usize) {
+        if let Ok(mut state) = self.state.lock() {
+            state.done = state.done.saturating_add(amount);
+            self.refresh(&mut state, false);
+        }
+    }
+
+    pub fn finish(&self) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        if !self.enabled || state.finished {
+            return;
+        }
+        state.finished = true;
+        if state.total > 0 {
+            if state.done < state.total {
+                state.done = state.total;
+            }
+            if !state.drawn || state.last_done != state.done || state.last_total != state.total {
+                self.draw(&mut state);
+            }
+            eprintln!();
+        } else if state.drawn {
+            eprint!("\r\x1b[2K");
+            let _ = std::io::stderr().flush();
+        }
+        state.drawn = false;
+    }
+
+    pub fn clear(&self) {
+        let Ok(mut state) = self.state.lock() else {
+            return;
+        };
+        if self.enabled && state.drawn {
+            eprint!("\r\x1b[2K");
+            let _ = std::io::stderr().flush();
+        }
+        state.drawn = false;
+        state.finished = true;
+    }
+
+    fn refresh(&self, state: &mut ProgressState, force: bool) {
+        if !self.enabled || state.finished {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let complete = state.total > 0 && state.done >= state.total;
+        if !force
+            && !complete
+            && state
+                .last_draw
+                .is_some_and(|last| now.duration_since(last) < std::time::Duration::from_millis(66))
+        {
+            return;
+        }
+        state.last_draw = Some(now);
+        self.draw(state);
+        state.drawn = true;
+    }
+
+    fn draw(&self, state: &mut ProgressState) {
+        let color = colors_enabled();
+        let mut line = String::with_capacity(128);
+        line.push_str(styled_info_prefix(color));
+        line.push_str(&self.label);
+        line.push_str("  ");
+        if state.total > 0 {
+            let filled = std::cmp::min(
+                PROGRESS_WIDTH,
+                ((state.done as u128 * PROGRESS_WIDTH as u128) / state.total as u128) as usize,
+            );
+            line.push('[');
+            if filled >= PROGRESS_WIDTH {
+                if color {
+                    line.push_str("\x1b[32m");
+                }
+                for _ in 0..PROGRESS_WIDTH {
+                    line.push('=');
+                }
+            } else {
+                let head = if filled == 0 { 1 } else { filled };
+                if color {
+                    line.push_str("\x1b[32m");
+                }
+                for _ in 0..head.saturating_sub(1) {
+                    line.push('=');
+                }
+                line.push('>');
+                if color {
+                    line.push_str("\x1b[0m");
+                }
+                for _ in head..PROGRESS_WIDTH {
+                    line.push(' ');
+                }
+            }
+            if color {
+                line.push_str("\x1b[0m");
+            }
+            line.push(']');
+            if color {
+                line.push_str(" \x1b[36m");
+            } else {
+                line.push(' ');
+            }
+            line.push_str(&(state.done * 100 / state.total).min(100).to_string());
+            line.push('%');
+            if color {
+                line.push_str("\x1b[0m\x1b[2m");
+            }
+            line.push(' ');
+            line.push_str(&state.done.to_string());
+            line.push('/');
+            line.push_str(&state.total.to_string());
+            if color {
+                line.push_str("\x1b[0m");
+            }
+        } else {
+            const FRAMES: [char; 4] = ['|', '/', '-', '\\'];
+            let frame = FRAMES[state.done % 4];
+            if color {
+                line.push_str("\x1b[36m");
+                line.push(frame);
+                line.push_str("\x1b[0m\x1b[2m");
+            } else {
+                line.push(frame);
+            }
+            line.push(' ');
+            line.push_str(&state.done.to_string());
+            if color {
+                line.push_str("\x1b[0m");
+            }
+        }
+        eprint!("{line}");
+        let _ = std::io::stderr().flush();
+        state.last_done = state.done;
+        state.last_total = state.total;
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        let Ok(state) = self.state.lock() else {
+            return;
+        };
+        if !self.enabled || !state.drawn || state.finished {
+            return;
+        }
+        eprint!("\r\x1b[2K");
+        let _ = std::io::stderr().flush();
+    }
 }

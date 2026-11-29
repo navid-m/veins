@@ -357,7 +357,7 @@ fn clone(arguments: &[String]) -> Result<u8> {
     }
     core::repo_config_set(&root, "remote.default", "o");
     let repo_name = messages::url_repo_name(&url);
-    let mut client = Client::connect(&url, &key_name, &repo_name)?;
+    let mut client = Client::connect(&url, &key_name, &repo_name, &pin)?;
     let refs = client.list_refs()?;
     let wants: Vec<Id> = refs.iter().map(|reference| reference.target).collect();
     if wants.is_empty() {
@@ -388,12 +388,14 @@ fn clone(arguments: &[String]) -> Result<u8> {
 fn fetch(arguments: &[String]) -> Result<u8> {
     let mut remote_name = String::new();
     let mut explicit_key = String::new();
+    let mut explicit_pin = String::new();
     let mut path = ".".to_string();
     let mut have_remote = false;
     for argument in arguments {
         if let Some(value) = argument.strip_prefix("-key:") {
             explicit_key = value.to_string();
-        } else if argument.starts_with("-pin:") {
+        } else if let Some(value) = argument.strip_prefix("-pin:") {
+            explicit_pin = value.to_string();
         } else if core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else if !have_remote {
@@ -415,7 +417,12 @@ fn fetch(arguments: &[String]) -> Result<u8> {
         remote_key_name(&root, &remote_name)
     };
     let repo_name = messages::url_repo_name(&url);
-    let mut client = Client::connect(&url, &key, &repo_name)?;
+    let pin = if !explicit_pin.is_empty() {
+        explicit_pin
+    } else {
+        core::repo_config_value(&root, &remote_key(&remote_name, "tls-pin")).unwrap_or_default()
+    };
+    let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
     let refs = client.list_refs()?;
     let haves = ops::read_heads(&root)?;
     let wants: Vec<Id> = refs.iter().map(|reference| reference.target).collect();
@@ -449,7 +456,11 @@ fn pull(arguments: &[String]) -> Result<u8> {
             path = argument.clone();
         }
     }
-    let mut forward = Vec::new();
+    let mut forward: Vec<String> = arguments
+        .iter()
+        .filter(|argument| argument.starts_with("-key:") || argument.starts_with("-pin:"))
+        .cloned()
+        .collect();
     if have_remote {
         forward.push(remote_name.clone());
     }
@@ -541,6 +552,7 @@ fn collect_objects(
     commits: &[Id],
     output: &mut Vec<Id>,
     seen: &mut HashSet<Id>,
+    progress: Option<&crate::core::Progress>,
 ) -> Result<()> {
     fn walk_tree(
         store: &mut Store,
@@ -608,6 +620,9 @@ fn collect_objects(
             continue;
         };
         walk_tree(store, commit.root_tree, output, seen)?;
+        if let Some(progress) = progress {
+            progress.advance(1);
+        }
     }
     Ok(())
 }
@@ -615,11 +630,15 @@ fn collect_objects(
 fn push(arguments: &[String]) -> Result<u8> {
     let mut remote_name = String::new();
     let mut bookmark = String::new();
+    let mut explicit_key = String::new();
+    let mut explicit_pin = String::new();
     let mut path = ".".to_string();
     let mut have_remote = false;
     for argument in arguments {
-        if argument.starts_with("-key:") || argument.starts_with("-pin:") {
-            continue;
+        if let Some(value) = argument.strip_prefix("-key:") {
+            explicit_key = value.to_string();
+        } else if let Some(value) = argument.strip_prefix("-pin:") {
+            explicit_pin = value.to_string();
         } else if core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else if !have_remote {
@@ -654,9 +673,18 @@ fn push(arguments: &[String]) -> Result<u8> {
                 .flatten()
         })
         .ok_or_else(|| Error::new(format!("no such bookmark: {bookmark}")))?;
-    let key = remote_key_name(&root, &remote_name);
+    let key = if !explicit_key.is_empty() {
+        explicit_key
+    } else {
+        remote_key_name(&root, &remote_name)
+    };
     let repo_name = messages::url_repo_name(&url);
-    let mut client = Client::connect(&url, &key, &repo_name)?;
+    let pin = if !explicit_pin.is_empty() {
+        explicit_pin
+    } else {
+        core::repo_config_value(&root, &remote_key(&remote_name, "tls-pin")).unwrap_or_default()
+    };
+    let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
     let remote_refs = client.list_refs()?;
     let mut commits = vec![bookmark_target];
     let mut updates = Vec::new();
@@ -684,8 +712,18 @@ fn push(arguments: &[String]) -> Result<u8> {
     }
     let mut objects = Vec::new();
     let mut seen = HashSet::new();
-    collect_objects(&mut store, &commits, &mut objects, &mut seen)?;
-    client.push_objects(&root, &objects)?;
+    let collecting = crate::core::Progress::new("collecting objects", commits.len());
+    collect_objects(
+        &mut store,
+        &commits,
+        &mut objects,
+        &mut seen,
+        Some(&collecting),
+    )?;
+    collecting.finish();
+    let pushing = crate::core::Progress::new("pushing objects", objects.len());
+    client.push_objects(&root, &objects, Some(&pushing))?;
+    pushing.finish();
     client.update_refs(&updates)?;
     output::info_prefix();
     println!("pushed {bookmark}");
@@ -719,24 +757,81 @@ fn gg(arguments: &[String]) -> Result<u8> {
 fn serve(arguments: &[String]) -> Result<u8> {
     let mut repo = ".".to_string();
     let mut stdio = false;
+    let mut listen = String::new();
+    let mut root = ".".to_string();
+    let mut cert = String::new();
+    let mut key = String::new();
+    let mut quota = 0u64;
     let mut index = 0;
     while index < arguments.len() {
         let argument = &arguments[index];
         if argument == "-stdio" {
             stdio = true;
+            if index + 1 < arguments.len() && !core::is_flag(&arguments[index + 1]) {
+                index += 1;
+                repo = arguments[index].clone();
+            }
+        } else if argument == "-listen" {
+            index += 1;
+            if index >= arguments.len() {
+                return Err(Error::new("-listen requires an address"));
+            }
+            listen = arguments[index].clone();
+        } else if argument == "-root" {
+            index += 1;
+            if index >= arguments.len() {
+                return Err(Error::new("-root requires a directory"));
+            }
+            root = arguments[index].clone();
+        } else if argument == "-tls-cert" {
+            index += 1;
+            if index >= arguments.len() {
+                return Err(Error::new("-tls-cert requires a path"));
+            }
+            cert = arguments[index].clone();
+        } else if argument == "-tls-key" {
+            index += 1;
+            if index >= arguments.len() {
+                return Err(Error::new("-tls-key requires a path"));
+            }
+            key = arguments[index].clone();
+        } else if argument == "-quota" {
+            index += 1;
+            if index >= arguments.len() {
+                return Err(Error::new("-quota requires a byte count"));
+            }
+            quota = arguments[index]
+                .parse()
+                .map_err(|_| Error::new("-quota requires a byte count"))?;
         } else if let Some(value) = argument.strip_prefix("-quota:") {
-            let _ = value;
-        } else if !core::is_flag(argument) {
+            quota = value
+                .parse()
+                .map_err(|_| Error::new("-quota requires a byte count"))?;
+        } else if core::is_flag(argument) {
+            return Err(Error::new(format!("unknown serve option: {argument}")));
+        } else {
             repo = argument.clone();
         }
         index += 1;
     }
-    if !stdio {
-        return Err(Error::new("serve requires -stdio"));
+    if stdio {
+        let root =
+            layout::discover(Path::new(&repo)).map_err(|_| Error::new("not a veins repository"))?;
+        crate::server::serve_stdio(&root, quota)?;
+        return Ok(0);
     }
-    let root =
-        layout::discover(Path::new(&repo)).map_err(|_| Error::new("not a veins repository"))?;
-    crate::server::serve_stdio(&root, 0)?;
+    if listen.is_empty() {
+        return Err(Error::new("serve requires -stdio or -listen"));
+    }
+    if cert.is_empty() || key.is_empty() {
+        return Err(Error::new("TLS requires -tls-cert and -tls-key"));
+    }
+    let root = std::fs::canonicalize(&root)
+        .map_err(|_| Error::new("cannot open the server root directory"))?;
+    if !root.is_dir() {
+        return Err(Error::new("the server root is not a directory"));
+    }
+    crate::server::serve_listen(&listen, &root, &cert, &key, quota)?;
     Ok(0)
 }
 
@@ -944,7 +1039,8 @@ fn whoami(arguments: &[String]) -> Result<u8> {
     let url = remote_url(&root, &remote).ok_or_else(|| Error::new("unknown remote"))?;
     let key = remote_key_name(&root, &remote);
     let repo_name = messages::url_repo_name(&url);
-    let mut client = Client::connect(&url, &key, &repo_name)?;
+    let pin = core::repo_config_value(&root, &remote_key(&remote, "tls-pin")).unwrap_or_default();
+    let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
     let (role, _) = client.whoami()?;
     println!("role: {}", messages::role_name(role));
     Ok(0)

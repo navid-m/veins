@@ -1,10 +1,43 @@
 use std::io::{Read, Write};
+use std::sync::{Arc, Mutex};
 
 use crate::error::{Error, Result};
 use crate::object::MAX_OBJECT_BODY;
 use crate::object::id::Id;
 
 pub const MAX_FRAME: usize = 16 * 1024 * 1024;
+
+pub trait Duplex: Read + Write + Send {}
+impl<T: Read + Write + Send> Duplex for T {}
+
+struct SharedReader(Arc<Mutex<Box<dyn Duplex>>>);
+
+impl Read for SharedReader {
+    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("stream lock poisoned"))?
+            .read(buffer)
+    }
+}
+
+struct SharedWriter(Arc<Mutex<Box<dyn Duplex>>>);
+
+impl Write for SharedWriter {
+    fn write(&mut self, buffer: &[u8]) -> std::io::Result<usize> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("stream lock poisoned"))?
+            .write(buffer)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0
+            .lock()
+            .map_err(|_| std::io::Error::other("stream lock poisoned"))?
+            .flush()
+    }
+}
 
 pub mod kind {
     pub const HELLO: u8 = 1;
@@ -56,6 +89,7 @@ pub struct Stream {
     reader: Box<dyn Read + Send>,
     writer: Box<dyn Write + Send>,
     child: Option<std::process::Child>,
+    binding: Vec<u8>,
 }
 
 impl Stream {
@@ -64,12 +98,17 @@ impl Stream {
             reader: Box::new(std::io::stdin()),
             writer: Box::new(std::io::stdout()),
             child: None,
+            binding: Vec::new(),
         }
     }
 
     pub fn spawn(arguments: &[String]) -> Result<Self> {
         let executable = std::env::current_exe().map_err(Error::from)?;
-        let mut child = std::process::Command::new(executable)
+        Self::spawn_program(&executable.to_string_lossy(), arguments)
+    }
+
+    pub fn spawn_program(program: &str, arguments: &[String]) -> Result<Self> {
+        let mut child = std::process::Command::new(program)
             .args(arguments)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
@@ -88,7 +127,22 @@ impl Stream {
             reader: Box::new(stdout),
             writer: Box::new(stdin),
             child: Some(child),
+            binding: Vec::new(),
         })
+    }
+
+    pub fn from_duplex(stream: Box<dyn Duplex>, binding: Vec<u8>) -> Self {
+        let shared = Arc::new(Mutex::new(stream));
+        Self {
+            reader: Box::new(SharedReader(shared.clone())),
+            writer: Box::new(SharedWriter(shared)),
+            child: None,
+            binding,
+        }
+    }
+
+    pub fn binding(&self) -> &[u8] {
+        &self.binding
     }
 
     fn read_exact(&mut self, buffer: &mut [u8]) -> bool {

@@ -1,9 +1,7 @@
-use std::io::IsTerminal;
-
 use crate::core;
 
 pub fn enabled() -> bool {
-    std::env::var_os("NO_COLOR").is_none() && std::io::stdout().is_terminal()
+    core::colors_enabled()
 }
 
 fn style(text: &str, code: &str) -> String {
@@ -14,12 +12,28 @@ fn style(text: &str, code: &str) -> String {
     }
 }
 
+pub fn print_styled(code: &str, text: &str) {
+    if enabled() {
+        print!("\x1b[{code}m{text}\x1b[0m");
+    } else {
+        print!("{text}");
+    }
+}
+
 pub fn error_prefix() {
-    print!("{}: ", style("error", "1;31"));
+    if enabled() {
+        print!("\x1b[1m\x1b[31merror\x1b[0m: ");
+    } else {
+        print!("error: ");
+    }
 }
 
 pub fn warning_prefix() {
-    print!("{}: ", style("warning", "1;33"));
+    if enabled() {
+        print!("\x1b[1m\x1b[33mwarning\x1b[0m: ");
+    } else {
+        print!("warning: ");
+    }
 }
 
 pub fn info_prefix() {
@@ -43,7 +57,11 @@ pub fn dim(text: &str) -> String {
 }
 
 pub fn bold_cyan(text: &str) -> String {
-    style(text, "1;36")
+    if enabled() {
+        format!("\x1b[1m\x1b[96m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
 }
 
 pub fn print_cell(text: &str, width: usize) {
@@ -54,14 +72,7 @@ pub fn print_cell(text: &str, width: usize) {
 }
 
 pub fn open_repo() -> Option<std::path::PathBuf> {
-    match crate::store::layout::discover(std::path::Path::new(".")) {
-        Ok(root) => Some(root),
-        Err(_) => {
-            error_prefix();
-            println!("not a veins repository");
-            None
-        }
-    }
+    crate::store::layout::discover(std::path::Path::new(".")).ok()
 }
 
 pub fn status_path(path: &[u8], cwd_rel: &str) -> String {

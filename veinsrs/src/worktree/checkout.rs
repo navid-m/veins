@@ -421,6 +421,16 @@ pub fn materialize(
     old_root: Option<Id>,
     new_root: Id,
 ) -> Result<()> {
+    materialize_with_progress(root, store, old_root, new_root, None)
+}
+
+pub fn materialize_with_progress(
+    root: &Path,
+    store: &mut Store,
+    old_root: Option<Id>,
+    new_root: Id,
+    progress: Option<&core::Progress>,
+) -> Result<()> {
     if old_root == Some(new_root) {
         return Ok(());
     }
@@ -484,14 +494,42 @@ pub fn materialize(
     ensure_safe_dirs(root, b"")?;
 
     store.preload()?;
-    files
-        .par_iter()
-        .try_for_each(|entry| write_entry(store, root, entry, &attributes))?;
+    if let Some(progress) = progress
+        && (!files.is_empty() || !conflicts.is_empty())
+    {
+        progress.set_total(files.len() + conflicts.len());
+    }
+    let written = files.par_iter().try_for_each(|entry| {
+        write_entry(store, root, entry, &attributes)?;
+        if let Some(progress) = progress {
+            progress.advance(1);
+        }
+        Ok(())
+    });
+    if let Err(error) = written {
+        if let Some(progress) = progress {
+            progress.clear();
+        }
+        return Err(error);
+    }
     for conflict in &conflicts {
-        materialize_conflict(store, root, &conflict.path, conflict.target, &attributes)?;
+        if let Err(error) =
+            materialize_conflict(store, root, &conflict.path, conflict.target, &attributes)
+        {
+            if let Some(progress) = progress {
+                progress.clear();
+            }
+            return Err(error);
+        }
+        if let Some(progress) = progress {
+            progress.advance(1);
+        }
     }
 
     save_checkout_cache(root, &new_entries)?;
+    if let Some(progress) = progress {
+        progress.finish();
+    }
     println!("info: checked out {} files", files.len());
     Ok(())
 }

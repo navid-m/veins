@@ -1,4 +1,5 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::crypto;
 use crate::error::Result;
@@ -17,15 +18,22 @@ use crate::store::reader::Store;
 use crate::store::writer::Writer;
 
 const MAX_CHUNKS: usize = 4096;
+const MAX_PUSH_RECORDS: usize = 100_000;
+const QUOTA_RESERVE: u64 = 1 << 20;
+const DRAIN_BYTES: usize = 64 << 20;
 
 struct Session {
     stream: Stream,
     repo: PathBuf,
+    repo_present: bool,
+    root: PathBuf,
+    quota_bytes: u64,
     store: Store,
     access: crypto::Access,
     hello_repo: String,
     client_nonce: Vec<u8>,
     server_nonce: Vec<u8>,
+    binding: Vec<u8>,
     version: u16,
     authed: bool,
     role: u8,
@@ -198,6 +206,37 @@ fn send_object(
     Ok(())
 }
 
+fn safe_repo_name(name: &str) -> bool {
+    if name.is_empty() || name.len() > 4096 {
+        return false;
+    }
+    if name.starts_with('/') || name.contains('\0') || name.contains('\\') {
+        return false;
+    }
+    name.split('/').all(|part| part != "..")
+}
+
+fn dir_usage(path: &Path, depth: usize) -> u64 {
+    if depth > 64 {
+        return 0;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata.is_file() {
+            total = total.saturating_add(metadata.len());
+        } else if metadata.is_dir() {
+            total = total.saturating_add(dir_usage(&entry.path(), depth + 1));
+        }
+    }
+    total
+}
+
 fn handle_hello(session: &mut Session, frame: &wire::Frame) -> bool {
     let Some(hello) = messages::decode_hello(&frame.payload) else {
         session
@@ -217,7 +256,34 @@ fn handle_hello(session: &mut Session, frame: &wire::Frame) -> bool {
     }
     session.hello_repo = hello.repo;
     session.client_nonce = hello.client_nonce;
-    if !session.repo.join(".veins").join("format").is_file() {
+    if !session.repo_present {
+        if !safe_repo_name(&session.hello_repo) {
+            session.stream.write_error(
+                frame.request_id,
+                wire::error_code::NOT_FOUND,
+                "repository not found",
+            );
+            return false;
+        }
+        let candidate = session
+            .root
+            .join(crate::core::path_from_bytes(session.hello_repo.as_bytes()));
+        match crate::store::layout::discover(&candidate) {
+            Ok(found) => {
+                session.repo = found;
+                session.repo_present = true;
+            }
+            Err(_) => {
+                session.stream.write_error(
+                    frame.request_id,
+                    wire::error_code::NOT_FOUND,
+                    "repository not found",
+                );
+                return false;
+            }
+        }
+    }
+    if !session.repo_present || !session.repo.join(".veins").join("format").is_file() {
         session.stream.write_error(
             frame.request_id,
             wire::error_code::NOT_FOUND,
@@ -291,7 +357,7 @@ fn handle_auth(session: &mut Session, frame: &wire::Frame) -> bool {
         &session.hello_repo,
         &session.server_nonce,
         &session.client_nonce,
-        &[],
+        &session.binding,
     );
     let valid = role != 255
         && public_key.is_some_and(|key| crypto::ed25519_verify(&key, &message, &auth.signature));
@@ -491,12 +557,44 @@ fn handle_have_query(session: &mut Session, frame: &wire::Frame) -> Result<bool>
     ))
 }
 
+fn drain_push(session: &mut Session) -> bool {
+    let mut total = 0usize;
+    loop {
+        let Some(frame) = session.stream.read_frame() else {
+            return false;
+        };
+        if frame.kind == wire::kind::END {
+            return true;
+        }
+        total = total.saturating_add(frame.payload.len());
+        if total > DRAIN_BYTES {
+            return false;
+        }
+    }
+}
+
 fn handle_put_records(session: &mut Session, frame: &wire::Frame) -> Result<bool> {
     if deny(session, frame.request_id, true) {
         return Ok(true);
     }
+    let mut limit = 0u64;
+    if session.quota_bytes > 0 {
+        let used = dir_usage(&session.repo, 0);
+        if used.saturating_add(QUOTA_RESERVE) >= session.quota_bytes {
+            drain_push(session);
+            session.stream.write_error(
+                frame.request_id,
+                wire::error_code::QUOTA,
+                "storage quota exceeded",
+            );
+            return Ok(true);
+        }
+        limit = session.quota_bytes - used - QUOTA_RESERVE;
+    }
     let mut writer = Writer::default();
+    writer.set_limit(limit);
     let mut hasher = blake3::Hasher::new();
+    let mut records = 0usize;
     loop {
         let Some(incoming) = session.stream.read_frame() else {
             return Ok(false);
@@ -508,20 +606,37 @@ fn handle_put_records(session: &mut Session, frame: &wire::Frame) -> Result<bool
                     wire::error_code::HASH_MISMATCH,
                     "transfer checksum mismatch",
                 );
+                return Ok(true);
             }
             break;
         }
         if incoming.kind != wire::kind::RECORDS {
-            return Ok(false);
+            drain_push(session);
+            session
+                .stream
+                .write_error(frame.request_id, wire::error_code::BAD_FRAME, "bad record");
+            return Ok(true);
+        }
+        records += 1;
+        if records > MAX_PUSH_RECORDS {
+            drain_push(session);
+            session.stream.write_error(
+                frame.request_id,
+                wire::error_code::TOO_LARGE,
+                "too many objects in one push",
+            );
+            return Ok(true);
         }
         hasher.update(&incoming.payload);
         let Some(record) = wire::parse_record(&incoming.payload) else {
+            drain_push(session);
             session
                 .stream
                 .write_error(frame.request_id, wire::error_code::BAD_FRAME, "bad record");
             return Ok(true);
         };
         if object_id(record.kind, &record.body) != record.id {
+            drain_push(session);
             session.stream.write_error(
                 frame.request_id,
                 wire::error_code::HASH_MISMATCH,
@@ -530,12 +645,30 @@ fn handle_put_records(session: &mut Session, frame: &wire::Frame) -> Result<bool
             return Ok(true);
         }
         writer.add_known(record.kind, record.id, record.body);
+        if writer.quota_hit() {
+            drain_push(session);
+            session.stream.write_error(
+                frame.request_id,
+                wire::error_code::QUOTA,
+                "storage quota exceeded",
+            );
+            return Ok(true);
+        }
     }
-    if writer.finish(&session.repo) != 0 {
+    let status = writer.finish(&session.repo);
+    if status != 0 {
         session.stream.write_error(
             frame.request_id,
-            wire::error_code::INTERNAL,
-            "pack write failed",
+            if status == 2 {
+                wire::error_code::QUOTA
+            } else {
+                wire::error_code::INTERNAL
+            },
+            if status == 2 {
+                "storage quota exceeded"
+            } else {
+                "pack write failed"
+            },
         );
         return Ok(true);
     }
@@ -707,15 +840,34 @@ fn dispatch(session: &mut Session, frame: &wire::Frame) -> Result<bool> {
     }
 }
 
-pub fn serve_stdio(repo: &Path, _quota: u64) -> Result<()> {
+fn run_session(
+    stream: Stream,
+    fixed: Option<PathBuf>,
+    root: Option<PathBuf>,
+    binding: Vec<u8>,
+    quota: u64,
+) -> Result<()> {
+    let repo_present = fixed.is_some();
+    let repo = fixed.clone().unwrap_or_default();
+    let base = root.clone().unwrap_or_default();
+    let open_path = if repo_present { repo.clone() } else { base };
+    let access = if repo_present {
+        crypto::load_access(&repo)
+    } else {
+        crypto::empty_access()
+    };
     let mut session = Session {
-        stream: Stream::stdio(),
-        repo: repo.to_path_buf(),
-        store: Store::open(repo)?,
-        access: crypto::empty_access(),
+        stream,
+        repo,
+        repo_present,
+        root: root.unwrap_or_default(),
+        quota_bytes: quota,
+        store: Store::open(&open_path)?,
+        access,
         hello_repo: String::new(),
         client_nonce: Vec::new(),
         server_nonce: Vec::new(),
+        binding,
         version: messages::PROTOCOL_VERSION,
         authed: false,
         role: 0,
@@ -731,6 +883,45 @@ pub fn serve_stdio(repo: &Path, _quota: u64) -> Result<()> {
             Ok(true) => {}
             Ok(false) | Err(_) => break,
         }
+    }
+    Ok(())
+}
+
+pub fn serve_stdio(repo: &Path, quota: u64) -> Result<()> {
+    run_session(
+        Stream::stdio(),
+        Some(repo.to_path_buf()),
+        None,
+        Vec::new(),
+        quota,
+    )
+}
+
+pub fn serve_listen(
+    address: &str,
+    root: &Path,
+    cert_path: &str,
+    key_path: &str,
+    quota: u64,
+) -> Result<()> {
+    let config = super::protocol::tls::server_context(cert_path, key_path)?;
+    let listener = std::net::TcpListener::bind(address)
+        .map_err(|_| crate::error::Error::new(format!("cannot listen on {address}")))?;
+    crate::cli::output::info_prefix();
+    println!("listening on {address}");
+    for incoming in listener.incoming() {
+        let Ok(socket) = incoming else {
+            break;
+        };
+        let config = Arc::clone(&config);
+        let root = root.to_path_buf();
+        std::thread::spawn(move || {
+            let Ok(stream) = super::protocol::tls::accept(socket, config) else {
+                return;
+            };
+            let binding = stream.binding().to_vec();
+            let _ = run_session(stream, None, Some(root), binding, quota);
+        });
     }
     Ok(())
 }
