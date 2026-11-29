@@ -57,7 +57,9 @@ fn dispatch(arguments: &[String]) -> Result<u8> {
         "repack" | "gc" => info::repack(rest),
         "inf" => info::inf(rest),
         "about" => {
-            println!("navid m or whatever");
+            println!("By Navid Momtahen (C) - 2026");
+            println!("https://veins.pages.dev");
+            println!("https://veinsforge.top/navid/veins");
             Ok(0)
         }
         "self-test" => commands::selftest::run(),
