@@ -17,6 +17,15 @@ pub fn load_commit(store: &mut Store, id: Id) -> Result<Option<Commit>> {
     Ok(Some(commit::decode(&body)?))
 }
 
+/// Load a commit without re-hashing its body. Callers that forward the object
+/// to a peer which validates it (push/fetch) can use this.
+pub fn load_commit_unchecked(store: &mut Store, id: Id) -> Result<Option<Commit>> {
+    let Some(body) = store.body_unchecked(id, TYPE_COMMIT)? else {
+        return Ok(None);
+    };
+    Ok(Some(commit::decode(&body)?))
+}
+
 pub fn has_changes(store: &mut Store, commit: &Commit) -> Result<bool> {
     if let Some(parent) = commit.parents.first() {
         let Some(parent) = load_commit(store, *parent)? else {
@@ -303,12 +312,7 @@ fn append_blob(store: &Store, id: Id, output: &mut Vec<u8>, depth: usize) -> Res
     Ok(true)
 }
 
-fn append_blob_mut(
-    store: &mut Store,
-    id: Id,
-    output: &mut Vec<u8>,
-    depth: usize,
-) -> Result<bool> {
+fn append_blob_mut(store: &mut Store, id: Id, output: &mut Vec<u8>, depth: usize) -> Result<bool> {
     if depth > 64 {
         return Err(Error::new("blob nesting too deep"));
     }

@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::core;
@@ -588,7 +588,17 @@ fn engine_is_ancestor(store: &mut Store, ancestor: Id, descendant: Id) -> Result
     Ok(graph::collect_commits(store, &[descendant])?.contains(&ancestor))
 }
 
-fn collect_commits_until(store: &mut Store, start: &[Id], stop: &HashSet<Id>) -> Result<Vec<Id>> {
+struct CommitInfo {
+    id: Id,
+    root_tree: Id,
+    parents: Vec<Id>,
+}
+
+fn collect_commits_until(
+    store: &mut Store,
+    start: &[Id],
+    stop: &HashSet<Id>,
+) -> Result<Vec<CommitInfo>> {
     let mut output = Vec::new();
     let mut stack = Vec::new();
     let mut seen = HashSet::new();
@@ -598,15 +608,19 @@ fn collect_commits_until(store: &mut Store, start: &[Id], stop: &HashSet<Id>) ->
         }
     }
     while let Some(id) = stack.pop() {
-        output.push(id);
-        let Some(commit) = graph::load_commit(store, id)? else {
+        let Some(commit) = graph::load_commit_unchecked(store, id)? else {
             continue;
         };
-        for parent in commit.parents {
-            if !stop.contains(&parent) && seen.insert(parent) {
-                stack.push(parent);
+        for parent in &commit.parents {
+            if !stop.contains(parent) && seen.insert(*parent) {
+                stack.push(*parent);
             }
         }
+        output.push(CommitInfo {
+            id,
+            root_tree: commit.root_tree,
+            parents: commit.parents,
+        });
     }
     Ok(output)
 }
@@ -634,7 +648,7 @@ impl ObjectWalk {
             return Ok(());
         }
         self.add_object(id);
-        let Some(body) = store.body(id, TYPE_BLOB)? else {
+        let Some(body) = store.body_unchecked(id, TYPE_BLOB)? else {
             return Ok(());
         };
         let Ok(blob) = blob::decode(&body) else {
@@ -664,7 +678,7 @@ impl ObjectWalk {
             return Ok(());
         }
         self.add_object(id);
-        let Some(body) = store.body(id, crate::object::TYPE_CONFLICT)? else {
+        let Some(body) = store.body_unchecked(id, crate::object::TYPE_CONFLICT)? else {
             return Ok(());
         };
         let Ok(conflict) = crate::object::conflict::decode(&body) else {
@@ -705,7 +719,7 @@ impl ObjectWalk {
             return Ok(());
         }
         self.add_object(id);
-        let Some(body) = store.body(id, TYPE_TREE)? else {
+        let Some(body) = store.body_unchecked(id, TYPE_TREE)? else {
             return Ok(());
         };
         let Ok(tree) = tree::decode(&body) else {
@@ -725,14 +739,14 @@ impl ObjectWalk {
             return Ok(());
         }
         self.add_object(id);
-        let Some(body) = store.body(id, TYPE_TREE)? else {
+        let Some(body) = store.body_unchecked(id, TYPE_TREE)? else {
             return Ok(());
         };
         let Ok(tree) = tree::decode(&body) else {
             return Ok(());
         };
         let old_tree = match old {
-            Some(old) => match store.body(old, TYPE_TREE)? {
+            Some(old) => match store.body_unchecked(old, TYPE_TREE)? {
                 Some(body) => tree::decode(&body).ok(),
                 None => None,
             },
@@ -783,30 +797,36 @@ fn chunks_for_commits(store: &mut Store, commits: &[Id]) -> Result<Vec<Id>> {
 
 fn objects_for_commit_deltas(
     store: &mut Store,
-    commits: &[Id],
+    commits: &[CommitInfo],
     progress: Option<&crate::core::Progress>,
 ) -> Result<Vec<Id>> {
+    let trees: HashMap<Id, Id> = commits
+        .iter()
+        .map(|commit| (commit.id, commit.root_tree))
+        .collect();
     let mut walk = ObjectWalk::default();
-    for id in commits {
-        walk.add_object(*id);
-        if let Some(commit) = graph::load_commit(store, *id)? {
-            let mut old_tree = None;
-            let mut tree_covered = false;
-            for parent_id in &commit.parents {
-                let Some(parent) = graph::load_commit(store, *parent_id)? else {
-                    continue;
-                };
-                if parent.root_tree == commit.root_tree {
-                    tree_covered = true;
-                    break;
-                }
-                if old_tree.is_none() {
-                    old_tree = Some(parent.root_tree);
-                }
+    for commit in commits {
+        walk.add_object(commit.id);
+        let mut old_tree = None;
+        let mut tree_covered = false;
+        for parent in &commit.parents {
+            let parent_tree = match trees.get(parent) {
+                Some(tree) => Some(*tree),
+                None => graph::load_commit(store, *parent)?.map(|loaded| loaded.root_tree),
+            };
+            let Some(parent_tree) = parent_tree else {
+                continue;
+            };
+            if parent_tree == commit.root_tree {
+                tree_covered = true;
+                break;
             }
-            if !tree_covered {
-                walk.walk_tree_delta(store, commit.root_tree, old_tree)?;
+            if old_tree.is_none() {
+                old_tree = Some(parent_tree);
             }
+        }
+        if !tree_covered {
+            walk.walk_tree_delta(store, commit.root_tree, old_tree)?;
         }
         if let Some(progress) = progress {
             progress.advance(1);
@@ -829,10 +849,18 @@ fn missing_objects(client: &mut Client, objects: &[Id]) -> Result<Vec<Id>> {
     Ok(missing)
 }
 
+fn chunks_for_commit_infos(store: &mut Store, commits: &[CommitInfo]) -> Result<Vec<Id>> {
+    let mut walk = ObjectWalk::default();
+    for commit in commits {
+        walk.walk_tree(store, commit.root_tree)?;
+    }
+    Ok(walk.chunk_output)
+}
+
 fn fetch_missing_local_chunks(
     root: &Path,
     store: &mut Store,
-    commits: &[Id],
+    commits: &[CommitInfo],
     ids: &[Id],
 ) -> Result<()> {
     let mut absent = Vec::new();
@@ -844,7 +872,9 @@ fn fetch_missing_local_chunks(
     if absent.is_empty() {
         return Ok(());
     }
-    let chunks: HashSet<Id> = chunks_for_commits(store, commits)?.into_iter().collect();
+    let chunks: HashSet<Id> = chunks_for_commit_infos(store, commits)?
+        .into_iter()
+        .collect();
     let fetchable: Vec<Id> = absent
         .iter()
         .copied()
@@ -894,6 +924,11 @@ fn push(arguments: &[String]) -> Result<u8> {
     let mut have_remote = false;
     for argument in arguments {
         if let Some(value) = argument.strip_prefix("-key:") {
+            if value.starts_with("ed25519:") {
+                return Err(Error::new(
+                    "-key: expects a local key name, not a public key",
+                ));
+            }
             explicit_key = value.to_string();
         } else if let Some(value) = argument.strip_prefix("-pin:") {
             explicit_pin = value.to_string();
@@ -915,22 +950,20 @@ fn push(arguments: &[String]) -> Result<u8> {
     }
     let url = remote_url(&root, &remote_name).ok_or_else(|| Error::new("unknown remote"))?;
     let mut store = Store::open(&root)?;
-    snapshot::run_with(&root, &mut store)?;
     let view =
         ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     if bookmark.is_empty() {
-        bookmark = core::current_bookmark_name(&root).unwrap_or_else(|| "master".to_string());
+        bookmark = core::current_bookmark_name(&root)
+            .ok_or_else(|| Error::new("push requires a bookmark name (or a current bookmark)"))?;
     }
-    let bookmark_target = ops::find_bookmark(&view, bookmark.as_bytes())
-        .and_then(|index| {
-            view.bookmarks[index]
-                .targets
-                .adds
-                .first()
-                .copied()
-                .flatten()
-        })
-        .ok_or_else(|| Error::new(format!("no such bookmark: {bookmark}")))?;
+    let index = ops::find_bookmark(&view, bookmark.as_bytes())
+        .ok_or_else(|| Error::new(format!("unknown bookmark: {bookmark}")))?;
+    let targets = &view.bookmarks[index].targets;
+    if targets.adds.len() != 1 {
+        return Err(Error::new(format!("bookmark is conflicted: {bookmark}")));
+    }
+    let bookmark_target =
+        targets.adds[0].ok_or_else(|| Error::new(format!("bookmark is conflicted: {bookmark}")))?;
     let key = if !explicit_key.is_empty() {
         explicit_key
     } else {
@@ -978,6 +1011,9 @@ fn push(arguments: &[String]) -> Result<u8> {
         println!("nothing to push, everything is up to date");
         return Ok(0);
     }
+    // Build the merged pack index once; commit collection and object reads
+    // below would otherwise scan every pack for every object.
+    store.preload()?;
     let remote_commits: HashSet<Id> = remote_refs
         .iter()
         .map(|reference| reference.target)
@@ -999,15 +1035,14 @@ fn push(arguments: &[String]) -> Result<u8> {
         if !missing.is_empty() {
             fetch_missing_local_chunks(&root, &mut store, &commits, &missing)?;
             let pushing = crate::core::Progress::new("pushing objects", missing.len());
-            client.push_objects(&root, &missing, Some(&pushing))?;
+            client.push_objects(&mut store, &missing, Some(&pushing))?;
             pushing.finish();
         }
     }
     client.update_refs(&updates)?;
     output::info_prefix();
-    println!("pushed {bookmark}");
+    println!("pushed {bookmark} to {remote_name}");
     if tag_updates > 0 {
-        output::info_prefix();
         println!("pushed {tag_updates} tag(s)");
     }
     Ok(0)
@@ -1256,7 +1291,7 @@ fn access(arguments: &[String]) -> Result<u8> {
                 return Err(Error::new("cannot add access entry"));
             }
             output::info_prefix();
-            println!("added access entry");
+            println!("access granted");
             Ok(0)
         }
         "remove" | "rm" => {
@@ -1276,6 +1311,8 @@ fn access(arguments: &[String]) -> Result<u8> {
             if !crypto::remove_access(&root, &fingerprint, &name) {
                 return Err(Error::new("no matching access entry"));
             }
+            output::info_prefix();
+            println!("access removed");
             Ok(0)
         }
         "anonymous" => {
@@ -1351,12 +1388,18 @@ pub fn git(arguments: &[String]) -> Result<u8> {
         "import" => {
             let mut source = None;
             let mut remote = String::new();
+            let mut remote_name = "o".to_string();
             let mut path = ".".to_string();
             for argument in &arguments[1..] {
                 if let Some(value) = argument.strip_prefix("-source:") {
                     source = Some(value.to_string());
                 } else if let Some(value) = argument.strip_prefix("-remote:") {
                     remote = value.to_string();
+                } else if let Some(value) = argument.strip_prefix("-remote-name:") {
+                    if value.is_empty() {
+                        return Err(Error::new("-remote-name: requires a name"));
+                    }
+                    remote_name = value.to_string();
                 } else if !core::is_flag(argument) {
                     path = argument.clone();
                 }
@@ -1374,7 +1417,7 @@ pub fn git(arguments: &[String]) -> Result<u8> {
                 return Ok(1);
             }
             if !remote.is_empty() {
-                crate::git::configure_remote(&root, &remote, "o");
+                crate::git::configure_remote(&root, &remote, &remote_name);
             }
             Ok(0)
         }
@@ -1477,17 +1520,6 @@ pub fn git(arguments: &[String]) -> Result<u8> {
                             Error::new("multiple git remotes; specify one or set git.mirror")
                         })?;
                     let status = crate::git::mirror_push(&root, &remote, &options);
-                    if status == 0
-                        && !dry_run
-                        && let Some(view) = crate::store::ops::current_view(
-                            &root,
-                            &mut crate::store::Store::open(&root)?,
-                        )
-                        .ok()
-                        .flatten()
-                    {
-                        println!("info: mirrored {} bookmark(s)", view.bookmarks.len());
-                    }
                     Ok(status as u8)
                 }
                 "pt" | "tag" => {

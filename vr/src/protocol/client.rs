@@ -255,7 +255,7 @@ impl Client {
 
     pub fn push_objects(
         &mut self,
-        repo: &Path,
+        store: &mut Store,
         ids: &[Id],
         progress: Option<&crate::core::Progress>,
     ) -> Result<()> {
@@ -266,20 +266,17 @@ impl Client {
         {
             return Err(Error::new("connection closed while starting push"));
         }
-        let mut store = Store::open(repo)?;
         let mut hasher = blake3::Hasher::new();
         for id in ids {
             let location = store
                 .find(*id)
                 .ok_or_else(|| Error::new(format!("local object is missing: {}", id.to_hex())))?;
-            let body = store
-                .body(*id, location.kind)?
-                .ok_or_else(|| Error::new(format!("cannot read local object: {}", id.to_hex())))?;
+            let body = store.get(location)?;
             let record = wire::make_record(*id, location.kind, &body);
             hasher.update(&record);
             if !self
                 .stream
-                .write_frame(wire::kind::RECORDS, request_id, &record)
+                .write_frame_buffered(wire::kind::RECORDS, request_id, &record)
             {
                 return Err(Error::new("connection closed while sending object"));
             }
@@ -288,6 +285,7 @@ impl Client {
             }
         }
         let digest = hasher.finalize();
+        // The END frame flushes everything queued above before the server acks.
         if !self
             .stream
             .write_frame(wire::kind::END, request_id, digest.as_bytes())

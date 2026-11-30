@@ -114,12 +114,14 @@ fn set(arguments: &[String]) -> Result<u8> {
     }
 
     if !changed {
-        println!("info: bookmark {name} is already at {}", target.short());
+        crate::cli::output::info_prefix();
+        println!("bookmark {name} is already at {}", target.short());
         return Ok(0);
     }
     ops::rebuild_heads(txn.view_mut());
     txn.finish(&format!("bookmark set {name}"))?;
-    println!("info: bookmark {name} set to {}", target.short());
+    crate::cli::output::info_prefix();
+    println!("bookmark {name} set to {}", target.short());
     Ok(0)
 }
 
@@ -186,7 +188,8 @@ fn list(arguments: &[String]) -> Result<u8> {
         );
     }
     if view.bookmarks.is_empty() {
-        println!("info: no bookmarks");
+        crate::cli::output::info_prefix();
+        println!("no bookmarks");
     }
     Ok(0)
 }
@@ -217,6 +220,7 @@ fn remove(arguments: &[String]) -> Result<u8> {
     txn.view_mut().bookmarks.remove(existing);
     ops::rebuild_heads(txn.view_mut());
     txn.finish(&format!("bookmark delete {name}"))?;
-    println!("info: deleted bookmark {name}");
+    crate::cli::output::info_prefix();
+    println!("deleted bookmark {name}");
     Ok(0)
 }

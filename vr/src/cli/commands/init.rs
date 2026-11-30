@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use crate::cli::output;
 use crate::core;
 use crate::error::{Error, Result};
 use crate::store::layout;
@@ -43,7 +44,8 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         return Err(Error::new("-remote: requires -git-import:<path>"));
     }
     let root = layout::init(Path::new(&path)).map_err(|_| Error::new("init failed"))?;
-    println!("info: initialized veins repository at {}", root.display());
+    output::info_prefix();
+    println!("initialized veins repository at {}", root.display());
     if let Some(source) = source {
         let prepared = crate::git::prepare_mirror(&root, &source);
         if prepared != 0 {

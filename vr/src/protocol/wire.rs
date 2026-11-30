@@ -1,4 +1,4 @@
-use std::io::{Read, Write};
+use std::io::{BufWriter, Read, Write};
 use std::sync::{Arc, Mutex};
 
 use crate::error::{Error, Result};
@@ -87,16 +87,18 @@ pub struct Frame {
 
 pub struct Stream {
     reader: Box<dyn Read + Send>,
-    writer: Box<dyn Write + Send>,
+    writer: BufWriter<Box<dyn Write + Send>>,
     child: Option<std::process::Child>,
     binding: Vec<u8>,
 }
+
+const WRITE_BUFFER: usize = 256 * 1024;
 
 impl Stream {
     pub fn stdio() -> Self {
         Self {
             reader: Box::new(std::io::stdin()),
-            writer: Box::new(std::io::stdout()),
+            writer: BufWriter::with_capacity(WRITE_BUFFER, Box::new(std::io::stdout())),
             child: None,
             binding: Vec::new(),
         }
@@ -125,7 +127,7 @@ impl Stream {
             .ok_or_else(|| Error::new("cannot open child stdout"))?;
         Ok(Self {
             reader: Box::new(stdout),
-            writer: Box::new(stdin),
+            writer: BufWriter::with_capacity(WRITE_BUFFER, Box::new(stdin)),
             child: Some(child),
             binding: Vec::new(),
         })
@@ -135,7 +137,7 @@ impl Stream {
         let shared = Arc::new(Mutex::new(stream));
         Self {
             reader: Box::new(SharedReader(shared.clone())),
-            writer: Box::new(SharedWriter(shared)),
+            writer: BufWriter::with_capacity(WRITE_BUFFER, Box::new(SharedWriter(shared))),
             child: None,
             binding,
         }
@@ -178,7 +180,13 @@ impl Stream {
         })
     }
 
-    pub fn write_frame(&mut self, kind: u8, request_id: u32, payload: &[u8]) -> bool {
+    fn write_frame_inner(
+        &mut self,
+        kind: u8,
+        request_id: u32,
+        payload: &[u8],
+        flush: bool,
+    ) -> bool {
         if payload.len() > MAX_FRAME - 5 {
             return false;
         }
@@ -188,7 +196,20 @@ impl Stream {
         head.push(kind);
         head.extend_from_slice(&request_id.to_be_bytes());
         head.extend_from_slice(payload);
-        self.writer.write_all(&head).is_ok() && self.writer.flush().is_ok()
+        if self.writer.write_all(&head).is_err() {
+            return false;
+        }
+        !flush || self.writer.flush().is_ok()
+    }
+
+    pub fn write_frame(&mut self, kind: u8, request_id: u32, payload: &[u8]) -> bool {
+        self.write_frame_inner(kind, request_id, payload, true)
+    }
+
+    /// Queue a frame in the transport buffer. The caller must make sure a later
+    /// frame is flushed before waiting for a response.
+    pub fn write_frame_buffered(&mut self, kind: u8, request_id: u32, payload: &[u8]) -> bool {
+        self.write_frame_inner(kind, request_id, payload, false)
     }
 
     pub fn write_simple(&mut self, kind: u8, request_id: u32) -> bool {

@@ -526,6 +526,7 @@ fn handle_negotiate(session: &mut Session, frame: &wire::Frame) -> Result<bool> 
         return Ok(true);
     };
     session.haves = negotiate.haves.clone();
+    session.store.preload()?;
     let mut known = Vec::with_capacity(negotiate.haves.len());
     let mut any = false;
     for id in negotiate.haves {
@@ -553,6 +554,7 @@ fn handle_have_query(session: &mut Session, frame: &wire::Frame) -> Result<bool>
         );
         return Ok(true);
     };
+    session.store.preload()?;
     let mut bits = Vec::with_capacity(ids.len());
     for id in ids {
         bits.push(u8::from(session.store.contains(id)));

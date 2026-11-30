@@ -466,7 +466,9 @@ impl<'a> Collector<'a> {
             self.output.extend_from_slice(rendered.as_bytes());
         }
         if announce && changes.is_empty() {
-            self.output.extend_from_slice(b"info: no diff to show\n");
+            self.output
+                .extend_from_slice(output::info_prefix_text().as_bytes());
+            self.output.extend_from_slice(b"no diff to show\n");
         }
         Ok(changes.len())
     }

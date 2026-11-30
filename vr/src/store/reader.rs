@@ -439,6 +439,18 @@ impl Store {
         Ok(Some(body))
     }
 
+    /// Read a body without verifying its object id. Used by transfers that
+    /// hand the object to a peer which validates it again.
+    pub fn body_unchecked(&mut self, id: Id, expected: u8) -> Result<Option<Vec<u8>>> {
+        let Some(location) = self.find(id) else {
+            return Ok(None);
+        };
+        if location.kind != expected {
+            return Ok(None);
+        }
+        Ok(Some(self.get(location)?))
+    }
+
     pub fn body_loaded(&self, id: Id, expected: u8) -> Result<Option<Vec<u8>>> {
         let Some(location) = self.find_loaded(id) else {
             return Ok(None);
@@ -465,6 +477,9 @@ impl Store {
     }
 
     pub fn preload(&mut self) -> Result<()> {
+        if self.master.as_ref().is_some_and(|master| master.complete) {
+            return Ok(());
+        }
         for index in 0..self.packs.len() {
             self.ensure_index(index);
             self.ensure_mapping(index);

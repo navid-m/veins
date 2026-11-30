@@ -26,91 +26,570 @@ pub fn help(arguments: &[String]) -> Result<u8> {
         return Ok(0);
     };
     let text = match command.as_str() {
-        "log" | "l" => {
-            "usage: vn log [-a] [-rev <revset>] [-lN | -fN] [-no-col-titles] [-p]\n\
-             \nshow commit history, newest first\n\
-             \noptions:\n  -a, -all                  show the entire history\n  -rev <revset>             show only the given revision set\n  -lN, -l <N>               show the last N commits (newest N)\n  -fN, -f <N>               show the first N commits (oldest N)\n  -no-col-titles            omit column titles\n  -p                        page the full history through the pager\n"
-        }
-        "show" => {
-            "usage: vn show [-a] [rev] [-no-col-titles]\n\
-             \nshow a commit's metadata and its diff against its first parent\n\
-             \noptions:\n  -a, -all                  print the whole output at once\n  -no-col-titles            omit the metadata labels\n"
-        }
-        "diff" => {
-            "usage: vn diff [-a] [-rev <rev>] [<rev> <rev>] [<path>]\n\
-             \nshow a unified diff, paged when stdout is a terminal\n\
-             \noptions:\n  -a, -all                  print the whole diff at once\n  -rev <rev>                compare a revision with its parent\n"
-        }
-        "go" | "commit" => {
-            "usage: vn go -m <message>\n\
-             \nrecord the working copy and start a new change\n\
-             \naliases: commit\n"
-        }
-        "attr" => {
-            "usage: vn attr <gen|txt|bin|lf|crlf|cr|rm|ls> ...\n\
-             \nadd or remove .vnattribs rules\n\
-             \nsubcommands:\n  vn attr gen <glob>...\n  vn attr rm gen <glob>...\n  vn attr ls\n"
+        "init" => {
+            r#"usage: vn init [path] [-git-import:<gitdir>] [-remote:<url>] [-remote-name:<name>]
+
+create a veins repository, optionally importing an existing git repository
+
+arguments:
+  [path]                    directory to create (default: .)
+
+options:
+  -git-import:<gitdir>      import from <gitdir> (a directory containing .git)
+  -remote:<url>             configure a native remote after import
+  -remote-name:<name>       remote name to configure (default: o)
+
+without -remote:, no native remote is configured and 'vn psh o'
+will fail until one is added with 'vn remote add o <url>'
+"#
         }
         "stat" | "status" => {
-            "usage: vn stat [-t]\n\nshow working-copy changes\n\noptions:\n  -t, --table      show changes as STATUS/KIND/PATH columns\n"
+            r#"usage: vn stat [-t]
+
+show working-copy changes relative to the parent commit
+
+options:
+  -t, --table      show changes as STATUS/KIND/PATH columns
+
+aliases: status
+"#
         }
-        "ls" => "usage: vn ls [rev] [-plain]\n\nlist tracked files\n",
-        "hash" => "usage: vn hash [rev] [-short|-long]\n\nprint the commit hash for a revision\n",
-        "new" => "usage: vn new [rev...]\n\nstart a new change\n",
-        "co" | "checkout" => "usage: vn co [rev]\n\nwrite a revision into the working directory\n",
-        "merge" => "usage: vn merge <rev>...\n\ncreate a merge commit; never fails\n",
-        "rebase" => "usage: vn rebase -s <rev> [-d <rev>]\n\nrewrite changes onto a new parent\n",
-        "xs" => "usage: vn xs [-porcelain]\n\nlist conflicted paths\n",
-        "resolve" => "usage: vn resolve [-take ours|theirs] <path>\n\nresolve a conflicted path\n",
-        "cfg" => "usage: vn cfg [<key>] [<value>]\n\nread and write configuration\n",
-        "rm" => "usage: vn rm [-delete] <path>...\n\nuntrack paths\n",
-        "mv" => "usage: vn mv <source> <destination>\n\nmove a tracked file\n",
-        "ex" => "usage: vn ex <pattern>...\n\nadd exclude rules\n",
-        "clean" => {
-            "usage: vn clean [-f]\n\ndelete untracked files matched by ignore rules\n\noptions:\n  -f, --force     delete without prompting (required when stdin is not a terminal)\n"
+        "ls" => {
+            r#"usage: vn ls [rev] [-plain]
+
+list tracked files as an ASCII tree
+
+arguments:
+  [rev]                     revision to list (default: @)
+
+options:
+  -rev <rev>                revision to list
+  -plain, -p                print one tracked path per line
+"#
         }
-        "edit" => "usage: vn edit [path]...\n\nopen paths in the configured editor\n",
+        "inf" => {
+            r#"usage: vn inf [-inc-gen]
+
+show a repository overview with a language breakdown by file extension,
+line-of-code shares, author commit shares, and repository metadata
+
+options:
+  -inc-gen                  include files marked generated in .vnattribs
+"#
+        }
+        "log" | "l" => {
+            r#"usage: vn log [-a] [-rev <revset>] [-lN | -fN] [-no-col-titles] [-p]
+
+show commit history, newest first
+
+options:
+  -a, -all                  show the entire history
+  -rev <revset>             show only the given revision set
+  -lN, -l <N>               show the last N commits (newest N)
+  -fN, -f <N>               show the first N commits (oldest N)
+  -no-col-titles            omit column titles
+  -p                        page the full history through the pager
+
+without -a, -l, -f or -p, the last log.default_amount commits are shown
+(global config, default 20)
+"#
+        }
+        "show" => {
+            r#"usage: vn show [-a] [rev] [-no-col-titles]
+
+show a commit's metadata and its diff against its first parent,
+paged when stdout is a terminal
+
+arguments:
+  [rev]                     revision to show (default: @)
+
+options:
+  -a, -all                  print the whole output at once
+  -no-col-titles            omit the metadata labels
+"#
+        }
+        "hash" => {
+            r#"usage: vn hash [rev] [-short|-long]
+
+print the commit hash for a revision
+
+arguments:
+  [rev]                     revision to hash (default: @)
+
+options:
+  -rev <rev>                revision to hash
+  -short                    print the 12-character abbreviated hash
+  -long                     print the full 64-character hash (default)
+"#
+        }
+        "diff" | "d" => {
+            r#"usage: vn diff [-a] [-rev <rev>] [<rev> <rev>] [<path>]
+
+show a unified diff, paged when stdout is a terminal
+
+options:
+  -a, -all                  print the whole diff at once
+  -rev <rev>                compare a revision with its parent
+"#
+        }
+        "new" => {
+            r#"usage: vn new [<rev>...]
+
+start a new empty change on top of the working copy or a revision
+"#
+        }
+        "desc" | "describe" => {
+            r#"usage: vn desc [-message <message>] [<message>]
+
+set the working-copy commit message
+
+aliases: describe
+"#
+        }
+        "go" | "commit" => {
+            r#"usage: vn go -message <message>
+
+set the message and start a new change
+
+a non-empty commit message is required
+
+aliases: commit
+"#
+        }
+        "amend" => {
+            r#"usage: vn amend <rev> -m <message>
+
+rewrite a revision's message and update its descendants
+
+options:
+  -m, -message <message>    new commit message
+
+revisions reachable from a remote ref cannot be amended
+"#
+        }
+        "co" | "checkout" => {
+            r#"usage: vn co [rev]
+
+write a revision into the working directory
+
+aliases: checkout
+
+arguments:
+  [rev]                     revision to check out
+"#
+        }
+        "fsck" => {
+            r#"usage: vn fsck [path] [-verbose]
+
+verify pack, index, object, and operation-log integrity
+
+arguments:
+  [path]                    repository to check (default: .)
+
+options:
+  -v, -verbose              print verbose output
+"#
+        }
+        "repack" | "gc" => {
+            r#"usage: vn repack [path] [-level:<n>] [-verbose]
+
+rewrite all packs into one delta-compressed pack
+
+arguments:
+  [path]                    repository to rewrite (default: .)
+
+options:
+  -level:<n>                zstd level, 1-19 (default: 6)
+  -v, -verbose              print the size change
+"#
+        }
         "bmk" => {
-            "usage: vn bmk <set|mv|rename|ls|rm> ...\n\nmanage named, movable pointers to commits (branches)\n\
-             \nsubcommands:\n  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n  mv <name> [-rev <rev>]    alias of set\n  rename [<old>] <new>      rename a bookmark (default: current)\n  ls [-no-col-titles]       list bookmarks\n  rm <name>                 delete a bookmark\n\
-             \nexamples:\n  vn bmk rename main trunk\n  vn bmk rename trunk\n"
+            r#"usage: vn bmk <set|mv|rename|ls|rm> ...
+
+manage named, movable pointers to commits (branches)
+
+subcommands:
+  set <name> [-rev <rev>]   create or move a bookmark (default: @)
+  mv <name> [-rev <rev>]    alias of set
+  rename [<old>] <new>      rename a bookmark (default: current)
+  ls [-no-col-titles]       list bookmarks
+  rm <name>                 delete a bookmark
+
+examples:
+  vn bmk set main
+  vn bmk rename main trunk
+  vn bmk rename trunk
+  vn new main
+  vn co main
+"#
         }
-        "tag" => "usage: vn tag <set|ls|rm|latest> ...\n\nmanage named tags\n",
-        "op" => "usage: vn op <log|restore|revert> ...\n\noperation log commands\n",
-        "undo" => "usage: vn undo\n\nrestore the previous operation view\n",
-        "fsck" => "usage: vn fsck [path] [-verbose]\n\nverify repository integrity\n",
-        "inf" => "usage: vn inf [-inc-gen]\n\nshow a repository breakdown\n",
-        "self-test" => "usage: vn self-test\n\nrun the format self-tests\n",
-        "version" => "usage: vn version\n\nprint version information\n",
-        "git" => {
-            "usage: vn git <import|materialize|export|fetch|push|mirror|remote> ...\n\nimport from or export to git\n"
+        "tag" => {
+            r#"usage: vn tag <set|ls|rm|latest> ...
+
+manage named pointers to commits (tags)
+
+subcommands:
+  set <name> [-rev <rev>]   create or move a tag (default: @)
+  ls [-no-col-titles]       list tags
+  rm <name>                 delete a tag
+  latest                    print the latest tag name
+
+the latest tag is the one whose target commit has the newest
+committer timestamp; equal timestamps use natural name order
+"#
         }
-        "remote" => "usage: vn remote <add|set-url|list|remove> ...\n\nmanage native remotes\n",
+        "cfg" => {
+            r#"usage: vn cfg [<key>] [<value>]
+       vn cfg [<get|set|unset|list>] [<key>] [<value>]
+       vn cfg -list
+       vn cfg -unset <key>
+
+read and write local repository configuration
+
+  vn cfg                      list all keys
+  vn cfg <key>                print a value
+  vn cfg <key> <value>        set a value
+  vn cfg -unset <key>         remove a key
+  vn cfg -global ...          use the user config instead
+
+the global editor command is read from 'editor' or 'core.editor'
+  vn cfg -global editor "code --wait"
+"#
+        }
+        "edit" => {
+            r#"usage: vn edit [<path>...]
+
+open paths in the configured text editor
+
+the editor is read from the global 'editor' or 'core.editor' key,
+then $VN_EDITOR, $VISUAL, and $EDITOR. With no paths, opens '.'.
+"#
+        }
+        "rm" => {
+            r#"usage: vn rm [-delete] <path>...
+
+remove paths from the working-copy tree
+
+files stay on disk by default. Arguments may be paths or globs and are
+resolved relative to the current directory. Supported wildcards are
+'*', '?', and '**'; '*' and '?' do not cross directory separators.
+
+options:
+  -delete                   delete matching files from disk after untracking
+"#
+        }
+        "mv" => {
+            r#"usage: vn mv <from> <to>
+
+move a tracked file; the following snapshot records the rename
+"#
+        }
+        "ex" => {
+            r#"usage: vn ex <pattern>...
+
+append ignore patterns to the repository root .vnexclude
+
+patterns use gitignore syntax and are resolved relative to the current
+directory. Quote wildcard patterns so the shell does not expand them:
+  vn ex '*.dSYM'
+"#
+        }
+        "clean" => {
+            r#"usage: vn clean [-f]
+
+delete untracked files matched by .vnexclude or .gitignore rules
+
+options:
+  -f, --force     delete without prompting (required when stdin is not a terminal)
+"#
+        }
+        "attr" => {
+            r#"usage: vn attr <gen|txt|bin|lf|crlf|cr> <glob>...
+       vn attr rm <gen|txt|bin|lf|crlf|cr> <glob>...
+       vn attr ls
+
+set or remove .vnattribs rules for generated files, text/binary
+classification, and line endings
+
+subcommands:
+  gen <glob>...             mark paths as generated
+  txt <glob>...             force text classification
+  bin <glob>...             force binary classification
+  lf|crlf|cr <glob>...      set the checkout line ending
+  rm <attr> <glob>...       remove an attribute from matching rules
+  ls                        list parsed rules
+
+an existing rule for the same glob is updated in place; otherwise a new
+rule is appended. Quote globs so the shell does not expand them:
+  vn attr gen '*.ssa' '*.bin'
+  vn attr bin '*.exe'
+  vn attr lf '*.c'
+  vn attr rm lf '*.c'
+"#
+        }
+        "undo" => {
+            r#"usage: vn undo
+
+record an operation that restores the previous operation view
+"#
+        }
+        "op" => {
+            r#"usage: vn op <log|restore|revert> [<op>]
+
+inspect and restore operations
+"#
+        }
+        "merge" => {
+            r#"usage: vn merge <rev>...
+
+create a merge commit from the working-copy commit and the revisions
+the merge never fails; conflicts are stored as conflict values
+"#
+        }
+        "rebase" => {
+            r#"usage: vn rebase -s <rev> -d <rev>
+
+rewrite the source change and its descendants onto the destination
+
+options:
+  -s, -source <rev>         first change to rewrite
+  -d, -destination <rev>    new parent
+"#
+        }
+        "xs" => {
+            r#"usage: vn xs [-porcelain]
+
+list conflicted paths and, for text conflicts, conflicting line ranges
+
+porcelain columns (tab-separated):
+  path, kind, base-ranges, ours-ranges, theirs-ranges
+"#
+        }
+        "resolve" => {
+            r#"usage: vn resolve [-take ours|theirs|base] [-tool <cmd>] <path>...
+       vn resolve -list
+
+resolve conflicted paths. Without -take, the current file content is
+recorded as the resolution. -tool substitutes $BASE, $OURS, $THEIRS,
+and $OUTPUT in the command.
+"#
+        }
+        "self-test" => {
+            r#"usage: vn self-test
+
+run the format self-tests
+"#
+        }
+        "version" => {
+            r#"usage: vn version
+
+print version information
+"#
+        }
+        "help" => {
+            r#"usage: vn help [command]
+
+show help for the program or a command
+
+arguments:
+  [command]                 command to describe
+"#
+        }
+        "about" => {
+            r#"usage: vn about
+
+print project information
+"#
+        }
+        "remote" => {
+            r#"usage: vn remote <add|set-url|list|remove> ...
+
+manage native remotes stored in .veins/config
+
+subcommands:
+  add <name> <url> [-key:<name>] [-pin:<hash>]
+                            add a remote
+  set-url <name> <url> [-key:<name>] [-pin:<hash>]
+                            change a remote URL (and optionally key/pin)
+  list                      list remotes
+  remove <name>             remove a remote
+
+an empty -key: or -pin: value clears that setting
+
+examples:
+  vn remote add o veins://127.0.0.1:7419/navid-m/veins2
+  vn remote set-url o veins://example/repo -key:my-key
+"#
+        }
         "clone" => {
-            "usage: vn clone <url> [-blobs:head|none|all] [-key:<name>] [-pin:<sha256>] [path]\n\nclone a repository\n"
+            r#"usage: vn clone <url> [-blobs:<head|none|all>] [-key:<name>] [-pin:<sha256>] [path]
+
+clone a repository over file://, ssh://, or veins://
+
+records the URL as remote 'o' and makes it the active remote
+without -key, the key stored by 'vn auth use' is used when available
+"#
         }
-        "fetch" => "usage: vn fetch [<remote>] [path]\n\nfetch from a native remote\n",
-        "pull" => {
-            "usage: vn pull [<remote>] [path]\n\nfetch and fast-forward the current bookmark\n"
+        "fetch" => {
+            r#"usage: vn fetch [-key:<name>] [<remote>] [path]
+
+fetch new history and chunks from a configured native remote
+
+without <remote>, the active remote is used
+auth falls back to remote.<name>.key, then 'vn auth use'
+"#
+        }
+        "pull" | "pl" => {
+            r#"usage: vn pull [-key:<name>] [<remote>] [path]
+
+fetch the active remote and fast-forward the current bookmark
+
+the working copy is checked out after a fast-forward
+when local and remote history have diverged, use 'vn merge' or 'vn rebase'
+alias: pl
+"#
+        }
+        "gg" => {
+            r#"usage: vn gg [<remote>] [path]
+       vn gg <url> [path]
+
+fetch the active remote, or clone when given a URL
+
+the active remote is remote.current, then remote.default,
+then o, then the first configured remote
+"#
         }
         "push" | "psh" => {
-            "usage: vn push [<remote>] [<bookmark>] [path]\n\npush a bookmark to a native remote\n"
+            r#"usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]
+
+push a bookmark to a configured native remote
+
+without <remote>, the active remote is used
+without <bookmark>, the current bookmark is pushed
+tags reachable from the pushed bookmark are pushed too
+auth falls back to remote.<name>.key, then 'vn auth use'
+"#
         }
         "serve" => {
-            "usage: vn serve -stdio <repo> [-quota <bytes>]\n\
-             \x20      vn serve -listen <addr:port> -root <dir> -tls-cert <cert> -tls-key <key> [-quota <bytes>]\n\
-             \nrun the native server over standard input/output or TLS 1.3\n"
+            r#"usage: vn serve -stdio <repo> [-quota <bytes>]
+       vn serve -listen <addr:port> -root <dir> -tls-cert <file> -tls-key <file> [-quota <bytes>]
+
+run the native server over standard input/output or TLS 1.3
+-quota limits stored pack and index bytes per top-level namespace
+"#
         }
-        "key" => "usage: vn key <generate|show|list> ...\n\nmanage local Ed25519 keys\n",
+        "key" => {
+            r#"usage: vn key <generate|list|show> [name]
+
+manage local Ed25519 keys in the user key directory
+"#
+        }
         "auth" => {
-            "usage: vn auth <use|list|remove> ...\n\nremember keys for hosts and set a default\n"
+            r#"usage: vn auth <use|list|remove> ...
+
+remember which key clone/fetch/push should use
+
+  vn auth use <key> [<host|url>]   set the default or host key
+  vn auth list                     show stored key mappings
+  vn auth remove [<host|url>]      remove a mapping
+"#
         }
         "access" => {
-            "usage: vn access <add|remove|anonymous|list> ...\n\nmanage a served repository's access file\n"
+            r#"usage: vn access <add|list|remove|anonymous> ...
+
+manage a served repository's .veins/access policy
+"#
         }
-        "whoami" => "usage: vn whoami [<remote>]\n\nreport the role granted by a server\n",
-        "repack" | "gc" => "usage: vn repack [path] [-level:N] [-verbose]\n\nrewrite packs\n",
+        "whoami" => {
+            r#"usage: vn whoami [<remote>|<url>]
+
+connect to a server and report the granted role and key fingerprint
+"#
+        }
+        "git" => {
+            if let Some(sub) = arguments.get(1) {
+                match sub.as_str() {
+                    "import" => {
+                        r#"usage: vn git import [-source:<gitdir>] [-remote:<url>] [-remote-name:<name>] [path]
+
+import commits and refs reachable from a git repository
+
+an empty working tree is checked out to the imported head
+
+arguments:
+  [path]                    veins repository (default: .)
+
+options:
+  -source:<gitdir>          source git root to mirror (a directory containing .git)
+  -remote:<url>             configure a native remote after import
+  -remote-name:<name>       remote name to configure (default: o)
+
+without -remote:, no native remote is configured and 'vn psh o'
+will fail until one is added with 'vn remote add o <url>'
+"#
+                    }
+                    "export" => {
+                        r#"usage: vn git export [path]
+
+export commits reachable from bookmarks and tags into .veins/git
+"#
+                    }
+                    "materialize" => {
+                        r#"usage: vn git materialize [path]
+
+replace lazy git-backed blobs with canonical stored blobs.
+rewrites affected trees, commits, and refs and records one operation
+"#
+                    }
+                    "fetch" => "usage: vn git fetch [<remote>] [path]\n",
+                    "push" => "usage: vn git push [<remote>] <bookmark> [path]\n",
+                    "mirror" => {
+                        r#"usage: vn git mirror <push|list|pt> ...
+
+mirror veins refs to a git remote
+
+subcommands:
+  list, ls [path]           list git mirror remotes
+  push, psh [<remote>] [path]
+                            export and push all bookmarks and tags
+  pt <tag> [<remote>] [path]
+                            export and push one tag
+
+options:
+  -dry-run                  show what would be pushed
+  -prune                    delete remote refs absent from Veins
+  -strict                   fail if any ref cannot be exported
+  -no-force                 do not force-push
+
+the default remote is git.mirror, then origin, then the only
+configured git remote
+"#
+                    }
+                    "remote" => "usage: vn git remote <add|list|remove> ...\n",
+                    other => {
+                        return Err(Error::new(format!("unknown git subcommand: {other}")));
+                    }
+                }
+            } else {
+                r#"usage: vn git <subcommand> [arguments]
+
+git bridge commands:
+  import [-source:<gitdir>] [path]
+                            import reachable git commits and refs
+  export [path]             export commits into the git mirror
+  materialize [path]        replace lazy git blobs with stored blobs
+  fetch [<remote>] [path]   git fetch into the mirror, then import
+  push [<remote>] <bookmark> [path]
+                            export and git push a bookmark
+  mirror <push|list|pt> ... mirror all refs or one tag to a git remote
+  remote <add|list|remove>  manage git remotes
+
+run 'vn help git <subcommand>' for details
+"#
+            }
+        }
         other => {
+            super::usage();
             return Err(Error::new(format!("unknown command: {other}")));
         }
     };

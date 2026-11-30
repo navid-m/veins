@@ -53,7 +53,8 @@ fn describe(
     let same_message = loaded.message == message.as_bytes();
     if !changed && (require_changes || same_message) {
         if require_changes {
-            println!("info: nothing to commit, working copy clean");
+            crate::cli::output::info_prefix();
+            println!("nothing to commit, working copy clean");
         }
         return Ok(Outcome::Nothing);
     }

@@ -36,8 +36,16 @@ pub fn warning_prefix() {
     }
 }
 
+pub fn info_prefix_text() -> &'static str {
+    if enabled() {
+        "\x1b[36minfo\x1b[0m: "
+    } else {
+        "info: "
+    }
+}
+
 pub fn info_prefix() {
-    print!("{}: ", style("info", "36"));
+    print!("{}", info_prefix_text());
 }
 
 pub fn red(text: &str) -> String {

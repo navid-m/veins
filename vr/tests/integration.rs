@@ -517,6 +517,54 @@ fn error_prefix_is_colored() {
 }
 
 #[test]
+fn info_prefix_is_colored_for_init_and_self_test() {
+    let f = Fixture::new();
+    let dir = f.root.join("colored-init");
+    fs::create_dir_all(&dir).unwrap();
+    let init = Command::new(env!("CARGO_BIN_EXE_vn"))
+        .args(["init", "."])
+        .current_dir(&dir)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", f.home.join(".config"))
+        .env("FORCE_COLOR", "1")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+    assert!(
+        String::from_utf8_lossy(&init.stdout)
+            .contains("\x1b[36minfo\x1b[0m: initialized veins repository")
+    );
+    let self_test = Command::new(env!("CARGO_BIN_EXE_vn"))
+        .args(["self-test"])
+        .current_dir(&dir)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", f.home.join(".config"))
+        .env("FORCE_COLOR", "1")
+        .env_remove("NO_COLOR")
+        .output()
+        .unwrap();
+    assert!(self_test.status.success());
+    assert!(
+        String::from_utf8_lossy(&self_test.stdout).contains("\x1b[36minfo\x1b[0m: self-test: ok")
+    );
+}
+
+#[test]
+fn help_covers_commands_and_git_subcommands() {
+    let f = Fixture::new();
+    let push = f.vn(&["help", "push"]);
+    assert!(push.contains("auth falls back to remote.<name>.key"));
+    assert!(push.contains("without <bookmark>, the current bookmark is pushed"));
+    let import = f.vn(&["help", "git", "import"]);
+    assert!(import.contains("-source:<gitdir>"));
+    assert!(import.contains("-remote-name:<name>"));
+    let mirror = f.vn(&["help", "git", "mirror"]);
+    assert!(mirror.contains("-dry-run"));
+    assert!(mirror.contains("-prune"));
+}
+
+#[test]
 fn inf_reports_breakdown_with_bars() {
     let f = Fixture::new();
     f.init();
@@ -770,6 +818,14 @@ fn protocol_clone_push_fetch_pull() {
     f.vn_in(&clone_b, &["pull"]);
     assert_eq!(f.read_in(&clone_b, "b.txt"), "from a\n");
     assert!(f.vn_in(&clone_b, &["whoami", "o"]).contains("role: write"));
+
+    // Push must not snapshot uncommitted working-copy changes.
+    f.write_in(&clone_a, "a.txt", "local only\n");
+    f.vn_in(&clone_a, &["push", "o", "master"]);
+    assert!(f.vn_in(&clone_a, &["stat"]).contains("M a.txt"));
+    let clone_c = f.root.join("clone-c");
+    f.vn_in(&f.root, &["clone", &url, clone_c.to_str().unwrap()]);
+    assert_eq!(f.read_in(&clone_c, "a.txt"), "hello\n");
 }
 
 #[test]

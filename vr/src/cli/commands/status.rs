@@ -15,7 +15,8 @@ pub fn run() -> Result<u8> {
     let view =
         ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let Some(working_copy) = ops::working_copy_id(&view) else {
-        println!("info: working copy clean");
+        crate::cli::output::info_prefix();
+        println!("working copy clean");
         return Ok(0);
     };
     let commit = graph::load_commit(&mut store, working_copy)?
@@ -41,7 +42,8 @@ pub fn run() -> Result<u8> {
         }
     }
     if empty {
-        println!("info: working copy clean");
+        crate::cli::output::info_prefix();
+        println!("working copy clean");
     }
     if conflicts > 0 {
         println!("{conflicts} conflict(s)");

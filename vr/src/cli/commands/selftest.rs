@@ -160,6 +160,7 @@ pub fn run() -> Result<u8> {
     )?;
     pack::decode(output.pack)?;
 
+    crate::cli::output::info_prefix();
     println!("self-test: ok");
     Ok(0)
 }
