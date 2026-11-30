@@ -4,6 +4,8 @@ https://veins.pages.dev[Veins] is a high performance, cross-platform VCS with an
 
 It includes a merge/conflict-handling model that does NOT involve placing markers directly inside the file, and instead relies on structured `.ours` and `.theirs` sidecars, which can easily be handled by the VCS through the use of `vn resolve`.
 
+Despite being written with Rust, this project has no affiliation with the unusual, contrarian, and otherwise useless hole that is the Rust community.
+
 '''
 
 (C) Navid M. - GPL-3.0-only.
