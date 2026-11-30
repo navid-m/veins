@@ -543,28 +543,7 @@ rewrites affected trees, commits, and refs and records one operation
                     }
                     "fetch" => "usage: vn git fetch [<remote>] [path]\n",
                     "push" => "usage: vn git push [<remote>] <bookmark> [path]\n",
-                    "mirror" => {
-                        r#"usage: vn git mirror <push|list|pt> ...
-
-mirror veins refs to a git remote
-
-subcommands:
-  list, ls [path]           list git mirror remotes
-  push, psh [<remote>] [path]
-                            export and push all bookmarks and tags
-  pt <tag> [<remote>] [path]
-                            export and push one tag
-
-options:
-  -dry-run                  show what would be pushed
-  -prune                    delete remote refs absent from Veins
-  -strict                   fail if any ref cannot be exported
-  -no-force                 do not force-push
-
-the default remote is git.mirror, then origin, then the only
-configured git remote
-"#
-                    }
+                    "mirror" => git_mirror_usage_text(),
                     "remote" => "usage: vn git remote <add|list|remove> ...\n",
                     other => {
                         return Err(Error::new(format!("unknown git subcommand: {other}")));
@@ -595,6 +574,29 @@ run 'vn help git <subcommand>' for details
     };
     print!("{text}");
     Ok(0)
+}
+
+pub fn git_mirror_usage_text() -> &'static str {
+    r#"usage: vn git mirror <push|list|pt> ...
+
+mirror veins refs to a git remote
+
+subcommands:
+  list, ls [path]           list git mirror remotes
+  push, psh [<remote>] [path]
+                            export and push all bookmarks and tags
+  pt <tag> [<remote>] [path]
+                            export and push one tag
+
+options:
+  -dry-run                  show what would be pushed
+  -prune                    delete remote refs absent from Veins
+  -strict                   fail if any ref cannot be exported
+  -no-force                 do not force-push
+
+the default remote is git.mirror, then origin, then the only
+configured git remote
+"#
 }
 
 pub fn fsck(arguments: &[String]) -> Result<u8> {

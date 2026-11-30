@@ -1518,6 +1518,10 @@ pub fn git(arguments: &[String]) -> Result<u8> {
         }
         "mirror" => {
             let action = arguments.get(1).map(|value| value.as_str()).unwrap_or("");
+            if action.is_empty() || matches!(action, "help" | "-h" | "-help") {
+                print!("{}", super::info::git_mirror_usage_text());
+                return Ok(if action.is_empty() { 1 } else { 0 });
+            }
             let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
             let force = !arguments.iter().any(|argument| argument == "-no-force");
             let prune = arguments.iter().any(|argument| argument == "-prune");
@@ -1580,7 +1584,12 @@ pub fn git(arguments: &[String]) -> Result<u8> {
                     let status = crate::git::mirror_tag(&root, &remote, &tag, &options);
                     Ok(status as u8)
                 }
-                _ => Err(Error::new("unknown git mirror subcommand")),
+                other => {
+                    output::error_prefix();
+                    println!("unknown git mirror subcommand: {other}");
+                    print!("{}", super::info::git_mirror_usage_text());
+                    Ok(1)
+                }
             }
         }
         "push" => {
