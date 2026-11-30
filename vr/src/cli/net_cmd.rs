@@ -1391,10 +1391,23 @@ pub fn git(arguments: &[String]) -> Result<u8> {
             Ok(crate::git::export(&root) as u8)
         }
         "fetch" => {
-            let path = arguments.get(1).cloned().unwrap_or_else(|| ".".to_string());
+            let mut remote = "origin".to_string();
+            let mut path = ".".to_string();
+            let mut have_remote = false;
+            for argument in &arguments[1..] {
+                if core::is_flag(argument) {
+                    return Err(Error::new(format!("unknown flag: {argument}")));
+                }
+                if !have_remote {
+                    remote = argument.clone();
+                    have_remote = true;
+                } else {
+                    path = argument.clone();
+                }
+            }
             let root = layout::discover(Path::new(&path))
                 .map_err(|_| Error::new("not a veins repository"))?;
-            Ok(crate::git::fetch(&root, "origin") as u8)
+            Ok(crate::git::fetch(&root, &remote) as u8)
         }
         "remote" => {
             let sub = arguments.get(1).map(|value| value.as_str()).unwrap_or("");
@@ -1425,9 +1438,11 @@ pub fn git(arguments: &[String]) -> Result<u8> {
             let force = !arguments.iter().any(|argument| argument == "-no-force");
             let prune = arguments.iter().any(|argument| argument == "-prune");
             let dry_run = arguments.iter().any(|argument| argument == "-dry-run");
+            let strict = arguments.iter().any(|argument| argument == "-strict");
             let options = crate::git::MirrorOptions {
                 force,
                 prune,
+                strict,
                 dry_run,
             };
             match action {

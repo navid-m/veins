@@ -830,6 +830,83 @@ fn checkout_error_names_path() {
 }
 
 #[test]
+fn git_bridge_does_not_need_git_cli() {
+    if Command::new("git").arg("--version").output().is_err() {
+        return;
+    }
+    let f = Fixture::new();
+    let git_repo = f.root.join("gitrepo");
+    fs::create_dir_all(&git_repo).unwrap();
+    for arguments in [
+        vec!["init", "-q"],
+        vec!["config", "user.name", "Tester"],
+        vec!["config", "user.email", "tester@example.com"],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(&arguments)
+                .current_dir(&git_repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    fs::write(git_repo.join("a.txt"), "one\ntwo\n").unwrap();
+    for arguments in [vec!["add", "a.txt"], vec!["commit", "-qm", "git one"]] {
+        assert!(
+            Command::new("git")
+                .args(&arguments)
+                .current_dir(&git_repo)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let empty_path = f.root.join("empty-path");
+    fs::create_dir_all(&empty_path).unwrap();
+    let vn_repo = f.root.join("vnrepo");
+    let output = Command::new(env!("CARGO_BIN_EXE_vn"))
+        .args([
+            "init",
+            vn_repo.to_str().unwrap(),
+            &format!("-git-import:{}", git_repo.display()),
+        ])
+        .current_dir(&f.root)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", f.home.join(".config"))
+        .env("PATH", &empty_path)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(f.read_in(&vn_repo, "a.txt"), "one\ntwo\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_vn"))
+        .args(["git", "export"])
+        .current_dir(&vn_repo)
+        .env("HOME", &f.home)
+        .env("XDG_CONFIG_HOME", f.home.join(".config"))
+        .env("PATH", &empty_path)
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let heads = fs::read_dir(vn_repo.join(".veins/git/refs/heads"))
+        .map(|entries| entries.count())
+        .unwrap_or(0);
+    assert!(heads > 0);
+}
+
+#[test]
 fn git_export_promisor() {
     if Command::new("git").arg("--version").output().is_err() {
         return;

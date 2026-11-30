@@ -266,6 +266,10 @@ fn append_blob(store: &Store, id: Id, output: &mut Vec<u8>, depth: usize) -> Res
     if depth > 64 {
         return Err(Error::new("blob nesting too deep"));
     }
+    if let Some(data) = crate::git::read_lazy_blob(store.root(), id) {
+        output.extend_from_slice(&data);
+        return Ok(true);
+    }
     let Some(body) = store.body_loaded(id, TYPE_BLOB)? else {
         return Ok(false);
     };
@@ -299,6 +303,50 @@ fn append_blob(store: &Store, id: Id, output: &mut Vec<u8>, depth: usize) -> Res
     Ok(true)
 }
 
+fn append_blob_mut(
+    store: &mut Store,
+    id: Id,
+    output: &mut Vec<u8>,
+    depth: usize,
+) -> Result<bool> {
+    if depth > 64 {
+        return Err(Error::new("blob nesting too deep"));
+    }
+    if let Some(data) = crate::git::read_lazy_blob(store.root(), id) {
+        output.extend_from_slice(&data);
+        return Ok(true);
+    }
+    let Some(body) = store.body(id, TYPE_BLOB)? else {
+        return Ok(false);
+    };
+    let blob = blob::decode(&body)?;
+    match blob.form {
+        BlobForm::Inline => output.extend_from_slice(&blob.data),
+        BlobForm::Leaf => {
+            let total: u64 = blob.entries.iter().map(|entry| entry.length).sum();
+            if let Ok(total) = usize::try_from(total)
+                && total <= crate::object::MAX_OBJECT_BODY
+            {
+                output.reserve(total);
+            }
+            for entry in blob.entries {
+                let Some(chunk) = store.body(entry.id, TYPE_CHUNK)? else {
+                    return Ok(false);
+                };
+                output.extend_from_slice(&chunk);
+            }
+        }
+        BlobForm::Interior => {
+            for entry in blob.entries {
+                if !append_blob_mut(store, entry.id, output, depth + 1)? {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
 pub fn read_blob_loaded(store: &Store, id: Id) -> Result<Option<Vec<u8>>> {
     let mut output = Vec::new();
     if append_blob(store, id, &mut output, 0)? {
@@ -309,8 +357,12 @@ pub fn read_blob_loaded(store: &Store, id: Id) -> Result<Option<Vec<u8>>> {
 }
 
 pub fn read_blob(store: &mut Store, id: Id) -> Result<Option<Vec<u8>>> {
-    store.preload()?;
-    read_blob_loaded(store, id)
+    let mut output = Vec::new();
+    if append_blob_mut(store, id, &mut output, 0)? {
+        Ok(Some(output))
+    } else {
+        Ok(None)
+    }
 }
 
 #[derive(Default)]

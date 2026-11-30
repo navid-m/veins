@@ -60,12 +60,21 @@ mod imp {
     }
 
     pub fn sync_file(path: &Path) -> io::Result<()> {
-        File::open(path)?.sync_all()
+        use std::os::unix::io::AsRawFd;
+        let file = File::open(path)?;
+        if unsafe { libc::fsync(file.as_raw_fd()) } == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::last_os_error())
+        }
     }
 
     pub fn sync_directory(path: &Path) {
+        use std::os::unix::io::AsRawFd;
         if let Ok(directory) = File::open(path) {
-            let _ = directory.sync_all();
+            unsafe {
+                libc::fsync(directory.as_raw_fd());
+            }
         }
     }
 

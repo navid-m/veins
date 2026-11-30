@@ -67,6 +67,7 @@ struct PackFile {
 pub struct Store {
     root: PathBuf,
     packs: Vec<PackFile>,
+    last_pack: usize,
 }
 
 impl Store {
@@ -74,6 +75,7 @@ impl Store {
         let mut store = Self {
             root: root.to_path_buf(),
             packs: Vec::new(),
+            last_pack: 0,
         };
         store.refresh()?;
         Ok(store)
@@ -264,31 +266,41 @@ impl Store {
     }
 
     pub fn find(&mut self, id: Id) -> Option<Location> {
+        let hint = self.last_pack;
+        if hint < self.packs.len() {
+            if let Some(location) = self.find_in_pack(hint, id) {
+                return Some(location);
+            }
+        }
         for index in 0..self.packs.len() {
-            if !self.ensure_index(index) {
+            if index == hint {
                 continue;
             }
-            let offset = {
-                let Some(entry) = self.packs[index].index.as_ref() else {
-                    continue;
-                };
-                let Some(position) = entry.find(id) else {
-                    continue;
-                };
-                entry.entries[position].offset
-            };
-            self.ensure_mapping(index);
-            if self.packs[index].map.is_none() && !self.open_file(index) {
-                continue;
-            }
-            if self.packs[index].map.is_some() {
-                self.packs[index].file = None;
-            }
-            if let Some(location) = self.record_at(index, offset, Some(id)) {
+            if let Some(location) = self.find_in_pack(index, id) {
+                self.last_pack = index;
                 return Some(location);
             }
         }
         None
+    }
+
+    fn find_in_pack(&mut self, index: usize, id: Id) -> Option<Location> {
+        if !self.ensure_index(index) {
+            return None;
+        }
+        let offset = {
+            let entry = self.packs.get(index)?.index.as_ref()?;
+            let position = entry.find(id)?;
+            entry.entries[position].offset
+        };
+        self.ensure_mapping(index);
+        if self.packs.get(index)?.map.is_none() && !self.open_file(index) {
+            return None;
+        }
+        if self.packs.get(index)?.map.is_some() {
+            self.packs[index].file = None;
+        }
+        self.record_at(index, offset, Some(id))
     }
 
     pub fn contains(&mut self, id: Id) -> bool {
