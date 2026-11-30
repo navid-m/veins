@@ -1574,8 +1574,6 @@ std::optional<std::vector<std::uint8_t>> Store::read_body(const Id& id, std::uin
 bool Store::prefetch_chunks(const std::vector<Id>& ids) {
     if (ids.empty())
         return true;
-    if (root_.empty() || !promisor_batch_fetcher)
-        return false;
     std::vector<Id> missing;
     std::unordered_set<Id, FastIdHash, FastIdEq> seen;
     missing.reserve(ids.size());
@@ -1588,6 +1586,8 @@ bool Store::prefetch_chunks(const std::vector<Id>& ids) {
     }
     if (missing.empty())
         return true;
+    if (root_.empty() || !promisor_batch_fetcher)
+        return false;
     if (!promisor_batch_fetcher(root_, missing))
         return false;
     refresh(root_);

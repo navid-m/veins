@@ -1194,6 +1194,28 @@ int git_materialize(const fs::path& root) {
     return 0;
 }
 
+static void collect_export_blobs(Store& store, const Id& tree_id, std::set<Id>& seen_trees,
+                                 std::set<Id>& seen_blobs, std::vector<Id>& blobs,
+                                 std::size_t depth) {
+    if (depth > MAX_TREE_DEPTH || !seen_trees.insert(tree_id).second)
+        return;
+    auto body = store.read_body(tree_id, TYPE_TREE);
+    if (!body)
+        return;
+    auto tree = decode_tree(bytes_of(*body));
+    if (!tree)
+        return;
+    for (const auto& entry : tree->entries) {
+        if (entry.kind == KIND_SUBTREE) {
+            collect_export_blobs(store, entry.target, seen_trees, seen_blobs, blobs, depth + 1);
+        } else if ((entry.kind == KIND_FILE || entry.kind == KIND_EXECUTABLE ||
+                    entry.kind == KIND_SYMLINK) &&
+                   !is_lazy_blob(entry.target) && seen_blobs.insert(entry.target).second) {
+            blobs.push_back(entry.target);
+        }
+    }
+}
+
 int git_export(const fs::path& root) {
     if (!git::ensure_mirror(root)) {
         error_prefix();
@@ -1250,6 +1272,48 @@ int git_export(const fs::path& root) {
     }
 
     const auto ordered = ordered_commits(store, roots);
+
+    // Exporting a promisor clone otherwise fetches one promised chunk per
+    // network round-trip while writing each git blob. Collect everything the
+    // export can touch and fetch it in batches first.
+    if (store.has_promisor(root)) {
+        std::set<Id> seen_trees;
+        std::set<Id> seen_blobs;
+        std::vector<Id> blob_ids;
+        for (const auto& id : ordered) {
+            if (commits.reverse(id))
+                continue;
+            auto loaded = load_commit(store, id);
+            if (loaded) {
+                collect_export_blobs(store, loaded->commit.root_tree, seen_trees, seen_blobs,
+                                     blob_ids, 0);
+            }
+        }
+        constexpr std::size_t prefetch_batch = 200000;
+        std::vector<Id> chunk_ids;
+        bool ready = true;
+        for (const auto& blob : blob_ids) {
+            if (!collect_blob_chunks(store, blob, chunk_ids)) {
+                ready = false;
+                break;
+            }
+            if (chunk_ids.size() >= prefetch_batch) {
+                if (!store.prefetch_chunks(chunk_ids)) {
+                    ready = false;
+                    break;
+                }
+                chunk_ids.clear();
+            }
+        }
+        if (ready && !chunk_ids.empty())
+            ready = store.prefetch_chunks(chunk_ids);
+        if (!ready) {
+            error_prefix();
+            std::cout << "cannot fetch blobs required for git export\n";
+            return 1;
+        }
+    }
+
     std::size_t exported = 0;
     bool failed = false;
     for (const auto& id : ordered) {

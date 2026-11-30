@@ -185,6 +185,23 @@ void git_remote_namespace(test::Context& t) {
     t.expect_contains(f.vn({"git", "mirror", "ls"}).out, "mirror");
 }
 
+void git_export_promisor(test::Context& t) {
+    VnFixture f;
+    const fs::path source = f.root / "source";
+    fs::create_directories(source);
+    f.init(source);
+    const std::string payload(40000, 'x');
+    f.write("big.bin", payload, source);
+    f.vn({"bmk", "set", "main"}, source);
+    f.commit("first", source);
+    f.vn({"access", "anonymous", "on"}, source);
+
+    const fs::path clone = f.root / "clone";
+    f.vn({"clone", "-blobs:none", "file://" + source.string(), clone.string()}, f.root);
+    f.vn({"git", "export"}, clone);
+    t.expect(path_exists(clone / ".veins" / "git" / "refs" / "heads" / "main"));
+}
+
 } // namespace
 
 test::Suite git_suite() {
@@ -195,6 +212,7 @@ test::Suite git_suite() {
                 {"import_remote_options", git_bridge_import_remote_options},
                 {"mirror_push_and_tag", git_mirror_push_and_tag},
                 {"remote_namespace", git_remote_namespace},
+                {"export_promisor", git_export_promisor},
             }};
 }
 } // namespace vn::integration
