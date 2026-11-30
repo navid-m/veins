@@ -11,8 +11,6 @@ namespace vn {
 
 namespace {
 
-// The reference implementation hashes the NUL terminator as well, so the
-// domain is 12 bytes rather than the 11 characters in the specification.
 constexpr char FINGERPRINT_DOMAIN[] = "veins/key/1";
 
 PublicKey key_from_span(Bytes seed) {
