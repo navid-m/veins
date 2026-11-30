@@ -267,6 +267,9 @@ impl Client {
             return Err(Error::new("connection closed while starting push"));
         }
         let mut hasher = blake3::Hasher::new();
+        if let Some(progress) = progress {
+            progress.update(0, true);
+        }
         for id in ids {
             let location = store
                 .find(*id)

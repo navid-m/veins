@@ -477,6 +477,10 @@ impl Store {
     }
 
     pub fn preload(&mut self) -> Result<()> {
+        self.preload_with(None)
+    }
+
+    pub fn preload_with(&mut self, progress: Option<&crate::core::Progress>) -> Result<()> {
         if self.master.as_ref().is_some_and(|master| master.complete) {
             return Ok(());
         }
@@ -487,6 +491,9 @@ impl Store {
                 self.packs[index].file = None;
             } else {
                 self.open_file(index);
+            }
+            if let Some(progress) = progress {
+                progress.advance(1);
             }
         }
 
@@ -500,6 +507,9 @@ impl Store {
             self.master = None;
             return Ok(());
         }
+        if let Some(progress) = progress {
+            progress.set_total(self.packs.len() + total);
+        }
         let complete = self.packs.iter().all(|pack| pack.index.is_some());
         let mut entries = Vec::with_capacity(total);
         for (pack, file) in self.packs.iter().enumerate() {
@@ -512,6 +522,9 @@ impl Store {
                     pack: pack as u32,
                     offset: entry.offset,
                 });
+            }
+            if let Some(progress) = progress {
+                progress.advance(index.entries.len());
             }
         }
         // Packs are ordered newest first, so sorting by pack keeps the newest

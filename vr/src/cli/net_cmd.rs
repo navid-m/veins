@@ -598,6 +598,7 @@ fn collect_commits_until(
     store: &mut Store,
     start: &[Id],
     stop: &HashSet<Id>,
+    progress: Option<&crate::core::Progress>,
 ) -> Result<Vec<CommitInfo>> {
     let mut output = Vec::new();
     let mut stack = Vec::new();
@@ -621,12 +622,17 @@ fn collect_commits_until(
             root_tree: commit.root_tree,
             parents: commit.parents,
         });
+        if let Some(progress) = progress {
+            progress.advance(1);
+        }
     }
     Ok(output)
 }
 
 #[derive(Default)]
-struct ObjectWalk {
+struct ObjectWalk<'a> {
+    progress: Option<&'a crate::core::Progress>,
+    progress_pending: usize,
     blobs: HashSet<Id>,
     conflicts: HashSet<Id>,
     trees: HashSet<Id>,
@@ -636,11 +642,25 @@ struct ObjectWalk {
     chunk_output: Vec<Id>,
 }
 
-impl ObjectWalk {
+impl<'a> ObjectWalk<'a> {
     fn add_object(&mut self, id: Id) {
         if self.objects.insert(id) {
             self.output.push(id);
+            self.progress_pending += 1;
+            if self.progress_pending >= 64 {
+                self.flush_progress();
+            }
         }
+    }
+
+    fn flush_progress(&mut self) {
+        if self.progress_pending == 0 {
+            return;
+        }
+        if let Some(progress) = self.progress {
+            progress.advance(self.progress_pending);
+        }
+        self.progress_pending = 0;
     }
 
     fn walk_blob(&mut self, store: &mut Store, id: Id) -> Result<()> {
@@ -804,9 +824,13 @@ fn objects_for_commit_deltas(
         .iter()
         .map(|commit| (commit.id, commit.root_tree))
         .collect();
-    let mut walk = ObjectWalk::default();
+    let mut walk: ObjectWalk<'_> = ObjectWalk {
+        progress,
+        ..Default::default()
+    };
     for commit in commits {
         walk.add_object(commit.id);
+        walk.flush_progress();
         let mut old_tree = None;
         let mut tree_covered = false;
         for parent in &commit.parents {
@@ -828,22 +852,30 @@ fn objects_for_commit_deltas(
         if !tree_covered {
             walk.walk_tree_delta(store, commit.root_tree, old_tree)?;
         }
-        if let Some(progress) = progress {
-            progress.advance(1);
-        }
     }
+    walk.flush_progress();
     Ok(walk.output)
 }
 
-fn missing_objects(client: &mut Client, objects: &[Id]) -> Result<Vec<Id>> {
+fn missing_objects(
+    client: &mut Client,
+    objects: &[Id],
+    progress: Option<&crate::core::Progress>,
+) -> Result<Vec<Id>> {
     const BATCH: usize = 100_000;
     let mut missing = Vec::new();
+    if let Some(progress) = progress {
+        progress.update(0, true);
+    }
     for batch in objects.chunks(BATCH) {
         let bits = client.have_query(batch)?;
         for (index, id) in batch.iter().enumerate() {
             if bits.get(index).copied().unwrap_or(0) == 0 {
                 missing.push(*id);
             }
+        }
+        if let Some(progress) = progress {
+            progress.advance(batch.len());
         }
     }
     Ok(missing)
@@ -975,8 +1007,11 @@ fn push(arguments: &[String]) -> Result<u8> {
     } else {
         core::repo_config_value(&root, &remote_key(&remote_name, "tls-pin")).unwrap_or_default()
     };
+    let connecting = crate::core::Progress::new("connecting to remote", 0);
+    connecting.update(0, true);
     let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
     let remote_refs = client.list_refs()?;
+    connecting.finish();
     let mut updates = Vec::new();
     let remote_bookmark = remote_refs
         .iter()
@@ -1013,7 +1048,9 @@ fn push(arguments: &[String]) -> Result<u8> {
     }
     // Build the merged pack index once; commit collection and object reads
     // below would otherwise scan every pack for every object.
-    store.preload()?;
+    let loading = crate::core::Progress::new("loading pack indexes", store.pack_count());
+    store.preload_with(Some(&loading))?;
+    loading.finish();
     let remote_commits: HashSet<Id> = remote_refs
         .iter()
         .map(|reference| reference.target)
@@ -1023,15 +1060,19 @@ fn push(arguments: &[String]) -> Result<u8> {
     for tag in &view.tags {
         roots.push(tag.target);
     }
-    let commits = collect_commits_until(&mut store, &roots, &remote_commits)?;
+    let walking = crate::core::Progress::new("walking history", 0);
+    let commits = collect_commits_until(&mut store, &roots, &remote_commits, Some(&walking))?;
+    walking.finish();
     let mut objects = Vec::new();
     if !commits.is_empty() {
-        let collecting = crate::core::Progress::new("collecting objects", commits.len());
+        let collecting = crate::core::Progress::new("collecting objects", 0);
         objects = objects_for_commit_deltas(&mut store, &commits, Some(&collecting))?;
         collecting.finish();
     }
     if !objects.is_empty() {
-        let missing = missing_objects(&mut client, &objects)?;
+        let checking = crate::core::Progress::new("checking remote objects", objects.len());
+        let missing = missing_objects(&mut client, &objects, Some(&checking))?;
+        checking.finish();
         if !missing.is_empty() {
             fetch_missing_local_chunks(&root, &mut store, &commits, &missing)?;
             let pushing = crate::core::Progress::new("pushing objects", missing.len());
