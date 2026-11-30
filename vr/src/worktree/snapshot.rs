@@ -141,24 +141,33 @@ fn build_dir(
     let mut names = core::list_directory(&directory);
     names.sort();
 
-    let infos: Vec<Option<core::StatInfo>> = if names.len() >= 256 {
+    // Parallel stat pays off well before the hashing threshold below; most
+    // repositories keep directories in the tens-to-hundreds of entries. Keep
+    // each path alongside its metadata so the plan below can reuse it.
+    let infos: Vec<(Option<core::StatInfo>, PathBuf)> = if names.len() >= 64 {
         names
             .par_iter()
-            .map(|name| core::stat_path(&directory.join(core::path_from_bytes(name))))
+            .map(|name| {
+                let path = directory.join(core::path_from_bytes(name));
+                (core::stat_path(&path), path)
+            })
             .collect()
     } else {
         names
             .iter()
-            .map(|name| core::stat_path(&directory.join(core::path_from_bytes(name))))
+            .map(|name| {
+                let path = directory.join(core::path_from_bytes(name));
+                (core::stat_path(&path), path)
+            })
             .collect()
     };
 
     let mut plans: Vec<Plan> = Vec::with_capacity(names.len());
-    for (index, name) in names.iter().enumerate() {
+    for (name, (info, path)) in names.iter().zip(infos) {
         if name == b".veins" || name == b".git" {
             continue;
         }
-        let Some(info) = infos[index] else {
+        let Some(info) = info else {
             continue;
         };
         if let Some(tree) = &old_tree
@@ -184,7 +193,7 @@ fn build_dir(
                 kind: PlanKind::Conflict,
                 name: name.clone(),
                 rel: relative,
-                path: directory.join(core::path_from_bytes(name)),
+                path,
                 info,
                 target: Some(tree.entries[found].target),
                 child_old: None,
@@ -207,7 +216,7 @@ fn build_dir(
             },
             name: name.clone(),
             rel: relative,
-            path: directory.join(core::path_from_bytes(name)),
+            path,
             info,
             target: None,
             child_old: None,

@@ -598,6 +598,26 @@ fn status_reports_branch_and_table() {
 }
 
 #[test]
+fn status_handles_subtree_file_transitions() {
+    let f = Fixture::new();
+    f.init();
+    f.write("dir/a.txt", "a\n");
+    f.write("dir/sub/b.txt", "b\n");
+    f.write("file.txt", "f\n");
+    f.commit("first");
+    fs::remove_dir_all(f.repo.join("dir")).unwrap();
+    f.write("dir", "now a file\n");
+    fs::remove_file(f.repo.join("file.txt")).unwrap();
+    f.write("file.txt/one.txt", "1\n");
+    let table = f.vn(&["stat", "-t"]);
+    assert!(table.contains("A       file        dir\n"));
+    assert!(table.contains("D       file        dir/a.txt\n"));
+    assert!(table.contains("D       file        dir/sub/b.txt\n"));
+    assert!(table.contains("D       file        file.txt\n"));
+    assert!(table.contains("A       file        file.txt/one.txt\n"));
+}
+
+#[test]
 fn tls_clone_and_push() {
     if Command::new("openssl").arg("version").output().is_err() {
         return;

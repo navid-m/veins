@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use rayon::prelude::*;
@@ -536,65 +536,75 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
         None => None,
     };
     if let Some(tree) = tree {
+        // Load every pack index up front so the per-file lookups below go
+        // through the merged store index instead of scanning each pack.
+        store.preload()?;
         let entries = tree::flatten(&mut store, tree)?;
         let files: Vec<&tree::FlatEntry> = entries
             .iter()
             .filter(|entry| matches!(entry.kind, tree::KIND_FILE | tree::KIND_EXECUTABLE))
             .collect();
-        store.preload()?;
 
-        struct FileResult {
-            ext: String,
-            lines: u64,
-            bytes: u64,
-            generated: bool,
-        }
-
-        let measure = |entry: &&tree::FlatEntry| -> FileResult {
-            let attributes = rules.lookup(&String::from_utf8_lossy(&entry.path));
-            let mut measured = graph::BlobMeasure::default();
-            let ok = graph::measure_blob_loaded(&store, entry.target, &mut measured)
-                .ok()
-                .unwrap_or(false);
-            let binary = attributes.text == AttributeText::Binary
-                || (attributes.text == AttributeText::Auto && measured.has_nul);
-            FileResult {
-                ext: ext_of(&entry.path),
-                lines: if binary || !ok { 0 } else { measured.lines },
-                bytes: if ok { measured.bytes } else { 0 },
-                generated: attributes.generated,
+        // Identical blobs are common (licenses, generated headers, empty
+        // files), so measure every distinct object once.
+        let mut unique = Vec::new();
+        let mut seen = HashSet::new();
+        for entry in &files {
+            if seen.insert(entry.target) {
+                unique.push(entry.target);
             }
-        };
+        }
+        let measure =
+            |id: &crate::object::id::Id| -> (crate::object::id::Id, Option<graph::BlobMeasure>) {
+                let mut measured = graph::BlobMeasure::default();
+                let ok = graph::measure_blob_loaded(&store, *id, &mut measured)
+                    .ok()
+                    .unwrap_or(false);
+                (*id, ok.then_some(measured))
+            };
 
         let mut workers = std::thread::available_parallelism()
             .map(|value| value.get())
             .unwrap_or(1);
-        workers = workers.min(files.len()).min(16);
-        let results: Vec<FileResult> = if workers <= 1 {
-            files.iter().map(measure).collect()
+        workers = workers.min(unique.len()).min(16);
+        let measured: Vec<(crate::object::id::Id, Option<graph::BlobMeasure>)> = if workers <= 1 {
+            unique.iter().map(measure).collect()
         } else {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(workers)
                 .build()
                 .map_err(|error| Error::new(error.to_string()))?;
-            pool.install(|| files.par_iter().map(measure).collect())
+            pool.install(|| unique.par_iter().map(measure).collect())
         };
+        let measured: HashMap<crate::object::id::Id, Option<graph::BlobMeasure>> =
+            measured.into_iter().collect();
 
-        for result in results {
-            if result.generated {
+        for entry in &files {
+            let attributes = rules.lookup(&String::from_utf8_lossy(&entry.path));
+            let measured = measured.get(&entry.target).copied().flatten();
+            let binary = attributes.text == AttributeText::Binary
+                || (attributes.text == AttributeText::Auto
+                    && measured.is_some_and(|value| value.has_nul));
+            let lines = if binary {
+                0
+            } else {
+                measured.map_or(0, |value| value.lines)
+            };
+            let bytes = measured.map_or(0, |value| value.bytes);
+            if attributes.generated {
                 generated_files += 1;
-                generated_lines += result.lines;
-                generated_bytes += result.bytes;
+                generated_lines += lines;
+                generated_bytes += bytes;
                 if !include_generated {
                     continue;
                 }
             }
             total_files += 1;
-            total_lines += result.lines;
-            let stat = by_ext.entry(result.ext).or_insert((0, 0, 0));
+            total_lines += lines;
+            let stat = by_ext.entry(ext_of(&entry.path)).or_insert((0, 0, 0));
             stat.0 += 1;
-            stat.1 += result.lines;
-            stat.2 += result.bytes;
+            stat.1 += lines;
+            stat.2 += bytes;
         }
     }
 
@@ -602,8 +612,11 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
     let mut has_time = false;
     let mut created = 0i64;
     let mut last = 0i64;
-    let mut authors: HashMap<String, u64> = HashMap::new();
-    for id in graph::collect_commits(&mut store, &graph::view_roots(&view))? {
+    let mut authors: HashMap<Vec<u8>, u64> = HashMap::new();
+    let mut stack = graph::view_roots(&view);
+    let mut seen = HashSet::new();
+    stack.retain(|id| seen.insert(*id));
+    while let Some(id) = stack.pop() {
         let Some(commit) = graph::load_commit(&mut store, id)? else {
             continue;
         };
@@ -617,12 +630,16 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
             last = seconds;
             has_time = true;
         }
-        let name = if commit.author.name.is_empty() {
-            "(unknown)".to_string()
-        } else {
-            String::from_utf8_lossy(&commit.author.name).into_owned()
-        };
+        let mut name = commit.author.name;
+        if name.is_empty() {
+            name = b"(unknown)".to_vec();
+        }
         *authors.entry(name).or_insert(0) += 1;
+        for parent in commit.parents {
+            if seen.insert(parent) {
+                stack.push(parent);
+            }
+        }
     }
 
     println!();
@@ -695,16 +712,12 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
         println!("  no commits");
     } else {
         let mut entries: Vec<_> = authors.into_iter().collect();
-        entries.sort_by(|left, right| {
-            right
-                .1
-                .cmp(&left.1)
-                .then_with(|| left.0.as_bytes().cmp(right.0.as_bytes()))
+        entries.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        let width = entries.iter().fold(6usize, |width, (name, _)| {
+            width.max(String::from_utf8_lossy(name).len())
         });
-        let width = entries
-            .iter()
-            .fold(6usize, |width, (name, _)| width.max(name.len()));
         for (index, (name, count)) in entries.into_iter().enumerate() {
+            let name = String::from_utf8_lossy(&name);
             print_left(&name, width, Some("36"), false);
             print!("  ");
             print_bar(count, commits, index);
@@ -840,4 +853,3 @@ fn ext_of(path: &[u8]) -> String {
         _ => "(none)".to_string(),
     }
 }
-

@@ -365,7 +365,7 @@ pub fn read_blob(store: &mut Store, id: Id) -> Result<Option<Vec<u8>>> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct BlobMeasure {
     pub bytes: u64,
     pub lines: u64,
@@ -380,28 +380,17 @@ fn scan_blob_bytes(data: &[u8], out: &mut BlobMeasure) {
             out.has_nul = true;
         }
     }
-    let mut start = 0;
-    while start < data.len() {
-        let end = data[start..]
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map(|offset| start + offset)
-            .unwrap_or(data.len());
-        if !out.line_has_content
-            && data[start..end]
-                .iter()
-                .any(|byte| !matches!(*byte, b' ' | b'\t' | b'\r'))
-        {
-            out.line_has_content = true;
+    for byte in data {
+        match byte {
+            b'\n' => {
+                if out.line_has_content {
+                    out.lines += 1;
+                    out.line_has_content = false;
+                }
+            }
+            b' ' | b'\t' | b'\r' => {}
+            _ => out.line_has_content = true,
         }
-        if end >= data.len() {
-            break;
-        }
-        if out.line_has_content {
-            out.lines += 1;
-        }
-        out.line_has_content = false;
-        start = end + 1;
     }
     out.bytes += data.len() as u64;
 }
@@ -418,6 +407,16 @@ fn measure_blob_into(
     let Some(body) = store.body_raw_loaded(id, TYPE_BLOB)? else {
         return Ok(false);
     };
+    if body.first() == Some(&0) {
+        // Inline blobs are the common case for small files. Measure the bytes
+        // straight out of the body instead of copying them into a Blob.
+        let mut reader = crate::encoding::Reader::new(&body);
+        reader.u8()?;
+        let data = reader.bytes(crate::object::INLINE_THRESHOLD)?;
+        reader.finish()?;
+        scan_blob_bytes(data, output);
+        return Ok(true);
+    }
     let blob = blob::decode(&body)?;
     match blob.form {
         BlobForm::Inline => scan_blob_bytes(&blob.data, output),
@@ -460,72 +459,202 @@ pub struct TreeChange {
     pub new_id: Option<Id>,
 }
 
-pub fn compare_trees(
+fn load_tree(store: &mut Store, id: Id) -> Result<tree::Tree> {
+    let body = store
+        .body(id, crate::object::TYPE_TREE)?
+        .ok_or_else(|| Error::new(format!("missing tree {}", id.to_hex())))?;
+    tree::decode(&body)
+}
+
+fn emit_tree_side(
     store: &mut Store,
-    old_tree: Option<Id>,
-    new_tree: Option<Id>,
-) -> Result<Vec<TreeChange>> {
-    let old_entries = match old_tree {
-        Some(id) => tree::flatten(store, id)?,
-        None => Vec::new(),
+    tree_id: Id,
+    prefix: &mut Vec<u8>,
+    output: &mut Vec<TreeChange>,
+    old: bool,
+    depth: usize,
+) -> Result<()> {
+    if depth > crate::object::MAX_TREE_DEPTH {
+        return Err(Error::new("tree nesting too deep"));
+    }
+    let tree = load_tree(store, tree_id)?;
+    for entry in tree.entries {
+        let old_length = prefix.len();
+        if !prefix.is_empty() {
+            prefix.push(b'/');
+        }
+        prefix.extend_from_slice(&entry.name);
+        if entry.kind == KIND_SUBTREE {
+            emit_tree_side(store, entry.target, prefix, output, old, depth + 1)?;
+        } else if old {
+            output.push(TreeChange {
+                path: prefix.clone(),
+                old_kind: entry.kind,
+                new_kind: KIND_MISSING,
+                old_id: Some(entry.target),
+                new_id: None,
+            });
+        } else {
+            output.push(TreeChange {
+                path: prefix.clone(),
+                old_kind: KIND_MISSING,
+                new_kind: entry.kind,
+                old_id: None,
+                new_id: Some(entry.target),
+            });
+        }
+        prefix.truncate(old_length);
+    }
+    Ok(())
+}
+
+fn compare_tree_ids(
+    store: &mut Store,
+    old: Option<Id>,
+    new: Option<Id>,
+    prefix: &mut Vec<u8>,
+    output: &mut Vec<TreeChange>,
+    depth: usize,
+) -> Result<()> {
+    if depth > crate::object::MAX_TREE_DEPTH {
+        return Err(Error::new("tree nesting too deep"));
+    }
+    let (old, new) = match (old, new) {
+        (Some(old), Some(new)) => {
+            if old == new {
+                return Ok(());
+            }
+            (old, new)
+        }
+        (None, None) => return Ok(()),
+        (Some(old), None) => {
+            emit_tree_side(store, old, prefix, output, true, depth + 1)?;
+            return Ok(());
+        }
+        (None, Some(new)) => {
+            emit_tree_side(store, new, prefix, output, false, depth + 1)?;
+            return Ok(());
+        }
     };
-    let new_entries = match new_tree {
-        Some(id) => tree::flatten(store, id)?,
-        None => Vec::new(),
-    };
-    let mut changes = Vec::new();
+
+    let old_tree = load_tree(store, old)?;
+    let new_tree = load_tree(store, new)?;
     let mut old_index = 0;
     let mut new_index = 0;
-    while old_index < old_entries.len() || new_index < new_entries.len() {
-        let ordering = if old_index >= old_entries.len() {
+    while old_index < old_tree.entries.len() || new_index < new_tree.entries.len() {
+        let ordering = if old_index >= old_tree.entries.len() {
             std::cmp::Ordering::Greater
-        } else if new_index >= new_entries.len() {
+        } else if new_index >= new_tree.entries.len() {
             std::cmp::Ordering::Less
         } else {
-            old_entries[old_index]
-                .path
-                .cmp(&new_entries[new_index].path)
+            old_tree.entries[old_index]
+                .name
+                .cmp(&new_tree.entries[new_index].name)
         };
         match ordering {
             std::cmp::Ordering::Less => {
-                let entry = &old_entries[old_index];
-                changes.push(TreeChange {
-                    path: entry.path.clone(),
-                    old_kind: entry.kind,
-                    new_kind: KIND_MISSING,
-                    old_id: Some(entry.target),
-                    new_id: None,
-                });
+                let entry = &old_tree.entries[old_index];
+                let old_length = prefix.len();
+                if !prefix.is_empty() {
+                    prefix.push(b'/');
+                }
+                prefix.extend_from_slice(&entry.name);
+                if entry.kind == KIND_SUBTREE {
+                    emit_tree_side(store, entry.target, prefix, output, true, depth + 1)?;
+                } else {
+                    output.push(TreeChange {
+                        path: prefix.clone(),
+                        old_kind: entry.kind,
+                        new_kind: KIND_MISSING,
+                        old_id: Some(entry.target),
+                        new_id: None,
+                    });
+                }
+                prefix.truncate(old_length);
                 old_index += 1;
             }
             std::cmp::Ordering::Greater => {
-                let entry = &new_entries[new_index];
-                changes.push(TreeChange {
-                    path: entry.path.clone(),
-                    old_kind: KIND_MISSING,
-                    new_kind: entry.kind,
-                    old_id: None,
-                    new_id: Some(entry.target),
-                });
+                let entry = &new_tree.entries[new_index];
+                let old_length = prefix.len();
+                if !prefix.is_empty() {
+                    prefix.push(b'/');
+                }
+                prefix.extend_from_slice(&entry.name);
+                if entry.kind == KIND_SUBTREE {
+                    emit_tree_side(store, entry.target, prefix, output, false, depth + 1)?;
+                } else {
+                    output.push(TreeChange {
+                        path: prefix.clone(),
+                        old_kind: KIND_MISSING,
+                        new_kind: entry.kind,
+                        old_id: None,
+                        new_id: Some(entry.target),
+                    });
+                }
+                prefix.truncate(old_length);
                 new_index += 1;
             }
             std::cmp::Ordering::Equal => {
-                let old = &old_entries[old_index];
-                let new = &new_entries[new_index];
-                if old.kind != new.kind || old.target != new.target {
-                    changes.push(TreeChange {
-                        path: old.path.clone(),
-                        old_kind: old.kind,
-                        new_kind: new.kind,
-                        old_id: Some(old.target),
-                        new_id: Some(new.target),
+                let old_entry = &old_tree.entries[old_index];
+                let new_entry = &new_tree.entries[new_index];
+                let old_length = prefix.len();
+                if !prefix.is_empty() {
+                    prefix.push(b'/');
+                }
+                prefix.extend_from_slice(&old_entry.name);
+                if old_entry.kind == KIND_SUBTREE && new_entry.kind == KIND_SUBTREE {
+                    compare_tree_ids(
+                        store,
+                        Some(old_entry.target),
+                        Some(new_entry.target),
+                        prefix,
+                        output,
+                        depth + 1,
+                    )?;
+                } else if old_entry.kind == KIND_SUBTREE {
+                    emit_tree_side(store, old_entry.target, prefix, output, true, depth + 1)?;
+                    output.push(TreeChange {
+                        path: prefix.clone(),
+                        old_kind: KIND_MISSING,
+                        new_kind: new_entry.kind,
+                        old_id: None,
+                        new_id: Some(new_entry.target),
+                    });
+                } else if new_entry.kind == KIND_SUBTREE {
+                    output.push(TreeChange {
+                        path: prefix.clone(),
+                        old_kind: old_entry.kind,
+                        new_kind: KIND_MISSING,
+                        old_id: Some(old_entry.target),
+                        new_id: None,
+                    });
+                    emit_tree_side(store, new_entry.target, prefix, output, false, depth + 1)?;
+                } else if old_entry.kind != new_entry.kind || old_entry.target != new_entry.target {
+                    output.push(TreeChange {
+                        path: prefix.clone(),
+                        old_kind: old_entry.kind,
+                        new_kind: new_entry.kind,
+                        old_id: Some(old_entry.target),
+                        new_id: Some(new_entry.target),
                     });
                 }
+                prefix.truncate(old_length);
                 old_index += 1;
                 new_index += 1;
             }
         }
     }
+    Ok(())
+}
+
+pub fn compare_trees(
+    store: &mut Store,
+    old_tree: Option<Id>,
+    new_tree: Option<Id>,
+) -> Result<Vec<TreeChange>> {
+    let mut changes = Vec::new();
+    compare_tree_ids(store, old_tree, new_tree, &mut Vec::new(), &mut changes, 0)?;
+    changes.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(changes)
 }
 

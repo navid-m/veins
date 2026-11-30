@@ -64,10 +64,28 @@ struct PackFile {
     map: Option<Mapping>,
 }
 
+#[derive(Clone, Copy)]
+struct MasterEntry {
+    id: Id,
+    pack: u32,
+    offset: u64,
+}
+
+struct MasterIndex {
+    entries: Vec<MasterEntry>,
+    // False when some pack had no loadable index during `preload`. Misses then
+    // fall back to the per-pack scan, which can retry a late index write.
+    complete: bool,
+}
+
 pub struct Store {
     root: PathBuf,
     packs: Vec<PackFile>,
     last_pack: usize,
+    // Merged index over every loaded pack, sorted by object id. Built by
+    // `preload`; it turns an object lookup from one binary search per pack into
+    // a single binary search over the whole store.
+    master: Option<MasterIndex>,
 }
 
 impl Store {
@@ -76,6 +94,7 @@ impl Store {
             root: root.to_path_buf(),
             packs: Vec::new(),
             last_pack: 0,
+            master: None,
         };
         store.refresh()?;
         Ok(store)
@@ -91,6 +110,7 @@ impl Store {
         for pack in &self.packs {
             known.insert(pack.path.clone());
         }
+        let mut added = false;
         if let Ok(entries) = fs::read_dir(&directory) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -112,14 +132,19 @@ impl Store {
                     file: None,
                     map: None,
                 });
+                added = true;
             }
         }
-        self.packs.sort_by(|left, right| {
-            right
-                .mtime_ns
-                .cmp(&left.mtime_ns)
-                .then_with(|| left.path.cmp(&right.path))
-        });
+        if added {
+            self.packs.sort_by(|left, right| {
+                right
+                    .mtime_ns
+                    .cmp(&left.mtime_ns)
+                    .then_with(|| left.path.cmp(&right.path))
+            });
+            self.master = None;
+            self.last_pack = 0;
+        }
         Ok(())
     }
 
@@ -249,7 +274,30 @@ impl Store {
         })
     }
 
+    fn master_entry(&self, id: Id) -> Option<MasterEntry> {
+        let master = self.master.as_ref()?;
+        let position = master
+            .entries
+            .binary_search_by(|entry| entry.id.0.cmp(&id.0))
+            .ok()?;
+        master.entries.get(position).copied()
+    }
+
     fn find_loaded(&self, id: Id) -> Option<Location> {
+        match self.master_entry(id) {
+            Some(entry) => {
+                if let Some(location) = self.record_at(entry.pack as usize, entry.offset, Some(id))
+                {
+                    return Some(location);
+                }
+            }
+            None if self.master.as_ref().is_some_and(|master| master.complete) => {
+                // The merged index covers every loadable pack; a miss means
+                // the object is not present.
+                return None;
+            }
+            None => {}
+        }
         for index in 0..self.packs.len() {
             let Some(entry) = self.packs[index].index.as_ref() else {
                 continue;
@@ -266,6 +314,24 @@ impl Store {
     }
 
     pub fn find(&mut self, id: Id) -> Option<Location> {
+        match self.master_entry(id) {
+            Some(entry) => {
+                let pack = entry.pack as usize;
+                self.ensure_mapping(pack);
+                if self.packs.get(pack)?.map.is_none() && !self.open_file(pack) {
+                    return None;
+                }
+                if self.packs.get(pack)?.map.is_some() {
+                    self.packs[pack].file = None;
+                }
+                if let Some(location) = self.record_at(pack, entry.offset, Some(id)) {
+                    self.last_pack = pack;
+                    return Some(location);
+                }
+            }
+            None if self.master.as_ref().is_some_and(|master| master.complete) => return None,
+            None => {}
+        }
         let hint = self.last_pack;
         if hint < self.packs.len() {
             if let Some(location) = self.find_in_pack(hint, id) {
@@ -408,6 +474,41 @@ impl Store {
                 self.open_file(index);
             }
         }
+
+        let total: usize = self
+            .packs
+            .iter()
+            .filter_map(|pack| pack.index.as_ref())
+            .map(|index| index.entries.len())
+            .sum();
+        if total == 0 {
+            self.master = None;
+            return Ok(());
+        }
+        let complete = self.packs.iter().all(|pack| pack.index.is_some());
+        let mut entries = Vec::with_capacity(total);
+        for (pack, file) in self.packs.iter().enumerate() {
+            let Some(index) = file.index.as_ref() else {
+                continue;
+            };
+            for entry in &index.entries {
+                entries.push(MasterEntry {
+                    id: entry.id,
+                    pack: pack as u32,
+                    offset: entry.offset,
+                });
+            }
+        }
+        // Packs are ordered newest first, so sorting by pack keeps the newest
+        // copy of a duplicated object when duplicates are removed.
+        entries.sort_unstable_by(|left, right| {
+            left.id
+                .0
+                .cmp(&right.id.0)
+                .then_with(|| left.pack.cmp(&right.pack))
+        });
+        entries.dedup_by(|left, right| left.id == right.id);
+        self.master = Some(MasterIndex { entries, complete });
         Ok(())
     }
 
