@@ -28,7 +28,7 @@ pub fn run(arguments: &[String]) -> u8 {
 fn dispatch(arguments: &[String]) -> Result<u8> {
     let Some(command) = arguments.first() else {
         usage();
-        return Ok(1);
+        return Ok(0);
     };
     let rest = &arguments[1..];
     match command.as_str() {
@@ -71,7 +71,10 @@ fn dispatch(arguments: &[String]) -> Result<u8> {
         | "auth" | "access" | "whoami" => net_cmd::run(command, rest),
         "git" => net_cmd::git(rest),
         "help" | "-help" | "-h" => info::help(rest),
-        _ => Err(crate::Error::new(format!("unknown command: {command}"))),
+        _ => {
+            usage();
+            return Err(crate::Error::new(format!("unknown command: {command}")));
+        }
     }
 }
 
