@@ -1155,7 +1155,7 @@ pub fn op(arguments: &[String]) -> Result<u8> {
         ));
     };
     match sub.as_str() {
-        "log" => op_log(),
+        "log" | "l" => op_log(),
         "restore" => op_restore(arguments.get(1)),
         "revert" => op_revert(arguments.get(1)),
         _ => Err(Error::new(format!("unknown op subcommand: {sub}"))),

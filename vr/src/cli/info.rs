@@ -26,7 +26,7 @@ pub fn help(arguments: &[String]) -> Result<u8> {
         return Ok(0);
     };
     let text = match command.as_str() {
-        "log" => {
+        "log" | "l" => {
             "usage: vn log [-a] [-rev <revset>] [-lN | -fN] [-no-col-titles] [-p]\n\
              \nshow commit history, newest first\n\
              \noptions:\n  -a, -all                  show the entire history\n  -rev <revset>             show only the given revision set\n  -lN, -l <N>               show the last N commits (newest N)\n  -fN, -f <N>               show the first N commits (oldest N)\n  -no-col-titles            omit column titles\n  -p                        page the full history through the pager\n"

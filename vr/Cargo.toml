@@ -1,8 +1,8 @@
 [package]
-name = "veins-rust"
+name = "veins"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "GPL-3.0-only"
 
 [[bin]]
 name = "vn"
@@ -14,7 +14,10 @@ flate2 = "1"
 libc = "0.2"
 rayon = "1.12"
 ring = "0.17"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+rustls = { version = "0.23", default-features = false, features = [
+  "ring",
+  "std",
+] }
 rustls-native-certs = "0.8"
 rustls-pki-types = { version = "1", features = ["std"] }
 webpki-roots = "1"

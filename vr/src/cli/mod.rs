@@ -34,7 +34,7 @@ fn dispatch(arguments: &[String]) -> Result<u8> {
     match command.as_str() {
         "init" => commands::init::run(rest),
         "status" | "stat" => status::run(rest),
-        "log" => history::log(rest),
+        "log" | "l" => history::log(rest),
         "show" => history::show(rest),
         "hash" => history::hash(rest),
         "ls" => history::list(rest),
