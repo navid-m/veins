@@ -2619,15 +2619,18 @@ void show_help() {
 }
 
 void show_bmk() {
-    std::cout << "usage: vn bmk <set|mv|ls|rm> ...\n\n";
+    std::cout << "usage: vn bmk <set|mv|rename|ls|rm> ...\n\n";
     std::cout << "manage named, movable pointers to commits (branches)\n\n";
     std::cout << "subcommands:\n";
     std::cout << "  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n";
     std::cout << "  mv <name> [-rev <rev>]    alias of set\n";
+    std::cout << "  rename [<old>] <new>      rename a bookmark (default: current)\n";
     std::cout << "  ls [-no-col-titles]       list bookmarks\n";
     std::cout << "  rm <name>                 delete a bookmark\n\n";
     std::cout << "examples:\n";
     std::cout << "  vn bmk set main\n";
+    std::cout << "  vn bmk rename main trunk\n";
+    std::cout << "  vn bmk rename trunk\n";
     std::cout << "  vn new main\n";
     std::cout << "  vn co main\n";
 }

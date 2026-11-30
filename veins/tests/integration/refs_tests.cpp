@@ -26,6 +26,46 @@ void refs_bookmarks(test::Context& t) {
     f.failed({"bmk", "rm", "missing"}, "no such bookmark");
 }
 
+void refs_bookmark_rename(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write("f.txt", "one\n");
+    f.commit("one");
+    const std::string one = f.hash("@");
+    f.vn({"bmk", "set", "main", "-rev", one});
+    f.vn({"bmk", "set", "feature", "-rev", one});
+    f.vn({"bmk", "set", "main", "-rev", one});
+    t.expect_contains(f.vn({"cfg"}).out, "bookmark.current = main");
+
+    f.vn({"bmk", "rename", "trunk"});
+    std::string listing = f.vn({"bmk", "ls"}).out;
+    t.expect_contains(listing, "trunk");
+    t.expect_not_contains(listing, "main");
+    t.expect_contains(listing, "feature");
+    t.expect_contains(f.vn({"cfg"}).out, "bookmark.current = trunk");
+    t.expect_eq(f.hash("trunk"), one);
+
+    f.vn({"bmk", "rename", "feature", "side"});
+    listing = f.vn({"bmk", "ls"}).out;
+    t.expect_contains(listing, "side");
+    t.expect_not_contains(listing, "feature");
+    t.expect_contains(f.vn({"cfg"}).out, "bookmark.current = trunk");
+    t.expect_eq(f.hash("side"), one);
+
+    f.failed({"bmk", "rename"}, "requires");
+    f.failed({"bmk", "rename", "missing", "x"}, "no such bookmark");
+    f.failed({"bmk", "rename", "side", "trunk"}, "already exists");
+    f.failed({"bmk", "rename", "bad name"}, "invalid bookmark name");
+
+    f.write("f.txt", "two\n");
+    f.commit("two");
+    t.expect_ne(f.hash("trunk"), one);
+    t.expect_eq(f.hash("trunk").substr(0, 12), f.commit_for_message("two"));
+
+    f.vn({"bmk", "rm", "trunk"});
+    f.failed({"bmk", "rename", "nameless"}, "no current bookmark");
+}
+
 void refs_current_bookmark(test::Context& t) {
     VnFixture f;
     f.init();
@@ -77,6 +117,7 @@ test::Suite refs_suite() {
     return {"refs",
             {
                 {"bookmarks", refs_bookmarks},
+                {"bookmark_rename", refs_bookmark_rename},
                 {"current_bookmark", refs_current_bookmark},
                 {"tags", refs_tags},
                 {"remote_configuration", refs_remote_configuration},

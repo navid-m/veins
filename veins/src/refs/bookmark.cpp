@@ -161,6 +161,91 @@ int bmk_set(const std::vector<std::string>& args, std::size_t start) {
     return 0;
 }
 
+int bmk_rename(const std::vector<std::string>& args, std::size_t start) {
+    std::vector<std::string> names;
+    bool end_flags = false;
+    for (std::size_t i = start; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (!end_flags && arg == "--") {
+            end_flags = true;
+        } else if (!end_flags && bmk_is_flag(arg)) {
+            error_prefix();
+            std::cout << "unknown flag: " << arg << "\n";
+            return 1;
+        } else {
+            names.push_back(arg);
+        }
+    }
+    if (names.empty() || names.size() > 2) {
+        error_prefix();
+        std::cout << "bmk rename requires [<old>] <new>\n";
+        return 1;
+    }
+
+    const auto root = discover_repo(".");
+    if (!root) {
+        error_prefix();
+        std::cout << "not a veins repository\n";
+        return 1;
+    }
+
+    std::string name;
+    std::string new_name;
+    if (names.size() == 1) {
+        const auto current = current_bookmark_name(*root);
+        if (!current) {
+            error_prefix();
+            std::cout << "no current bookmark\n";
+            return 1;
+        }
+        name = *current;
+        new_name = names.front();
+    } else {
+        name = names[0];
+        new_name = names[1];
+    }
+    if (!valid_bookmark_name(new_name)) {
+        error_prefix();
+        std::cout << "invalid bookmark name: " << new_name << "\n";
+        return 1;
+    }
+
+    Store store = Store::open_all(*root);
+    auto tx = Txn::begin(*root, store);
+    if (!tx) {
+        error_prefix();
+        std::cout << "cannot load repository state\n";
+        return 1;
+    }
+    const auto existing = find_bookmark(tx->view(), name);
+    if (!existing) {
+        error_prefix();
+        std::cout << "no such bookmark: " << name << "\n";
+        return 1;
+    }
+    if (name == new_name) {
+        info_prefix();
+        std::cout << "bookmark " << name << " is already named that\n";
+        return 0;
+    }
+    if (find_bookmark(tx->view(), new_name)) {
+        error_prefix();
+        std::cout << "bookmark already exists: " << new_name << "\n";
+        return 1;
+    }
+
+    tx->view().bookmarks[*existing].name = new_name;
+    rebuild_heads(tx->view());
+    const auto status = tx->finish("bookmark rename " + name + " -> " + new_name);
+    if (!status)
+        return 1;
+    if (auto current = current_bookmark_name(*root); current && *current == name)
+        (void)set_current_bookmark(*root, new_name);
+    info_prefix();
+    std::cout << "renamed bookmark " << name << " to " << new_name << "\n";
+    return 0;
+}
+
 int bmk_delete(const std::vector<std::string>& args, std::size_t start) {
     std::string name;
     bool end_flags = false;
@@ -315,13 +400,14 @@ int bmk_list(const std::vector<std::string>& args, std::size_t start) {
 }
 
 void bmk_usage() {
-    std::cout << "usage: vn bmk <set|mv|ls|rm> ...\n";
+    std::cout << "usage: vn bmk <set|mv|rename|ls|rm> ...\n";
     std::cout << "\n";
     std::cout << "manage named, movable pointers to commits (branches)\n";
     std::cout << "\n";
     std::cout << "subcommands:\n";
     std::cout << "  set <name> [-rev <rev>]   create or move a bookmark (default: @)\n";
     std::cout << "  mv <name> [-rev <rev>]    alias of set\n";
+    std::cout << "  rename [<old>] <new>      rename a bookmark (default: current)\n";
     std::cout << "  ls [-no-col-titles]       list bookmarks\n";
     std::cout << "  rm <name>                 delete a bookmark\n";
 }
@@ -336,6 +422,8 @@ int bmk_run(const std::vector<std::string>& args) {
     const std::string& sub = args[2];
     if (sub == "set" || sub == "mv")
         return bmk_set(args, 3);
+    if (sub == "rename")
+        return bmk_rename(args, 3);
     if (sub == "ls")
         return bmk_list(args, 3);
     if (sub == "rm")
