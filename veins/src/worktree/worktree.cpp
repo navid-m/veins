@@ -1173,9 +1173,12 @@ int checkout_run(const fs::path& root, std::string_view rev) {
         }
     }
 
-    const int materialized = checkout_materialize_commit(root, store, old_root, commit->root_tree);
+    Progress progress("checking out files");
+    const int materialized =
+        checkout_materialize_commit(root, store, old_root, commit->root_tree, &progress);
     if (materialized != 0)
         return materialized;
+    progress.finish();
 
     if (!wc || std::memcmp(wc->data(), target->data(), ID_LEN) != 0) {
         bool already_empty_child = false;
