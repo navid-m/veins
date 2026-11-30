@@ -275,8 +275,14 @@ fn append_blob(store: &Store, id: Id, output: &mut Vec<u8>, depth: usize) -> Res
             output.extend_from_slice(&blob.data);
         }
         BlobForm::Leaf => {
+            let total: u64 = blob.entries.iter().map(|entry| entry.length).sum();
+            if let Ok(total) = usize::try_from(total) {
+                if total <= crate::object::MAX_OBJECT_BODY {
+                    output.reserve(total);
+                }
+            }
             for entry in blob.entries {
-                let Some(chunk) = store.body_loaded(entry.id, TYPE_CHUNK)? else {
+                let Some(chunk) = store.body_raw_loaded(entry.id, TYPE_CHUNK)? else {
                     return Ok(false);
                 };
                 output.extend_from_slice(&chunk);
@@ -305,6 +311,92 @@ pub fn read_blob_loaded(store: &Store, id: Id) -> Result<Option<Vec<u8>>> {
 pub fn read_blob(store: &mut Store, id: Id) -> Result<Option<Vec<u8>>> {
     store.preload()?;
     read_blob_loaded(store, id)
+}
+
+#[derive(Default)]
+pub struct BlobMeasure {
+    pub bytes: u64,
+    pub lines: u64,
+    pub has_nul: bool,
+    line_has_content: bool,
+}
+
+fn scan_blob_bytes(data: &[u8], out: &mut BlobMeasure) {
+    if out.bytes < 8192 {
+        let prefix = data.len().min((8192 - out.bytes) as usize);
+        if data[..prefix].contains(&0) {
+            out.has_nul = true;
+        }
+    }
+    let mut start = 0;
+    while start < data.len() {
+        let end = data[start..]
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|offset| start + offset)
+            .unwrap_or(data.len());
+        if !out.line_has_content
+            && data[start..end]
+                .iter()
+                .any(|byte| !matches!(*byte, b' ' | b'\t' | b'\r'))
+        {
+            out.line_has_content = true;
+        }
+        if end >= data.len() {
+            break;
+        }
+        if out.line_has_content {
+            out.lines += 1;
+        }
+        out.line_has_content = false;
+        start = end + 1;
+    }
+    out.bytes += data.len() as u64;
+}
+
+fn measure_blob_into(
+    store: &Store,
+    id: Id,
+    output: &mut BlobMeasure,
+    depth: usize,
+) -> Result<bool> {
+    if depth > 64 {
+        return Err(Error::new("blob nesting too deep"));
+    }
+    let Some(body) = store.body_raw_loaded(id, TYPE_BLOB)? else {
+        return Ok(false);
+    };
+    let blob = blob::decode(&body)?;
+    match blob.form {
+        BlobForm::Inline => scan_blob_bytes(&blob.data, output),
+        BlobForm::Leaf => {
+            for entry in blob.entries {
+                let Some(chunk) = store.body_raw_loaded(entry.id, TYPE_CHUNK)? else {
+                    return Ok(false);
+                };
+                scan_blob_bytes(&chunk, output);
+            }
+        }
+        BlobForm::Interior => {
+            for entry in blob.entries {
+                if !measure_blob_into(store, entry.id, output, depth + 1)? {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+pub fn measure_blob_loaded(store: &Store, id: Id, output: &mut BlobMeasure) -> Result<bool> {
+    if !measure_blob_into(store, id, output, 0)? {
+        return Ok(false);
+    }
+    if output.line_has_content {
+        output.lines += 1;
+        output.line_has_content = false;
+    }
+    Ok(true)
 }
 
 #[derive(Clone)]

@@ -546,17 +546,16 @@ pub fn inf(arguments: &[String]) -> Result<u8> {
 
         let measure = |entry: &&tree::FlatEntry| -> FileResult {
             let attributes = rules.lookup(&String::from_utf8_lossy(&entry.path));
-            let data = graph::read_blob_loaded(&store, entry.target)
+            let mut measured = graph::BlobMeasure::default();
+            let ok = graph::measure_blob_loaded(&store, entry.target, &mut measured)
                 .ok()
-                .flatten()
-                .unwrap_or_default();
+                .unwrap_or(false);
             let binary = attributes.text == AttributeText::Binary
-                || (attributes.text == AttributeText::Auto
-                    && data.iter().take(8192).any(|byte| *byte == 0));
+                || (attributes.text == AttributeText::Auto && measured.has_nul);
             FileResult {
                 ext: ext_of(&entry.path),
-                lines: if binary { 0 } else { count_nonblank(&data) },
-                bytes: data.len() as u64,
+                lines: if binary || !ok { 0 } else { measured.lines },
+                bytes: if ok { measured.bytes } else { 0 },
                 generated: attributes.generated,
             }
         };
@@ -836,25 +835,3 @@ fn ext_of(path: &[u8]) -> String {
     }
 }
 
-fn count_nonblank(data: &[u8]) -> u64 {
-    let mut count = 0;
-    let mut start = 0;
-    while start <= data.len() {
-        let end = data[start..]
-            .iter()
-            .position(|byte| *byte == b'\n')
-            .map(|offset| start + offset)
-            .unwrap_or(data.len());
-        if data[start..end]
-            .iter()
-            .any(|byte| !matches!(*byte, b' ' | b'\t' | b'\r'))
-        {
-            count += 1;
-        }
-        if end >= data.len() {
-            break;
-        }
-        start = end + 1;
-    }
-    count
-}

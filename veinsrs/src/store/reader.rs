@@ -368,10 +368,22 @@ impl Store {
         Ok(Some(body))
     }
 
+    /// Read a body without re-hashing it, for callers that only inspect contents.
+    pub fn body_raw_loaded(&self, id: Id, expected: u8) -> Result<Option<Vec<u8>>> {
+        let Some(location) = self.find_loaded(id) else {
+            return Ok(None);
+        };
+        if location.kind != expected {
+            return Ok(None);
+        }
+        Ok(Some(self.get_at(location, 0)?))
+    }
+
     pub fn preload(&mut self) -> Result<()> {
         for index in 0..self.packs.len() {
             self.ensure_index(index);
             self.open_file(index);
+            self.ensure_mapping(index);
         }
         Ok(())
     }

@@ -246,18 +246,18 @@ fn build_dir(
     // Spinning up rayon costs more than it saves for the small, common case;
     // only parallelise once there is enough hashing work to amortise it.
     const PARALLEL_HASH_MIN_BYTES: u64 = 32 * 1024 * 1024;
-    let built: Vec<Option<blob::BlobBuild>> = if job_bytes >= PARALLEL_HASH_MIN_BYTES {
+    let built: Vec<Option<(blob::BlobBuild, bool)>> = if job_bytes >= PARALLEL_HASH_MIN_BYTES {
         jobs.par_iter()
-            .map(|index| read_build(&plans[*index].path, &plans[*index].rel, attributes))
+            .map(|index| read_build(&plans[*index], attributes))
             .collect()
     } else {
         jobs.iter()
-            .map(|index| read_build(&plans[*index].path, &plans[*index].rel, attributes))
+            .map(|index| read_build(&plans[*index], attributes))
             .collect()
     };
 
     for (job, build) in jobs.iter().zip(built) {
-        let Some(build) = build else {
+        let Some((build, trusted)) = build else {
             state.failed = true;
             return Ok(None);
         };
@@ -265,6 +265,7 @@ fn build_dir(
             txn.add_known(object.kind, object.id, object.body);
         }
         plans[*job].target = Some(build.root);
+        plans[*job].trusted = plans[*job].trusted || trusted;
     }
 
     let mut entries = Vec::with_capacity(plans.len());
@@ -365,21 +366,25 @@ fn build_dir(
     Ok(Some(txn.add_object(TYPE_TREE, tree::encode(&entries)?)))
 }
 
-fn read_build(
-    path: &Path,
-    relative: &[u8],
-    attributes: &AttributeRules,
-) -> Option<blob::BlobBuild> {
-    let data = core::read_file_opt(path, 0)?;
-    let path_attributes = attributes.lookup(&String::from_utf8_lossy(relative));
-    if path_attributes.eol != AttributeEol::None && path_attributes.text != AttributeText::Binary {
-        Some(blob::build(&attributes::normalize_eol(
-            &data,
-            path_attributes.eol,
-        )))
+fn read_build(plan: &Plan, attributes: &AttributeRules) -> Option<(blob::BlobBuild, bool)> {
+    let data = core::read_file_opt(&plan.path, 0)?;
+    let path_attributes = attributes.lookup(&String::from_utf8_lossy(&plan.rel));
+    let build = if path_attributes.eol != AttributeEol::None
+        && path_attributes.text != AttributeText::Binary
+    {
+        blob::build(&attributes::normalize_eol(&data, path_attributes.eol))
     } else {
-        Some(blob::build(&data))
-    }
+        blob::build(&data)
+    };
+    let trusted = plan.info.mtime_ns % 1_000_000 != 0
+        && core::stat_path(&plan.path).is_some_and(|again| {
+            again.size == plan.info.size
+                && again.mtime_ns == plan.info.mtime_ns
+                && again.inode == plan.info.inode
+                && again.kind == plan.info.kind
+                && again.executable == plan.info.executable
+        });
+    Some((build, trusted))
 }
 
 fn read_blob_from_bytes(txn: &mut Txn, data: &[u8]) -> Option<Id> {
