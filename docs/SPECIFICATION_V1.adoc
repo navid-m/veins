@@ -795,7 +795,7 @@ Lazy import is an importer fast path. Repositories created by a native veins clo
 
 Bookmarks map to git branches (`refs/heads/<name>`), and tags to git tags (`refs/tags/<name>`). Tags are created natively with `vn tag set` or imported from git. A bookmark's remote tracking state is stored in `remote_refs` of the view and mirrored under `refs/remotes/<remote>/` in the mirror. Fetching moves remote refs, not local bookmarks. Local bookmarks move on explicit command or merge.
 
-`vn git mirror push [<remote>]` exports every bookmark and tag and force-pushes them to the selected git remote. `vn git mirror psh` is an alias. `-prune` deletes remote branches and tags absent from the current view; `-dry-run` previews the push, and `-strict` fails when a ref cannot be exported. `vn git mirror pt <tag> [<remote>]` exports and force-pushes one tag only. Without an explicit remote, the commands use `git.mirror`, then `origin`, then the only configured git remote.
+`vn git mirror push [<remote>]` exports every bookmark and tag and force-pushes them to the selected git remote. `vn git mirror psh` is an alias. `vn git mirror list` (or `ls`) lists configured git mirror remotes and marks the default. `-prune` deletes remote branches and tags absent from the current view; `-dry-run` previews the push, and `-strict` fails when a ref cannot be exported. `vn git mirror pt <tag> [<remote>]` exports and force-pushes one tag only. Without an explicit remote, the commands use `git.mirror`, then `origin`, then the only configured git remote. Git remotes are stored under `git.remote.<name>.*`; native remotes use `remote.<name>.*`.
 
 === Pull request workflow
 

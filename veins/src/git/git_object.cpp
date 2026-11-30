@@ -1120,7 +1120,7 @@ bool write_ref(const fs::path& git_dir, std::string_view name, const Oid& oid) {
 }
 
 std::string remote_key(std::string_view remote, std::string_view field) {
-    std::string out = "remote.";
+    std::string out = "git.remote.";
     out += remote;
     out.push_back('.');
     out += field;
@@ -1139,10 +1139,10 @@ std::vector<std::string> list_remotes(const fs::path& root) {
         if (end == std::string_view::npos)
             end = text.size();
         const std::string_view line = text.substr(start, end - start);
-        if (line.starts_with("remote.")) {
-            const std::size_t dot = line.find(".url", 7);
-            if (dot != std::string_view::npos && dot > 7)
-                out.emplace_back(line.substr(7, dot - 7));
+        if (line.starts_with("git.remote.")) {
+            const std::size_t dot = line.find(".url", 11);
+            if (dot != std::string_view::npos && dot > 11)
+                out.emplace_back(line.substr(11, dot - 11));
         }
         if (end == text.size())
             break;

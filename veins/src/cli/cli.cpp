@@ -2849,7 +2849,7 @@ void show_git() {
     std::cout << "  fetch [<remote>] [path]   git fetch into the mirror, then import\n";
     std::cout << "  push [<remote>] <bookmark> [path]\n";
     std::cout << "                            export and git push a bookmark\n";
-    std::cout << "  mirror <push|pt> ...      mirror all refs or one tag to a git remote\n";
+    std::cout << "  mirror <push|list|pt> ... mirror all refs or one tag to a git remote\n";
     std::cout << "  remote <add|list|remove>  manage git remotes\n\n";
     std::cout << "run 'vn help git <subcommand>' for details\n";
 }
@@ -2883,9 +2883,10 @@ void show_git_materialize() {
 }
 
 void show_git_mirror() {
-    std::cout << "usage: vn git mirror <push|pt> ...\n\n";
+    std::cout << "usage: vn git mirror <push|list|pt> ...\n\n";
     std::cout << "mirror veins refs to a git remote\n\n";
     std::cout << "subcommands:\n";
+    std::cout << "  list, ls [path]           list git mirror remotes\n";
     std::cout << "  push, psh [<remote>] [path]\n";
     std::cout << "                            export and push all bookmarks and tags\n";
     std::cout << "  pt <tag> [<remote>] [path]\n";

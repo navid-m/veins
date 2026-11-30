@@ -163,6 +163,28 @@ void git_mirror_push_and_tag(test::Context& t) {
 #endif
 }
 
+void git_remote_namespace(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.vn({"remote", "add", "native", "file:///tmp/native"});
+    f.vn({"git", "remote", "add", "mirror", "file:///tmp/mirror"});
+
+    const std::string native = f.vn({"remote", "list"}).out;
+    t.expect_contains(native, "native");
+    t.expect_not_contains(native, "mirror");
+
+    const std::string git = f.vn({"git", "remote", "list"}).out;
+    t.expect_contains(git, "mirror");
+    t.expect_not_contains(git, "native");
+
+    f.vn({"cfg", "git.mirror", "mirror"});
+    const std::string mirrors = f.vn({"git", "mirror", "list"}).out;
+    t.expect_contains(mirrors, "NAME\tURL\tDEFAULT");
+    t.expect_contains(mirrors, "mirror\tfile:///tmp/mirror\t*");
+    t.expect_not_contains(mirrors, "native");
+    t.expect_contains(f.vn({"git", "mirror", "ls"}).out, "mirror");
+}
+
 } // namespace
 
 test::Suite git_suite() {
@@ -172,6 +194,7 @@ test::Suite git_suite() {
                 {"invalid_import", git_bridge_invalid_import},
                 {"import_remote_options", git_bridge_import_remote_options},
                 {"mirror_push_and_tag", git_mirror_push_and_tag},
+                {"remote_namespace", git_remote_namespace},
             }};
 }
 } // namespace vn::integration

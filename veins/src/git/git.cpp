@@ -1670,7 +1670,7 @@ void git_import_configure_remote(const fs::path& root, std::string_view url,
                                  std::string_view name) {
     if (name.empty())
         name = "o";
-    const std::string url_key = git::remote_key(name, "url");
+    const std::string url_key = "remote." + std::string(name) + ".url";
     if (url.empty()) {
         if (!repo_config_value(root, url_key)) {
             warning_prefix();
@@ -1897,9 +1897,10 @@ std::optional<std::string> resolve_mirror_remote(const fs::path& root,
 }
 
 void git_mirror_usage() {
-    std::cout << "usage: vn git mirror <push|pt> ...\n\n";
+    std::cout << "usage: vn git mirror <push|list|pt> ...\n\n";
     std::cout << "mirror veins refs to a git remote\n\n";
     std::cout << "subcommands:\n";
+    std::cout << "  list, ls [path]            list git mirror remotes\n";
     std::cout << "  push, psh [<remote>] [path]\n";
     std::cout << "                            export and push all bookmarks and "
                  "tags\n";
@@ -1920,6 +1921,50 @@ int git_mirror_cli(const std::vector<std::string>& args) {
         return 1;
     }
     const std::string& sub = args[3];
+    if (sub == "list" || sub == "ls") {
+        if (args.size() > 5) {
+            error_prefix();
+            std::cout << "git mirror list takes at most one path\n";
+            return 1;
+        }
+        const std::string repo_path = args.size() == 5 ? args[4] : ".";
+        if (!repo_path.empty() && repo_path.front() == '-') {
+            error_prefix();
+            std::cout << "unknown flag: " << repo_path << "\n";
+            return 1;
+        }
+        const auto root = discover_repo(path_from_bytes(repo_path));
+        if (!root) {
+            error_prefix();
+            std::cout << "not a veins repository\n";
+            return 1;
+        }
+        const auto names = git::list_remotes(*root);
+        if (names.empty()) {
+            info_prefix();
+            std::cout << "no git remotes configured\n";
+            return 0;
+        }
+        std::optional<std::string> default_name;
+        if (auto configured = repo_config_value(*root, "git.mirror");
+            configured && !configured->empty()) {
+            if (std::find(names.begin(), names.end(), *configured) != names.end())
+                default_name = *configured;
+        }
+        if (!default_name) {
+            if (std::find(names.begin(), names.end(), "origin") != names.end())
+                default_name = std::string("origin");
+            else if (names.size() == 1)
+                default_name = names.front();
+        }
+        std::cout << "NAME\tURL\tDEFAULT\n";
+        for (const auto& name : names) {
+            const auto url = repo_config_value(*root, git::remote_key(name, "url"));
+            std::cout << name << '\t' << (url ? *url : std::string()) << '\t'
+                      << (default_name && *default_name == name ? "*" : "") << '\n';
+        }
+        return 0;
+    }
     const bool mirror_push = sub == "push" || sub == "psh";
     const bool mirror_tag = sub == "pt";
     if (!mirror_push && !mirror_tag) {
