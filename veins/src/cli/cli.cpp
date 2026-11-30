@@ -2810,7 +2810,7 @@ void show_git_materialize() {
 
 void show_git_mirror() {
     std::cout << "usage: vn git mirror <push|pt> ...\n\n";
-    std::cout << "mirror Veins refs to a git remote\n\n";
+    std::cout << "mirror veins refs to a git remote\n\n";
     std::cout << "subcommands:\n";
     std::cout << "  push, psh [<remote>] [path]\n";
     std::cout << "                            export and push all bookmarks and tags\n";
