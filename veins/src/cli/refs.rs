@@ -73,7 +73,7 @@ fn bookmark_usage() {
     println!("  mv <name> [-rev <rev>]    alias of set");
     println!("  rename [<old>] <new>      rename a bookmark (default: current)");
     println!("  ls [-no-col-titles]       list bookmarks (* marks the current one)");
-    println!("  rm <name>                 delete a bookmark");
+    println!("  rm <name> [-push]         delete a bookmark, and from the remote with -push");
     println!();
     println!("examples:");
     println!("  vn bmk rename main trunk");
@@ -209,10 +209,13 @@ fn bookmark_set(arguments: &[String]) -> Result<u8> {
 
 fn bookmark_remove(arguments: &[String]) -> Result<u8> {
     let mut name = String::new();
+    let mut push = false;
     let mut end_flags = false;
     for argument in arguments {
         if !end_flags && argument == "--" {
             end_flags = true;
+        } else if !end_flags && argument == "-push" {
+            push = true;
         } else if !end_flags && core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else if !name.is_empty() {
@@ -230,6 +233,9 @@ fn bookmark_remove(arguments: &[String]) -> Result<u8> {
     let Some(index) = ops::find_bookmark(txn.view(), name.as_bytes()) else {
         return Err(Error::new(format!("no such bookmark: {name}")));
     };
+    if push {
+        super::net_cmd::delete_remote_ref(&root, &name, false)?;
+    }
     txn.view_mut().bookmarks.remove(index);
     ops::rebuild_heads(txn.view_mut());
     txn.finish(&format!("bookmark delete {name}"))?;
@@ -354,7 +360,7 @@ fn tag_usage() {
     println!("subcommands:");
     println!("  set <name> [-rev <rev>]   create or move a tag (default: @)");
     println!("  ls [-no-col-titles]       list tags");
-    println!("  rm <name>                 delete a tag");
+    println!("  rm <name> [-push]         delete a tag, and from the remote with -push");
     println!("  latest                    print the latest tag name");
 }
 
@@ -429,10 +435,13 @@ fn tag_set(arguments: &[String]) -> Result<u8> {
 
 fn tag_remove(arguments: &[String]) -> Result<u8> {
     let mut name = String::new();
+    let mut push = false;
     let mut end_flags = false;
     for argument in arguments {
         if !end_flags && argument == "--" {
             end_flags = true;
+        } else if !end_flags && argument == "-push" {
+            push = true;
         } else if !end_flags && core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else if !name.is_empty() {
@@ -450,6 +459,9 @@ fn tag_remove(arguments: &[String]) -> Result<u8> {
     let Some(index) = ops::find_tag(txn.view(), name.as_bytes()) else {
         return Err(Error::new(format!("no such tag: {name}")));
     };
+    if push {
+        super::net_cmd::delete_remote_ref(&root, &name, true)?;
+    }
     txn.view_mut().tags.remove(index);
     ops::rebuild_heads(txn.view_mut());
     txn.finish(&format!("tag delete {name}"))?;

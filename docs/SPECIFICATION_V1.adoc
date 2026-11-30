@@ -505,7 +505,7 @@ Tags are named, movable pointers to commits. They are stored in `view.tags` and 
 
 * `vn tag set <name> [-rev <rev>]` creates or moves a tag. The default revision is `@`. The command snapshots the working copy first, records one operation, and rejects names that are not valid git ref names.
 * `vn tag ls [-no-col-titles]` lists tags with their target commit and change ID. A `@` marker identifies the tag whose target is the working-copy commit.
-* `vn tag rm <name>` deletes a tag and records one operation. Removing a non-existent tag is an error.
+* `vn tag rm <name> [-push]` deletes a tag and records one operation. Removing a non-existent tag is an error. With `-push`, it also deletes the tag from the active native remote using compare-and-delete; a remote that has already moved causes the deletion to be rejected.
 * `vn tag latest` prints only the tag name and no prefix or decoration. The latest tag is the tag whose target commit has the greatest committer timestamp; ties are broken by natural name order, where digit runs compare numerically (so `v0.0.10` follows `v0.0.9`). If no tags exist the command fails.
 * Tags are exported to `.veins/git` as `refs/tags/<name>` by `vn git export` and are imported from git `refs/tags` by `vn git import`. `vn git push` pushes the requested bookmark; it does not push tags.
 
@@ -908,7 +908,7 @@ The client MAY verify hashes lazily in the background (`-verify=lazy`) but the d
 . `HELLO`, then `AUTH`, then `LIST_REFS`. The session MUST hold the `write` role; the server rejects the push otherwise (see <<sec-auth,Authentication and authorization>>).
 . The client determines the new commits and queries `HAVE_QUERY` for the chunk and manifest IDs that those commits reference but are not known to be on the server.
 . The client sends `PUT_RECORDS` containing the missing objects. The server verifies the hash of every record, enforces <<sec-canon,canonical form and limits>>, and checks *closure*: every object referenced by an accepted object MUST either exist on the server or be in the same push.
-. The client sends `UPDATE_REFS` with the expected old values. If any ref does not match, the update fails entirely, and the client MUST fetch and merge.
+. The client sends `UPDATE_REFS` with the expected old values, including deletions with an absent target. If any ref does not match, the update fails entirely, and the client MUST fetch and merge. `vn bmk rm <name> -push` and `vn tag rm <name> -push` use this flow with the active native remote.
 . Pushing a conflicted commit is refused by default (`push.allow-conflicts = false`). A server MAY accept it.
 
 The operation log is *not* pushed or fetched. Operation history is a local concern.
@@ -1144,7 +1144,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn resolve` | See <<sec-merge,Merging and conflicts>>.
 | `vn regenerate` | Run configured regeneration commands for `merge=regenerate` paths.
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
-| `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers.
+| `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers. `rm -push` also deletes the ref from the active native remote.
 | `vn remote add\|set-url\|list\|remove ...` | Manage native remotes stored in local config.
 | `vn fetch [<remote>]`, `vn pull [<remote>]`, `vn push [<remote>] [<bookmark>]` | Native protocol. All use the active remote when none is given; `push` uses the current bookmark when omitted. `pull` fetches and fast-forwards only the current bookmark, then checks it out.
 | `vn git import [-source:<gitdir>] [-remote:<url>] [-remote-name:<name>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git mirror`, `vn git remote` | Git bridge.

@@ -880,6 +880,59 @@ fn protocol_clone_push_fetch_pull() {
 }
 
 #[test]
+fn bookmark_and_tag_remote_delete() {
+    let f = Fixture::new();
+    let source = f.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    f.vn_in(&source, &["init", "."]);
+    f.write_in(&source, "a.txt", "hello\n");
+    f.vn_in(&source, &["bmk", "set", "master"]);
+    f.vn_in(&source, &["go", "-m", "initial"]);
+    f.vn_in(&source, &["bmk", "set", "feature"]);
+    f.vn_in(&source, &["tag", "set", "v1"]);
+    f.vn_in(&source, &["access", "anonymous", "on"]);
+    let key_output = f.vn_in(&source, &["key", "generate", "integration"]);
+    let public_key = key_output
+        .lines()
+        .find_map(|line| line.strip_prefix("public key: "))
+        .unwrap()
+        .to_string();
+    f.vn_in(
+        &source,
+        &[
+            "access",
+            "add",
+            "-role",
+            "write",
+            "-key",
+            &public_key,
+            "-name",
+            "integration",
+        ],
+    );
+
+    let clone = f.root.join("clone");
+    let url = format!("file://{}", source.display());
+    f.vn_in(&f.root, &["clone", &url, clone.to_str().unwrap()]);
+    f.vn_in(&clone, &["cfg", "remote.o.key", "integration"]);
+    f.vn_in(&clone, &["bmk", "set", "local-only"]);
+
+    f.vn_in(&clone, &["bmk", "rm", "feature", "-push"]);
+    assert!(!f.vn_in(&clone, &["bmk", "ls"]).contains("feature"));
+    let source_bookmarks = f.vn_in(&source, &["bmk", "ls"]);
+    assert!(!source_bookmarks.contains("feature"));
+    assert!(source_bookmarks.contains("master"));
+
+    f.vn_in(&clone, &["tag", "rm", "v1", "-push"]);
+    assert!(!f.vn_in(&clone, &["tag", "ls"]).contains("v1"));
+    assert!(!f.vn_in(&source, &["tag", "ls"]).contains("v1"));
+
+    let absent = f.vn_in(&clone, &["bmk", "rm", "local-only", "-push"]);
+    assert!(absent.contains("already absent"));
+    assert!(!f.vn_in(&clone, &["bmk", "ls"]).contains("local-only"));
+}
+
+#[test]
 fn git_import_materialize_export() {
     if Command::new("git").arg("--version").output().is_err() {
         return;

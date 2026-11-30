@@ -1134,6 +1134,45 @@ fn push(arguments: &[String]) -> Result<u8> {
     Ok(0)
 }
 
+pub(crate) fn delete_remote_ref(root: &Path, name: &str, is_tag: bool) -> Result<bool> {
+    let remote_name = active_remote(root);
+    let url = remote_url(root, &remote_name).ok_or_else(|| Error::new("unknown remote"))?;
+    let key = remote_key_name(root, &remote_name);
+    let repo_name = messages::url_repo_name(&url);
+    let pin =
+        core::repo_config_value(root, &remote_key(&remote_name, "tls-pin")).unwrap_or_default();
+    let connecting = crate::core::Progress::new("connecting to remote", 0);
+    connecting.update(0, true);
+    let mut client = Client::connect(&url, &key, &repo_name, &pin, false)?;
+    let refs = client.list_refs()?;
+    connecting.finish();
+    remember_autopin(root, &remote_name, &client)?;
+    let label = if is_tag { "tag" } else { "bookmark" };
+    let kind = u8::from(is_tag);
+    let Some(remote_target) = refs
+        .iter()
+        .find(|reference| reference.kind == kind && reference.name == name)
+        .map(|reference| reference.target)
+    else {
+        output::info_prefix();
+        println!("remote {label} {name} is already absent from {remote_name}");
+        return Ok(false);
+    };
+    let ref_name = if is_tag {
+        format!("refs/tags/{name}")
+    } else {
+        name.to_string()
+    };
+    client.update_refs(&[UpdateRef {
+        name: ref_name,
+        expected: Some(remote_target),
+        target: None,
+    }])?;
+    output::info_prefix();
+    println!("deleted remote {label} {name} from {remote_name}");
+    Ok(true)
+}
+
 fn gg(arguments: &[String]) -> Result<u8> {
     let first = arguments
         .iter()

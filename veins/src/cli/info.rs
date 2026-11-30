@@ -214,7 +214,7 @@ subcommands:
   mv <name> [-rev <rev>]    alias of set
   rename [<old>] <new>      rename a bookmark (default: current)
   ls [-no-col-titles]       list bookmarks (* marks the current one)
-  rm <name>                 delete a bookmark
+  rm <name> [-push]         delete a bookmark, and from the remote with -push
 
 examples:
   vn bmk set main
@@ -232,7 +232,7 @@ manage named pointers to commits (tags)
 subcommands:
   set <name> [-rev <rev>]   create or move a tag (default: @)
   ls [-no-col-titles]       list tags
-  rm <name>                 delete a tag
+  rm <name> [-push]         delete a tag, and from the remote with -push
   latest                    print the latest tag name
 
 the latest tag is the one whose target commit has the newest
