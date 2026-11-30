@@ -27,6 +27,23 @@ namespace vn {
 
 namespace {
 PromisorFetcher promisor_fetcher;
+
+struct FastIdHash {
+    std::size_t operator()(const Id& id) const noexcept {
+        std::uint64_t h = 1469598103934665603ull;
+        for (auto byte : id) {
+            h ^= byte;
+            h *= 1099511628211ull;
+        }
+        return static_cast<std::size_t>(h);
+    }
+};
+
+struct FastIdEq {
+    bool operator()(const Id& a, const Id& b) const noexcept {
+        return std::memcmp(a.data(), b.data(), ID_LEN) == 0;
+    }
+};
 } // namespace
 
 void set_promisor_fetcher(PromisorFetcher fetcher) {
@@ -907,7 +924,7 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
 
 PackOutput encode_pack(const std::vector<RawObject>& objects, int level) {
     PackOutput output;
-    std::set<Id> seen;
+    std::unordered_set<Id, FastIdHash, FastIdEq> seen;
     std::vector<PendingObject> pending;
     pending.reserve(objects.size());
     for (const auto& object : objects) {
@@ -1050,7 +1067,7 @@ int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std:
 int repack_repository(const fs::path& root, int level, bool verbose) {
     const fs::path source_dir = packs_dir(root);
     std::vector<RawObject> objects;
-    std::set<Id> seen;
+    std::unordered_set<Id, FastIdHash, FastIdEq> seen;
     std::uint64_t before = 0;
     PackScratch scratch;
     auto names = list_directory(source_dir);
