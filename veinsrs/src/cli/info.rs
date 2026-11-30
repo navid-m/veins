@@ -418,7 +418,7 @@ pub fn repack(arguments: &[String]) -> Result<u8> {
         .map_err(|_| Error::new(format!("not a veins repository: {path}")))?;
     let packs = layout::packs_dir(&root);
     let mut objects = Vec::new();
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::store::pack::IdSet::default();
     let mut before = 0u64;
     let mut names = core::list_directory(&packs);
     names.sort();

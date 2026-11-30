@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
@@ -14,6 +15,33 @@ use crate::object::{
     type_valid,
 };
 use crate::store::index::{self, IndexEntry};
+
+/// FNV-1a over the raw bytes of an object id. `Id`'s derived `Hash` writes 32
+/// individual bytes through SipHash, which dominates map-heavy pack encoding.
+pub struct IdHasher(u64);
+
+impl Default for IdHasher {
+    fn default() -> Self {
+        Self(0xcbf2_9ce4_8422_2325)
+    }
+}
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 ^= u64::from(*byte);
+            self.0 = self.0.wrapping_mul(0x100_0000_01b3);
+        }
+    }
+}
+
+pub type IdBuildHasher = BuildHasherDefault<IdHasher>;
+pub type IdMap<V> = HashMap<Id, V, IdBuildHasher>;
+pub type IdSet = HashSet<Id, IdBuildHasher>;
 
 #[derive(Clone)]
 pub struct PackRecord {
@@ -247,7 +275,8 @@ fn compress(data: &[u8], level: i32) -> Option<Vec<u8>> {
         }
         let encoder = slot.as_mut()?;
         encoder.set_compression_level(level).ok()?;
-        let compressed = encoder.compress(data).ok()?;
+        let mut compressed = encoder.compress(data).ok()?;
+        compressed.shrink_to_fit();
         (compressed.len() < data.len()).then_some(compressed)
     })
 }
@@ -275,7 +304,8 @@ fn compress_dict(data: &[u8], dictionary: &[u8], level: i32) -> Option<Vec<u8>> 
         }
         let encoder = slot.as_mut()?;
         encoder.set_dictionary(level, dictionary).ok()?;
-        let compressed = encoder.compress(data).ok()?;
+        let mut compressed = encoder.compress(data).ok()?;
+        compressed.shrink_to_fit();
         (compressed.len() < data.len()).then_some(compressed)
     })
 }
@@ -295,8 +325,8 @@ fn select_pack_deltas(
     base: &mut [Option<usize>],
     level: i32,
 ) {
-    let mut blob_index: HashMap<Id, usize> = HashMap::new();
-    let mut chunk_index: HashMap<Id, usize> = HashMap::new();
+    let mut blob_index: IdMap<usize> = IdMap::default();
+    let mut chunk_index: IdMap<usize> = IdMap::default();
     for index in 0..ids.len() {
         if kinds[index] == TYPE_BLOB {
             blob_index.insert(ids[index], index);
@@ -308,7 +338,7 @@ fn select_pack_deltas(
         return;
     }
 
-    let mut children: HashSet<Id> = HashSet::new();
+    let mut children: IdSet = IdSet::default();
     for index in 0..ids.len() {
         if kinds[index] != TYPE_BLOB {
             continue;
@@ -341,7 +371,7 @@ fn select_pack_deltas(
             fn flatten(
                 id: Id,
                 depth: usize,
-                blob_index: &HashMap<Id, usize>,
+                blob_index: &IdMap<usize>,
                 bodies: &[&[u8]],
                 output: &mut Vec<BlobEntry>,
             ) -> bool {
@@ -389,7 +419,7 @@ fn select_pack_deltas(
 
     let mut parent = vec![usize::MAX; roots.len()];
     {
-        let mut last_root: HashMap<Id, usize> = HashMap::new();
+        let mut last_root: IdMap<usize> = IdMap::default();
         let mut last_bucket: HashMap<u64, Vec<usize>> = HashMap::new();
 
         let score = |target: usize, base_root: usize| -> Option<(usize, usize)> {
@@ -649,7 +679,7 @@ fn select_pack_deltas(
 }
 
 pub fn encode(objects: &[RawObject], level: i32) -> PackOutput {
-    let mut seen = HashSet::new();
+    let mut seen: IdSet = IdSet::default();
     let mut unique = Vec::new();
     for object in objects {
         if type_valid(object.kind) && seen.insert(object.id) {
@@ -701,7 +731,17 @@ pub fn encode(objects: &[RawObject], level: i32) -> PackOutput {
         level,
     );
 
-    let estimate = bodies.iter().map(|body| body.len() + 64).sum::<usize>() + 16;
+    let estimate = (0..unique.len())
+        .map(|index| {
+            let stored = if base[index].is_some() || compression[index] != 0 {
+                compressed[index].len() + 10
+            } else {
+                bodies[index].len()
+            };
+            stored + 64
+        })
+        .sum::<usize>()
+        + 16;
     let mut writer = Writer::with_capacity(estimate);
     writer.raw(b"VPK1");
     writer.u32le(1);
