@@ -128,9 +128,18 @@ std::vector<FlatEntry> flatten_any_sorted(Store& store, Txn* tx, std::optional<I
 }
 
 const FlatEntry* find_flat_entry(const std::vector<FlatEntry>& entries, std::string_view path) {
-    for (const auto& entry : entries) {
-        if (entry.path == path)
-            return &entry;
+    // Callers pass the sorted output of flatten_any_sorted/flatten_store.
+    std::size_t lo = 0;
+    std::size_t hi = entries.size();
+    while (lo < hi) {
+        const std::size_t mid = lo + (hi - lo) / 2;
+        const int c = compare(bytes_of(entries[mid].path), bytes_of(path));
+        if (c == 0)
+            return &entries[mid];
+        if (c < 0)
+            lo = mid + 1;
+        else
+            hi = mid;
     }
     return nullptr;
 }

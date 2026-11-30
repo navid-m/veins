@@ -107,6 +107,19 @@ struct Loc {
     std::uint8_t compression = 0;
 };
 
+struct MasterEntry {
+    Id id{};
+    std::uint32_t pack = 0;
+    std::uint64_t offset = 0;
+};
+
+struct MasterIndex {
+    std::vector<MasterEntry> entries;
+    // False when a pack index could not be loaded during preload; misses then
+    // fall back to the per-pack scan.
+    bool complete = false;
+};
+
 struct StoreHandle {
     fs::path path;
     std::uint64_t mtime_ns = 0;
@@ -132,11 +145,13 @@ public:
     Store(Store&& other) noexcept
         : root_(std::move(other.root_)), handles_(std::move(other.handles_)),
           tree_conflict_cache_(std::move(other.tree_conflict_cache_)),
+          master_(std::move(other.master_)),
           last_pack_hint_(other.last_pack_hint_.load(std::memory_order_relaxed)) {}
     Store& operator=(Store&& other) noexcept {
         root_ = std::move(other.root_);
         handles_ = std::move(other.handles_);
         tree_conflict_cache_ = std::move(other.tree_conflict_cache_);
+        master_ = std::move(other.master_);
         last_pack_hint_.store(other.last_pack_hint_.load(std::memory_order_relaxed));
         return *this;
     }
@@ -173,9 +188,11 @@ public:
 private:
     bool ensure_index(StoreHandle& handle);
     bool ensure_pack(StoreHandle& handle);
+    std::optional<MasterEntry> master_entry(const Id& id) const;
     fs::path root_;
     std::vector<StoreHandle> handles_;
     std::map<Id, bool> tree_conflict_cache_;
+    std::optional<MasterIndex> master_;
     std::atomic<std::size_t> last_pack_hint_{0};
 };
 

@@ -981,7 +981,13 @@ PackOutput encode_pack(const std::vector<RawObject>& objects, int level) {
         item.compressed = zstd_compress(bytes_of(item.object->body), level);
         item.compression = item.compressed.empty() ? 0 : 1;
     };
-    if (pending.size() > 1) {
+    std::size_t pending_bytes = 0;
+    for (const auto& item : pending)
+        pending_bytes += item.object->body.size();
+    // A snapshot usually produces a tiny pack. Spinning up a thread per object
+    // costs more than compressing a few kilobytes inline.
+    const bool parallel_compress = pending.size() >= 32 && pending_bytes >= 1'000'000;
+    if (parallel_compress) {
         std::size_t workers = available_cpu_count();
         if (workers == 0)
             workers = 1;
@@ -1390,8 +1396,66 @@ Store Store::open_all(const fs::path& root) {
 }
 
 void Store::preload() {
-    for (auto& handle : handles_)
-        (void)ensure_index(handle);
+    if (master_ && master_->complete)
+        return;
+    bool complete = true;
+    for (auto& handle : handles_) {
+        if (!ensure_index(handle))
+            complete = false;
+    }
+
+    std::size_t total = 0;
+    for (const auto& handle : handles_) {
+        if (handle.index)
+            total += handle.index->ids.size();
+    }
+    if (total == 0) {
+        master_.reset();
+        return;
+    }
+
+    MasterIndex master;
+    master.complete = complete;
+    master.entries.reserve(total);
+    for (std::size_t pack = 0; pack < handles_.size(); ++pack) {
+        const auto& handle = handles_[pack];
+        if (!handle.index)
+            continue;
+        for (std::size_t i = 0; i < handle.index->ids.size(); ++i) {
+            master.entries.push_back(MasterEntry{handle.index->ids[i],
+                                                 static_cast<std::uint32_t>(pack),
+                                                 handle.index->offsets[i]});
+        }
+    }
+    // Packs are ordered newest first, so a stable id/pack sort keeps the
+    // newest copy when duplicate objects are removed.
+    std::sort(master.entries.begin(), master.entries.end(),
+              [](const MasterEntry& left, const MasterEntry& right) {
+                  const int c = std::memcmp(left.id.data(), right.id.data(), ID_LEN);
+                  if (c != 0)
+                      return c < 0;
+                  return left.pack < right.pack;
+              });
+    master.entries.erase(
+        std::unique(master.entries.begin(), master.entries.end(),
+                    [](const MasterEntry& left, const MasterEntry& right) {
+                        return left.id == right.id;
+                    }),
+        master.entries.end());
+    master_ = std::move(master);
+}
+
+std::optional<MasterEntry> Store::master_entry(const Id& id) const {
+    if (!master_)
+        return std::nullopt;
+    const auto it = std::lower_bound(
+        master_->entries.begin(), master_->entries.end(), id,
+        [](const MasterEntry& entry, const Id& value) {
+            return std::memcmp(entry.id.data(), value.data(), ID_LEN) < 0;
+        });
+    if (it == master_->entries.end() || std::memcmp(it->id.data(), id.data(), ID_LEN) != 0)
+        return std::nullopt;
+    return *it;
 }
 
 void Store::refresh(const fs::path& root) {
@@ -1416,6 +1480,8 @@ void Store::refresh(const fs::path& root) {
     }
     if (!added)
         return;
+    master_.reset();
+    last_pack_hint_.store(0, std::memory_order_relaxed);
     std::sort(handles_.begin(), handles_.end(), [](const StoreHandle& a, const StoreHandle& b) {
         if (a.mtime_ns != b.mtime_ns)
             return a.mtime_ns > b.mtime_ns;
@@ -1467,6 +1533,18 @@ static std::optional<Loc> read_record_loc(StoreHandle& handle, std::size_t pack_
 }
 
 std::optional<Loc> Store::find(const Id& id) {
+    if (const auto entry = master_entry(id)) {
+        const std::size_t pack = entry->pack;
+        if (auto loc = read_record_loc(handles_[pack], pack, entry->offset, id)) {
+            last_pack_hint_.store(pack, std::memory_order_relaxed);
+            return loc;
+        }
+    } else if (master_ && master_->complete) {
+        // The merged index covers every loadable pack; a miss means the object
+        // is not present.
+        return std::nullopt;
+    }
+
     auto try_pack = [&](std::size_t index) -> std::optional<Loc> {
         auto& handle = handles_[index];
         if (!ensure_index(handle))
@@ -1494,6 +1572,10 @@ std::optional<Loc> Store::find(const Id& id) {
 }
 
 bool Store::contains(const Id& id) {
+    if (master_entry(id).has_value())
+        return true;
+    if (master_ && master_->complete)
+        return false;
     for (auto& handle : handles_) {
         if (!ensure_index(handle))
             continue;
@@ -2496,6 +2578,37 @@ int find_tree_name(const Tree& tree, std::string_view name) {
     return -1;
 }
 
+// Scan a tree body for conflict entries or child subtrees without allocating
+// entry names. This is the hot path for the ancestry conflict check.
+static bool scan_tree_conflicts(Bytes body, std::vector<Id>& children) {
+    Reader r(body);
+    const auto count = r.list_len(MAX_TREE_ENTRIES);
+    if (!count)
+        return true;
+    children.reserve(*count);
+    for (std::size_t i = 0; i < *count; ++i) {
+        const auto length = r.varint();
+        if (!length || *length > MAX_NAME_LEN)
+            return true;
+        const auto name = r.raw(*length);
+        if (!name)
+            return true;
+        const auto kind = r.u8();
+        if (!kind)
+            return true;
+        const auto target = r.id();
+        if (!target)
+            return true;
+        if (*kind == KIND_CONFLICT)
+            return true;
+        if (*kind == KIND_SUBTREE)
+            children.push_back(*target);
+    }
+    if (!r.finish())
+        return true;
+    return false;
+}
+
 static bool conflicted_into(Store& store, const Id& tree_id, std::size_t depth) {
     auto& cache = store.tree_conflict_cache();
     const auto cached = cache.find(tree_id);
@@ -2506,18 +2619,14 @@ static bool conflicted_into(Store& store, const Id& tree_id, std::size_t depth) 
     auto body = store.read_body(tree_id, TYPE_TREE);
     if (!body)
         return true;
-    auto tree = decode_tree(bytes_of(*body));
-    if (!tree)
-        return true;
-    bool found = false;
-    for (const auto& entry : tree->entries) {
-        if (entry.kind == KIND_CONFLICT) {
-            found = true;
-            break;
-        }
-        if (entry.kind == KIND_SUBTREE && conflicted_into(store, entry.target, depth + 1)) {
-            found = true;
-            break;
+    std::vector<Id> children;
+    bool found = scan_tree_conflicts(bytes_of(*body), children);
+    if (!found) {
+        for (const auto& child : children) {
+            if (conflicted_into(store, child, depth + 1)) {
+                found = true;
+                break;
+            }
         }
     }
     cache.emplace(tree_id, found);

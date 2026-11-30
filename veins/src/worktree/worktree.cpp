@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <mutex>
@@ -12,7 +13,10 @@
 #include <thread>
 
 #if !defined(_WIN32)
+#include <dirent.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace vn {
@@ -73,6 +77,33 @@ std::optional<std::string> sidecar_base(std::string_view name) {
 bool is_meta_name(std::string_view name) {
     return name == ".veins" || name == ".git";
 }
+
+#if !defined(_WIN32)
+std::optional<StatInfo> stat_info_from_native(const struct stat& st) {
+    StatInfo info;
+    if (S_ISLNK(st.st_mode)) {
+        info.kind = 3;
+    } else if (S_ISDIR(st.st_mode)) {
+        info.kind = 2;
+    } else if (S_ISREG(st.st_mode)) {
+        info.kind = 1;
+    } else {
+        return std::nullopt;
+    }
+    info.executable = (st.st_mode & 0111) != 0;
+    info.mode = static_cast<std::uint32_t>(st.st_mode & 0777);
+    info.size = static_cast<std::uint64_t>(st.st_size);
+    info.inode = static_cast<std::uint64_t>(st.st_ino);
+#if defined(__APPLE__)
+    info.mtime_ns = static_cast<std::uint64_t>(st.st_mtimespec.tv_sec) * 1'000'000'000ull +
+                    static_cast<std::uint64_t>(st.st_mtimespec.tv_nsec);
+#else
+    info.mtime_ns = static_cast<std::uint64_t>(st.st_mtim.tv_sec) * 1'000'000'000ull +
+                    static_cast<std::uint64_t>(st.st_mtim.tv_nsec);
+#endif
+    return info;
+}
+#endif
 
 bool cache_matches(const CacheEntry& entry, const StatInfo& info, bool executable,
                    std::int64_t now_ms, std::int64_t written_ms) {
@@ -187,6 +218,8 @@ Id add_blob_data(Txn& txn, Bytes data) {
 
 struct BuildState {
     bool failed = false;
+    std::size_t added_files = 0;
+    std::size_t deleted_files = 0;
 };
 
 std::optional<Id> empty_tree_id(Txn& txn) {
@@ -259,13 +292,38 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
         return std::nullopt;
     }
 
-    auto names = list_directory(dir);
+#if !defined(_WIN32)
+    DIR* dirp = ::opendir(dir.c_str());
+#endif
+    std::vector<std::string> names;
+#if !defined(_WIN32)
+    if (dirp) {
+        while (dirent* entry = ::readdir(dirp)) {
+            const char* name = entry->d_name;
+            if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0)
+                continue;
+            names.emplace_back(name);
+        }
+    } else {
+        names = list_directory(dir);
+    }
+#else
+    names = list_directory(dir);
+#endif
     std::stable_sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
         return compare(bytes_of(a), bytes_of(b)) < 0;
     });
 
     std::vector<std::optional<StatInfo>> infos(names.size());
     auto stat_at = [&](std::size_t index) {
+#if !defined(_WIN32)
+        if (dirp) {
+            struct stat st {};
+            if (::fstatat(::dirfd(dirp), names[index].c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
+                infos[index] = stat_info_from_native(st);
+            return;
+        }
+#endif
         infos[index] = stat_path(dir / path_from_bytes(names[index]));
     };
     if (names.size() >= 256)
@@ -273,13 +331,16 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
     else
         for (std::size_t i = 0; i < names.size(); ++i)
             stat_at(i);
+#if !defined(_WIN32)
+    if (dirp)
+        ::closedir(dirp);
+#endif
 
     enum class PlanKind { Skip, Conflict, Directory, Symlink, File };
     struct Plan {
         PlanKind kind = PlanKind::Skip;
         std::string name;
         std::string rel;
-        fs::path path;
         StatInfo info;
         std::optional<Id> target;
         std::optional<Id> child_old;
@@ -308,7 +369,6 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
         Plan plan;
         plan.name = name;
         plan.rel = join_rel(base, name);
-        plan.path = dir / path_from_bytes(name);
         plan.info = *infos[i];
         const bool is_dir = plan.info.kind == 2;
         const bool ignored = ignore_ignored(local, plan.rel, is_dir);
@@ -333,10 +393,14 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
             plans.push_back(std::move(plan));
         } else if (plan.info.kind == 3) {
             plan.kind = PlanKind::Symlink;
+            if (old_index < 0)
+                ++state.added_files;
             plans.push_back(std::move(plan));
         } else if (plan.info.kind == 1) {
             plan.kind = PlanKind::File;
             plan.executable = plan.info.executable;
+            if (old_index < 0)
+                ++state.added_files;
             if (cache_valid) {
                 if (const auto* cached = cache_lookup(cache, plan.rel)) {
                     if (cache_matches(*cached, plan.info, plan.executable, now_ms,
@@ -348,6 +412,21 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
             }
             plan.needs_read = !plan.target.has_value();
             plans.push_back(std::move(plan));
+        }
+    }
+
+    if (old_tree) {
+        for (const auto& entry : old_tree->entries) {
+            if (entry.kind != KIND_FILE && entry.kind != KIND_EXECUTABLE &&
+                entry.kind != KIND_SYMLINK)
+                continue;
+            const auto it = std::lower_bound(
+                plans.begin(), plans.end(), entry.name,
+                [](const Plan& plan, const std::string& name) {
+                    return compare(bytes_of(plan.name), bytes_of(name)) < 0;
+                });
+            if (it == plans.end() || it->name != entry.name)
+                ++state.deleted_files;
         }
     }
 
@@ -368,7 +447,8 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
     std::vector<BuildResult> results(jobs.size());
     auto build_at = [&](std::size_t index) {
         const Plan& plan = plans[jobs[index]];
-        auto data = read_file_opt(plan.path);
+        const fs::path path = root / path_from_bytes(plan.rel);
+        auto data = read_file_opt(path);
         if (!data)
             return;
         const auto path_attributes = attributes.lookup(plan.rel);
@@ -385,7 +465,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
         // that matches the first makes this hash durable for the cache. Coarse
         // filesystems keep the conservative two-second window instead.
         if ((plan.info.mtime_ns % 1'000'000u) != 0) {
-            const auto again = stat_path(plan.path);
+            const auto again = stat_path(path);
             results[index].trusted =
                 again && again->size == plan.info.size && again->mtime_ns == plan.info.mtime_ns &&
                 again->inode == plan.info.inode && again->kind == plan.info.kind &&
@@ -432,7 +512,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
             break;
         }
         case PlanKind::Symlink: {
-            auto target = path_read_symlink(plan.path);
+            auto target = path_read_symlink(root / path_from_bytes(plan.rel));
             if (!target) {
                 state.failed = true;
                 return std::nullopt;
@@ -1204,7 +1284,10 @@ int snapshot_run(const fs::path& root, Store& store) {
     std::vector<Rename> renames;
     if (old_commit)
         renames = old_commit->renames;
-    if (old_tree && std::memcmp(old_tree->data(), new_root->data(), ID_LEN) != 0) {
+    // Rename detection only has work to do when the snapshot both removed and
+    // added paths. Modified-only snapshots skip flattening both trees.
+    if (old_tree && state.added_files > 0 && state.deleted_files > 0 &&
+        std::memcmp(old_tree->data(), new_root->data(), ID_LEN) != 0) {
         auto detected = detect_renames(tx->store(), &*tx, old_tree, std::optional<Id>{*new_root},
                                        rename_similar_pct(root), 0);
         for (auto& rename : detected)

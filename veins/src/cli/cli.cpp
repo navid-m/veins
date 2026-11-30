@@ -875,24 +875,30 @@ int run_status(const std::vector<std::string>& args) {
     if (conflicts > 0)
         std::cout << conflicts << " conflict(s)\n";
 
-    std::vector<Id> stack{*wc};
-    std::set<Id> seen;
-    std::size_t conflicted_commits = 0;
-    while (!stack.empty()) {
-        const Id id = stack.back();
-        stack.pop_back();
-        if (!seen.insert(id).second)
-            continue;
-        auto loaded = load_commit(store, id);
-        if (!loaded)
-            continue;
-        if (tree_conflicted(store, loaded->commit.root_tree))
-            ++conflicted_commits;
-        for (const auto& parent : loaded->commit.parents)
-            stack.push_back(parent);
+    // The ancestry scan is only useful while the working copy is conflicted.
+    // Walking every historical tree on a clean stat is a large cost for a
+    // warning most repositories never need.
+    const bool conflicted_tree = conflicts > 0 || tree_conflicted(store, wc_commit->root_tree);
+    if (conflicted_tree) {
+        std::vector<Id> stack{*wc};
+        std::set<Id> seen;
+        std::size_t conflicted_commits = 0;
+        while (!stack.empty()) {
+            const Id id = stack.back();
+            stack.pop_back();
+            if (!seen.insert(id).second)
+                continue;
+            auto loaded = load_commit(store, id);
+            if (!loaded)
+                continue;
+            if (tree_conflicted(store, loaded->commit.root_tree))
+                ++conflicted_commits;
+            for (const auto& parent : loaded->commit.parents)
+                stack.push_back(parent);
+        }
+        if (conflicted_commits > 0)
+            std::cout << conflicted_commits << " conflicted commit(s) in ancestry\n";
     }
-    if (conflicted_commits > 0)
-        std::cout << conflicted_commits << " conflicted commit(s) in ancestry\n";
     return 0;
 }
 
