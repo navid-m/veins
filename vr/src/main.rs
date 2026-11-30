@@ -5,5 +5,5 @@ fn main() -> ExitCode {
         .skip(1)
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
-    ExitCode::from(veins_rust::cli::run(&args))
+    ExitCode::from(veins::cli::run(&args))
 }

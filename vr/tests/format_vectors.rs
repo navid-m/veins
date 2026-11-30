@@ -1,11 +1,11 @@
-use veins_rust::object::blob;
-use veins_rust::object::chunker::{gear_table, next_chunk};
-use veins_rust::object::commit::{self, Commit, Sig};
-use veins_rust::object::id::{Id, hash_bytes, object_id};
-use veins_rust::object::tree;
-use veins_rust::object::view::{self, Bookmark, Operation, TargetSet, TimeMs, View, WorkspaceRef};
-use veins_rust::object::{RawObject, TYPE_BLOB, TYPE_CHUNK, TYPE_TREE};
-use veins_rust::store::pack;
+use veins::object::blob;
+use veins::object::chunker::{gear_table, next_chunk};
+use veins::object::commit::{self, Commit, Sig};
+use veins::object::id::{Id, hash_bytes, object_id};
+use veins::object::tree;
+use veins::object::view::{self, Bookmark, Operation, TargetSet, TimeMs, View, WorkspaceRef};
+use veins::object::{RawObject, TYPE_BLOB, TYPE_CHUNK, TYPE_TREE};
+use veins::store::pack;
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
@@ -81,7 +81,7 @@ fn objects_round_trip_and_pack_is_canonical() {
         extra: Vec::new(),
     };
     let commit_body = commit::encode(&commit);
-    let commit_id = object_id(veins_rust::object::TYPE_COMMIT, &commit_body);
+    let commit_id = object_id(veins::object::TYPE_COMMIT, &commit_body);
     assert_eq!(
         commit_id.to_hex(),
         "7f648b3621402df01985d121888c89c37107274fb8bb54661f12deca6cc72299"
@@ -108,7 +108,7 @@ fn objects_round_trip_and_pack_is_canonical() {
         }],
     };
     let view_body = view::encode_view(&view);
-    let view_id = object_id(veins_rust::object::TYPE_VIEW, &view_body);
+    let view_id = object_id(veins::object::TYPE_VIEW, &view_body);
     assert_eq!(
         view_id.to_hex(),
         "a2e19569bb3b5c28775bc8503c45c4edce6d51f55303e39bc02eec529324cd11"
@@ -136,7 +136,7 @@ fn objects_round_trip_and_pack_is_canonical() {
     };
     let operation_body = view::encode_operation(&operation);
     assert_eq!(
-        object_id(veins_rust::object::TYPE_OPERATION, &operation_body).to_hex(),
+        object_id(veins::object::TYPE_OPERATION, &operation_body).to_hex(),
         "0a5494529353fb5886870a128139e07d95f40afcd831afc423617808f31dc426"
     );
 
