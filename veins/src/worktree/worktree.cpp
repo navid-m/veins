@@ -547,20 +547,51 @@ bool remove_any(const fs::path& path) {
     return remove_file(path);
 }
 
+struct CheckoutError {
+    std::string path;
+    std::string reason;
+
+    void set(std::string path_value, std::string reason_value = {}) {
+        if (!path.empty() || !reason.empty())
+            return;
+        path = std::move(path_value);
+        reason = std::move(reason_value);
+    }
+
+    std::string describe() const {
+        if (path.empty())
+            return reason.empty() ? "unknown error" : reason;
+        if (reason.empty())
+            return path;
+        return path + ": " + reason;
+    }
+};
+
 bool write_bytes_to_path(const fs::path& root, std::string_view rel, Bytes data, bool executable,
-                         std::string& error_path) {
-    error_path = std::string(rel);
-    if (!valid_checkout_path(rel) || has_symlink_component(root, rel))
+                         CheckoutError& error) {
+    if (!valid_checkout_path(rel)) {
+        error.set(std::string(rel), "invalid path");
         return false;
-    if (!ensure_safe_dirs(root, rel))
+    }
+    if (has_symlink_component(root, rel)) {
+        error.set(std::string(rel), "path traverses a symlink");
         return false;
+    }
+    if (!ensure_safe_dirs(root, rel)) {
+        error.set(std::string(rel), "cannot create parent directory");
+        return false;
+    }
     const fs::path final_path = root / path_from_bytes(rel);
-    if (path_is_dir(final_path) && !path_is_symlink(final_path))
+    if (path_is_dir(final_path) && !path_is_symlink(final_path)) {
+        error.set(std::string(rel), "destination is a directory");
         return false;
+    }
     if (path_is_symlink(final_path))
         (void)remove_file(final_path);
-    if (!write_file(final_path, data))
+    if (!write_file(final_path, data)) {
+        error.set(std::string(rel), "cannot write file");
         return false;
+    }
 #if !defined(_WIN32)
     const mode_t mode = executable ? 0755 : 0644;
     (void)::chmod(final_path.c_str(), mode);
@@ -571,44 +602,61 @@ bool write_bytes_to_path(const fs::path& root, std::string_view rel, Bytes data,
 }
 
 bool write_symlink_to_path(const fs::path& root, std::string_view rel, std::string_view target,
-                           std::string& error_path) {
-    error_path = std::string(rel);
-    if (!valid_checkout_path(rel) || has_symlink_component(root, rel))
+                           CheckoutError& error) {
+    if (!valid_checkout_path(rel)) {
+        error.set(std::string(rel), "invalid path");
         return false;
-    if (!ensure_safe_dirs(root, rel))
+    }
+    if (has_symlink_component(root, rel)) {
+        error.set(std::string(rel), "path traverses a symlink");
         return false;
+    }
+    if (!ensure_safe_dirs(root, rel)) {
+        error.set(std::string(rel), "cannot create parent directory");
+        return false;
+    }
     const fs::path final_path = root / path_from_bytes(rel);
-    if (path_is_dir(final_path) && !path_is_symlink(final_path))
+    if (path_is_dir(final_path) && !path_is_symlink(final_path)) {
+        error.set(std::string(rel), "destination is a directory");
         return false;
+    }
     if (path_exists(final_path))
         (void)remove_any(final_path);
     std::error_code ec;
     fs::create_symlink(path_from_bytes(target), final_path, ec);
-    return !ec;
+    if (ec) {
+        error.set(std::string(rel), "cannot create symlink");
+        return false;
+    }
+    return true;
 }
 
 bool write_entry(Store& store, const fs::path& root, const WalkEntry& entry,
-                 const AttributeRules* attributes, std::string& error_path) {
+                 const AttributeRules* attributes, CheckoutError& error) {
     if (entry.kind == KIND_SYMLINK) {
         auto data = read_blob(store, entry.target);
-        if (!data)
+        if (!data) {
+            error.set(entry.path, "cannot read blob " + hex_encode(entry.target));
             return false;
-        return write_symlink_to_path(root, entry.path, str_of(bytes_of(*data)), error_path);
+        }
+        return write_symlink_to_path(root, entry.path, str_of(bytes_of(*data)), error);
     }
     auto data = read_blob(store, entry.target);
-    if (!data)
+    if (!data) {
+        error.set(entry.path, "cannot read blob " + hex_encode(entry.target));
         return false;
+    }
     if (attributes) {
         const auto path_attributes = attributes->lookup(entry.path);
         if (path_attributes.eol != AttributeEol::None &&
             path_attributes.text != AttributeText::Binary) {
             const auto normalized = normalize_eol(bytes_of(*data), path_attributes.eol);
             return write_bytes_to_path(root, entry.path, bytes_of(normalized),
-                                       entry.kind == KIND_EXECUTABLE, error_path);
+                                       entry.kind == KIND_EXECUTABLE, error);
         }
     }
     return write_bytes_to_path(root, entry.path, bytes_of(*data), entry.kind == KIND_EXECUTABLE,
-                               error_path);
+                               error);
 }
 
 bool prune_empty_parents(const fs::path& root, std::string_view rel) {
@@ -686,8 +734,13 @@ std::optional<Conflict> load_conflict(Store& store, const Id& id) {
 }
 
 bool write_tree_side(Store& store, const fs::path& root, const Id& tree_id, std::string_view prefix,
-                     const AttributeRules* attributes, std::string& error_path) {
-    const auto entries = flatten_tree(store, tree_id);
+                     const AttributeRules* attributes, CheckoutError& error) {
+    auto checked = flatten_tree_checked(store, tree_id);
+    if (!checked) {
+        error.set(std::string(prefix), "cannot read tree " + hex_encode(tree_id));
+        return false;
+    }
+    const auto& entries = *checked;
     for (const auto& entry : entries) {
         if (entry.kind == KIND_CONFLICT)
             continue;
@@ -698,7 +751,7 @@ bool write_tree_side(Store& store, const fs::path& root, const Id& tree_id, std:
             path.push_back('/');
         path += entry.path;
         if (!write_entry(store, root, WalkEntry{path, entry.kind, entry.target}, attributes,
-                         error_path))
+                         error))
             return false;
     }
     return true;
@@ -706,28 +759,29 @@ bool write_tree_side(Store& store, const fs::path& root, const Id& tree_id, std:
 
 bool materialize_value(Store& store, const fs::path& root, std::string_view path,
                        const ConflictValue& value, const AttributeRules* attributes,
-                       std::string& error_path) {
-    error_path = std::string(path);
+                       CheckoutError& error) {
     if (value.kind == 0) {
         remove_tracked_path(root, path);
         return true;
     }
-    if (!value.target)
+    if (!value.target) {
+        error.set(std::string(path), "conflict value has no target");
         return false;
+    }
     if (value.kind == KIND_SUBTREE) {
         remove_tracked_path(root, path);
-        return write_tree_side(store, root, *value.target, path, attributes, error_path);
+        return write_tree_side(store, root, *value.target, path, attributes, error);
     }
     return write_entry(store, root, WalkEntry{std::string(path), value.kind, *value.target},
-                       attributes, error_path);
+                       attributes, error);
 }
 
 bool materialize_conflict(Store& store, const fs::path& root, std::string_view path,
                           const Id& target, const AttributeRules* attributes,
-                          std::string& error_path) {
+                          CheckoutError& error) {
     auto conflict = load_conflict(store, target);
     if (!conflict) {
-        error_path = std::string(path);
+        error.set(std::string(path), "cannot read conflict " + hex_encode(target));
         return false;
     }
     bool ok = true;
@@ -735,7 +789,7 @@ bool materialize_conflict(Store& store, const fs::path& root, std::string_view p
         std::string suffix = i == 0 ? ".base" : ".base" + std::to_string(i + 1);
         std::string full(path);
         full += suffix;
-        if (!materialize_value(store, root, full, conflict->removes[i], attributes, error_path))
+        if (!materialize_value(store, root, full, conflict->removes[i], attributes, error))
             ok = false;
     }
     for (std::size_t i = 0; i < conflict->adds.size(); ++i) {
@@ -748,11 +802,11 @@ bool materialize_conflict(Store& store, const fs::path& root, std::string_view p
             suffix = ".theirs" + std::to_string(i + 1);
         std::string full(path);
         full += suffix;
-        if (!materialize_value(store, root, full, conflict->adds[i], attributes, error_path))
+        if (!materialize_value(store, root, full, conflict->adds[i], attributes, error))
             ok = false;
     }
     if (!conflict->adds.empty()) {
-        if (!materialize_value(store, root, path, conflict->adds.front(), attributes, error_path))
+        if (!materialize_value(store, root, path, conflict->adds.front(), attributes, error))
             ok = false;
     } else {
         remove_tracked_path(root, path);
@@ -850,7 +904,7 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
         }
     }
 
-    std::string error_path;
+    CheckoutError error;
     if (progress && (!files.empty() || !conflicts.empty()))
         progress->set_total(files.size() + conflicts.size());
     if (!files.empty()) {
@@ -885,11 +939,11 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
                             progress->advance();
                         continue;
                     }
-                    std::string local_error;
+                    CheckoutError local_error;
                     if (!write_entry(store, root, entry, &attributes, local_error)) {
                         std::lock_guard<std::mutex> lock(error_mutex);
                         if (!failed.exchange(true))
-                            error_path = std::move(local_error);
+                            error = std::move(local_error);
                         return;
                     }
                     if (progress)
@@ -903,17 +957,17 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
             if (progress)
                 progress->clear();
             error_prefix();
-            std::cout << "checkout failed at: " << error_path << "\n";
+            std::cout << "checkout failed at: " << error.describe() << "\n";
             return 1;
         }
     }
     for (const auto& conflict : conflicts) {
         if (!materialize_conflict(store, root, conflict.path, conflict.target, &attributes,
-                                  error_path)) {
+                                  error)) {
             if (progress)
                 progress->clear();
             error_prefix();
-            std::cout << "checkout failed at: " << error_path << "\n";
+            std::cout << "checkout failed at: " << error.describe() << "\n";
             return 1;
         }
         if (progress)

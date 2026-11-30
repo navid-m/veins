@@ -86,6 +86,21 @@ void worktree_checkout_removes_later_files(test::Context& t) {
     t.expect_contains(f.vn({"stat"}).out, "working copy clean");
 }
 
+void worktree_checkout_error_names_path(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write("a", "first\n");
+    f.commit("first");
+    const std::string first = f.commit_for_message("first");
+    f.write("z", "second\n");
+    f.commit("second");
+
+    f.vn({"ex", "a/keep.txt"});
+    fs::remove(f.repo / "a");
+    f.write("a/keep.txt", "keep\n");
+    f.failed({"co", first}, "checkout failed at: a: destination is a directory");
+}
+
 void worktree_editor(test::Context& t) {
 #if defined(_WIN32)
     t.expect(true);
@@ -276,6 +291,7 @@ test::Suite worktree_suite() {
                 {"exclude_and_remove", worktree_exclude_and_remove},
                 {"ignore_rules", worktree_ignore_rules},
                 {"checkout_removes_later_files", worktree_checkout_removes_later_files},
+                {"checkout_error_names_path", worktree_checkout_error_names_path},
                 {"attributes_eol", worktree_attributes_eol},
                 {"inf_generated", worktree_inf_generated},
                 {"attributes_command", worktree_attributes_command},
