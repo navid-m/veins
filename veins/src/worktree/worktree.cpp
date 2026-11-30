@@ -547,8 +547,18 @@ bool remove_any(const fs::path& path) {
     return remove_file(path);
 }
 
-struct CheckoutError {
-    std::string path;
+#if !defined(_WIN32)
+mode_t process_umask() {
+    static const mode_t value = []() {
+        const mode_t mask = ::umask(0);
+        ::umask(mask);
+        return mask;
+    }();
+    return value;
+}
+#endif
+
+struct CheckoutError {    std::string path;
     std::string reason;
 
     void set(std::string path_value, std::string reason_value = {}) {
@@ -568,33 +578,40 @@ struct CheckoutError {
 };
 
 bool write_bytes_to_path(const fs::path& root, std::string_view rel, Bytes data, bool executable,
-                         CheckoutError& error) {
-    if (!valid_checkout_path(rel)) {
-        error.set(std::string(rel), "invalid path");
-        return false;
-    }
-    if (has_symlink_component(root, rel)) {
-        error.set(std::string(rel), "path traverses a symlink");
-        return false;
-    }
-    if (!ensure_safe_dirs(root, rel)) {
-        error.set(std::string(rel), "cannot create parent directory");
-        return false;
+                         bool dirs_ready, CheckoutError& error) {
+    if (!dirs_ready) {
+        if (!valid_checkout_path(rel)) {
+            error.set(std::string(rel), "invalid path");
+            return false;
+        }
+        if (has_symlink_component(root, rel)) {
+            error.set(std::string(rel), "path traverses a symlink");
+            return false;
+        }
+        if (!ensure_safe_dirs(root, rel)) {
+            error.set(std::string(rel), "cannot create parent directory");
+            return false;
+        }
     }
     const fs::path final_path = root / path_from_bytes(rel);
-    if (path_is_dir(final_path) && !path_is_symlink(final_path)) {
+    const auto existing = stat_path(final_path);
+    if (existing && existing->kind == 2) {
         error.set(std::string(rel), "destination is a directory");
         return false;
     }
-    if (path_is_symlink(final_path))
+    if (existing && existing->kind == 3)
         (void)remove_file(final_path);
-    if (!write_file(final_path, data)) {
+    if (!write_file(final_path, data, !dirs_ready)) {
         error.set(std::string(rel), "cannot write file");
         return false;
     }
 #if !defined(_WIN32)
     const mode_t mode = executable ? 0755 : 0644;
-    (void)::chmod(final_path.c_str(), mode);
+    const bool has_regular = existing && existing->kind == 1;
+    const bool mode_matches = has_regular && existing->mode == static_cast<std::uint32_t>(mode);
+    const bool creation_matches = !has_regular && (mode & ~process_umask()) == mode;
+    if (!mode_matches && !creation_matches)
+        (void)::chmod(final_path.c_str(), mode);
 #else
     (void)executable;
 #endif
@@ -602,25 +619,28 @@ bool write_bytes_to_path(const fs::path& root, std::string_view rel, Bytes data,
 }
 
 bool write_symlink_to_path(const fs::path& root, std::string_view rel, std::string_view target,
-                           CheckoutError& error) {
-    if (!valid_checkout_path(rel)) {
-        error.set(std::string(rel), "invalid path");
-        return false;
-    }
-    if (has_symlink_component(root, rel)) {
-        error.set(std::string(rel), "path traverses a symlink");
-        return false;
-    }
-    if (!ensure_safe_dirs(root, rel)) {
-        error.set(std::string(rel), "cannot create parent directory");
-        return false;
+                           bool dirs_ready, CheckoutError& error) {
+    if (!dirs_ready) {
+        if (!valid_checkout_path(rel)) {
+            error.set(std::string(rel), "invalid path");
+            return false;
+        }
+        if (has_symlink_component(root, rel)) {
+            error.set(std::string(rel), "path traverses a symlink");
+            return false;
+        }
+        if (!ensure_safe_dirs(root, rel)) {
+            error.set(std::string(rel), "cannot create parent directory");
+            return false;
+        }
     }
     const fs::path final_path = root / path_from_bytes(rel);
-    if (path_is_dir(final_path) && !path_is_symlink(final_path)) {
+    const auto existing = stat_path(final_path);
+    if (existing && existing->kind == 2) {
         error.set(std::string(rel), "destination is a directory");
         return false;
     }
-    if (path_exists(final_path))
+    if (existing)
         (void)remove_any(final_path);
     std::error_code ec;
     fs::create_symlink(path_from_bytes(target), final_path, ec);
@@ -632,14 +652,14 @@ bool write_symlink_to_path(const fs::path& root, std::string_view rel, std::stri
 }
 
 bool write_entry(Store& store, const fs::path& root, const WalkEntry& entry,
-                 const AttributeRules* attributes, CheckoutError& error) {
+                 const AttributeRules* attributes, bool dirs_ready, CheckoutError& error) {
     if (entry.kind == KIND_SYMLINK) {
         auto data = read_blob(store, entry.target);
         if (!data) {
             error.set(entry.path, "cannot read blob " + hex_encode(entry.target));
             return false;
         }
-        return write_symlink_to_path(root, entry.path, str_of(bytes_of(*data)), error);
+        return write_symlink_to_path(root, entry.path, str_of(bytes_of(*data)), dirs_ready, error);
     }
     auto data = read_blob(store, entry.target);
     if (!data) {
@@ -652,11 +672,11 @@ bool write_entry(Store& store, const fs::path& root, const WalkEntry& entry,
             path_attributes.text != AttributeText::Binary) {
             const auto normalized = normalize_eol(bytes_of(*data), path_attributes.eol);
             return write_bytes_to_path(root, entry.path, bytes_of(normalized),
-                                       entry.kind == KIND_EXECUTABLE, error);
+                                       entry.kind == KIND_EXECUTABLE, dirs_ready, error);
         }
     }
     return write_bytes_to_path(root, entry.path, bytes_of(*data), entry.kind == KIND_EXECUTABLE,
-                               error);
+                               dirs_ready, error);
 }
 
 bool prune_empty_parents(const fs::path& root, std::string_view rel) {
@@ -703,24 +723,61 @@ void delete_sidecars(const fs::path& root, std::string_view path) {
 
 bool delete_stale(Store& store, const fs::path& root, const std::vector<FlatEntry>& old_entries,
                   const std::vector<FlatEntry>& new_entries) {
-    bool ok = true;
+    std::vector<const FlatEntry*> stale;
+    std::size_t new_index = 0;
     for (const auto& old_entry : old_entries) {
         if (old_entry.kind == KIND_SUBMODULE)
             continue;
-        if (find_flat(new_entries, old_entry.path))
+        while (new_index < new_entries.size() &&
+               compare(bytes_of(new_entries[new_index].path), bytes_of(old_entry.path)) < 0) {
+            ++new_index;
+        }
+        if (new_index < new_entries.size() &&
+            compare(bytes_of(new_entries[new_index].path), bytes_of(old_entry.path)) == 0) {
             continue;
+        }
+        stale.push_back(&old_entry);
+    }
+
+    std::atomic<bool> ok{true};
+    auto remove_at = [&](std::size_t index) {
+        const auto& old_entry = *stale[index];
         const fs::path abs = root / path_from_bytes(old_entry.path);
-        if (path_exists(abs) || path_is_symlink(abs)) {
-            if (!remove_any(abs))
-                ok = false;
-            else
-                (void)prune_empty_parents(root, old_entry.path);
+        const auto info = stat_path(abs);
+        if (info) {
+            const bool removed = info->kind == 2 ? remove_tree(abs) : remove_file(abs);
+            if (!removed)
+                ok.store(false, std::memory_order_relaxed);
         }
         if (old_entry.kind == KIND_CONFLICT)
             delete_sidecars(root, old_entry.path);
+    };
+    if (stale.size() >= 256)
+        parallel_for(stale.size(), remove_at);
+    else
+        for (std::size_t i = 0; i < stale.size(); ++i)
+            remove_at(i);
+
+    std::set<std::string> prune_dirs;
+    for (const auto* old_entry : stale) {
+        std::size_t slash = old_entry->path.rfind('/');
+        while (slash != std::string::npos) {
+            prune_dirs.insert(old_entry->path.substr(0, slash));
+            if (slash == 0)
+                break;
+            slash = old_entry->path.rfind('/', slash - 1);
+        }
     }
+    std::vector<std::string> ordered(prune_dirs.begin(), prune_dirs.end());
+    std::sort(ordered.begin(), ordered.end(), [](const std::string& a, const std::string& b) {
+        if (a.size() != b.size())
+            return a.size() > b.size();
+        return a > b;
+    });
+    for (const auto& dir : ordered)
+        (void)remove_file(root / path_from_bytes(dir));
     (void)store;
-    return ok;
+    return ok.load();
 }
 
 std::optional<Conflict> load_conflict(Store& store, const Id& id) {
@@ -750,7 +807,7 @@ bool write_tree_side(Store& store, const fs::path& root, const Id& tree_id, std:
         if (!path.empty())
             path.push_back('/');
         path += entry.path;
-        if (!write_entry(store, root, WalkEntry{path, entry.kind, entry.target}, attributes,
+        if (!write_entry(store, root, WalkEntry{path, entry.kind, entry.target}, attributes, false,
                          error))
             return false;
     }
@@ -773,7 +830,7 @@ bool materialize_value(Store& store, const fs::path& root, std::string_view path
         return write_tree_side(store, root, *value.target, path, attributes, error);
     }
     return write_entry(store, root, WalkEntry{std::string(path), value.kind, *value.target},
-                       attributes, error);
+                       attributes, false, error);
 }
 
 bool materialize_conflict(Store& store, const fs::path& root, std::string_view path,
@@ -815,22 +872,34 @@ bool materialize_conflict(Store& store, const fs::path& root, std::string_view p
 }
 
 void save_checkout_cache(const fs::path& root, const std::vector<FlatEntry>& entries) {
-    std::vector<CacheEntry> cache;
-    cache.reserve(entries.size());
     const std::int64_t now_ms = unix_now_millis();
-    for (const auto& entry : entries) {
-        if (entry.kind != KIND_FILE && entry.kind != KIND_EXECUTABLE && entry.kind != KIND_SYMLINK)
-            continue;
+    std::vector<CacheEntry> cache(entries.size());
+    std::vector<char> keep(entries.size(), 0);
+    auto load_at = [&](std::size_t index) {
+        const auto& entry = entries[index];
+        if (entry.kind != KIND_FILE && entry.kind != KIND_EXECUTABLE &&
+            entry.kind != KIND_SYMLINK) {
+            return;
+        }
         const auto info = stat_path(root / path_from_bytes(entry.path));
         if (!info)
-            continue;
-        cache.push_back(CacheEntry{entry.path, info->size, info->mtime_ns, info->inode, info->kind,
-                                   info->executable, entry.target, true});
+            return;
+        cache[index] = CacheEntry{entry.path, info->size, info->mtime_ns, info->inode, info->kind,
+                                  info->executable, entry.target, true};
+        keep[index] = 1;
+    };
+    if (entries.size() >= 256)
+        parallel_for(entries.size(), load_at);
+    else
+        for (std::size_t i = 0; i < entries.size(); ++i)
+            load_at(i);
+    std::vector<CacheEntry> filtered;
+    filtered.reserve(entries.size());
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        if (keep[i])
+            filtered.push_back(std::move(cache[i]));
     }
-    std::stable_sort(cache.begin(), cache.end(), [](const CacheEntry& a, const CacheEntry& b) {
-        return compare(bytes_of(a.path), bytes_of(b.path)) < 0;
-    });
-    (void)save_cache(root, cache, now_ms);
+    (void)save_cache(root, filtered, now_ms);
 }
 
 int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatEntry>& old_entries,
@@ -896,15 +965,52 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
         return 1;
     }
 
+    std::set<std::string> ready_dirs;
     for (const auto& dir : dirs) {
-        if (!ensure_safe_dirs(root, dir + "/x")) {
+        const std::size_t slash = dir.rfind('/');
+        if (slash != std::string::npos && !ready_dirs.contains(dir.substr(0, slash))) {
             error_prefix();
             std::cout << "cannot create directory: " << dir << "\n";
             return 1;
         }
+        const fs::path abs = root / path_from_bytes(dir);
+        const auto info = stat_path(abs);
+        if (info) {
+            if (info->kind != 2) {
+                error_prefix();
+                std::cout << "cannot create directory: " << dir << "\n";
+                return 1;
+            }
+        } else if (!ensure_directory(abs)) {
+            error_prefix();
+            std::cout << "cannot create directory: " << dir << "\n";
+            return 1;
+        }
+        ready_dirs.insert(dir);
+    }
+
+    std::vector<char> needs_write(files.size(), 1);
+    std::size_t old_index = 0;
+    for (std::size_t i = 0; i < files.size(); ++i) {
+        const auto& entry = files[i];
+        while (old_index < old_entries.size() &&
+               compare(bytes_of(old_entries[old_index].path), bytes_of(entry.path)) < 0) {
+            ++old_index;
+        }
+        if (old_index < old_entries.size() &&
+            compare(bytes_of(old_entries[old_index].path), bytes_of(entry.path)) == 0) {
+            if (old_entries[old_index].kind == entry.kind &&
+                std::memcmp(old_entries[old_index].target.data(), entry.target.data(), ID_LEN) ==
+                    0) {
+                needs_write[i] = 0;
+            }
+        }
     }
 
     CheckoutError error;
+#if !defined(_WIN32)
+    (void)process_umask();
+#endif
     if (progress && (!files.empty() || !conflicts.empty()))
         progress->set_total(files.size() + conflicts.size());
     if (!files.empty()) {
@@ -913,11 +1019,26 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
             workers = 1;
         workers = std::min<std::size_t>(workers, files.size());
         workers = std::min<std::size_t>(workers, 16);
+        bool prefetched = !store.has_promisor(root);
+        if (!prefetched) {
+            std::vector<Id> chunks;
+            bool complete = true;
+            for (std::size_t i = 0; i < files.size() && complete; ++i) {
+                if (needs_write[i] &&
+                    !collect_blob_chunks(store, files[i].target, chunks)) {
+                    complete = false;
+                }
+            }
+            if (complete)
+                complete = store.prefetch_chunks(chunks);
+            prefetched = complete;
+        }
         if (workers > 1) {
             store.preload();
-            // Promisor fetches add packs while the store is being read; keep
-            // lazy checkouts serial so those refills cannot race the readers.
-            if (store.has_promisor(root))
+            // A serial checkout is only needed when promised chunks could not
+            // be fetched up front and a write may refill packs underneath the
+            // other readers.
+            if (!prefetched)
                 workers = 1;
         }
         std::atomic<std::size_t> next{0};
@@ -931,16 +1052,14 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
                     const std::size_t index = next.fetch_add(1);
                     if (index >= files.size() || failed.load(std::memory_order_relaxed))
                         return;
-                    const auto& entry = files[index];
-                    const FlatEntry* old_entry = find_flat(old_entries, entry.path);
-                    if (old_entry && old_entry->kind == entry.kind &&
-                        std::memcmp(old_entry->target.data(), entry.target.data(), ID_LEN) == 0) {
+                    if (!needs_write[index]) {
                         if (progress)
                             progress->advance();
                         continue;
                     }
+                    const auto& entry = files[index];
                     CheckoutError local_error;
-                    if (!write_entry(store, root, entry, &attributes, local_error)) {
+                    if (!write_entry(store, root, entry, &attributes, true, local_error)) {
                         std::lock_guard<std::mutex> lock(error_mutex);
                         if (!failed.exchange(true))
                             error = std::move(local_error);

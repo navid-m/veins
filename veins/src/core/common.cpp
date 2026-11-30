@@ -1057,9 +1057,9 @@ static bool replace_file(const fs::path& from, const fs::path& to) {
 #endif
 }
 
-bool write_file(const fs::path& p, Bytes data) {
+bool write_file(const fs::path& p, Bytes data, bool create_parents) {
     std::error_code ec;
-    if (!p.parent_path().empty())
+    if (create_parents && !p.parent_path().empty())
         fs::create_directories(p.parent_path(), ec);
 #if defined(_WIN32)
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
@@ -1284,6 +1284,7 @@ std::optional<StatInfo> stat_path(const fs::path& p) {
         return std::nullopt;
     }
     info.executable = (st.st_mode & 0111) != 0;
+    info.mode = static_cast<std::uint32_t>(st.st_mode & 0777);
     info.size = static_cast<std::uint64_t>(st.st_size);
     info.inode = static_cast<std::uint64_t>(st.st_ino);
 #if defined(__APPLE__)

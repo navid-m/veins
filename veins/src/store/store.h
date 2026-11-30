@@ -9,6 +9,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vn {
@@ -20,7 +21,9 @@ constexpr std::uint32_t STORE_VERSION = 1;
  * fetched and written to a pack.
  */
 using PromisorFetcher = std::function<bool(const fs::path&, const Id&)>;
+using PromisorBatchFetcher = std::function<bool(const fs::path&, const std::vector<Id>&)>;
 void set_promisor_fetcher(PromisorFetcher fetcher);
+void set_promisor_batch_fetcher(PromisorBatchFetcher fetcher);
 
 fs::path veins_dir(const fs::path& root);
 fs::path packs_dir(const fs::path& root);
@@ -125,8 +128,17 @@ struct StoreHandle {
 class Store {
 public:
     Store() = default;
-    Store(Store&&) noexcept = default;
-    Store& operator=(Store&&) noexcept = default;
+    Store(Store&& other) noexcept
+        : root_(std::move(other.root_)), handles_(std::move(other.handles_)),
+          tree_conflict_cache_(std::move(other.tree_conflict_cache_)),
+          last_pack_hint_(other.last_pack_hint_.load(std::memory_order_relaxed)) {}
+    Store& operator=(Store&& other) noexcept {
+        root_ = std::move(other.root_);
+        handles_ = std::move(other.handles_);
+        tree_conflict_cache_ = std::move(other.tree_conflict_cache_);
+        last_pack_hint_.store(other.last_pack_hint_.load(std::memory_order_relaxed));
+        return *this;
+    }
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
 
@@ -138,6 +150,7 @@ public:
     Result<std::vector<std::uint8_t>> get(const Loc& loc);
     bool append_body(const Id& id, std::uint8_t expected, std::vector<std::uint8_t>& out);
     std::optional<std::vector<std::uint8_t>> read_body(const Id& id, std::uint8_t expected);
+    bool prefetch_chunks(const std::vector<Id>& ids);
     std::optional<View> read_view(const Id& id);
     std::optional<Operation> read_operation(const Id& id);
     bool has_promisor(const fs::path& root) const;
@@ -162,6 +175,7 @@ private:
     fs::path root_;
     std::vector<StoreHandle> handles_;
     std::map<Id, bool> tree_conflict_cache_;
+    std::atomic<std::size_t> last_pack_hint_{0};
 };
 
 class Writer {

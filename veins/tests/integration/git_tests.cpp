@@ -37,8 +37,17 @@ void git_bridge_import_materialize_export(test::Context& t) {
         run_shell({"git", "--git-dir", git_dir.string(), "log", "--format=%s", "--all"}, f.root);
     require_shell(t, subjects, "git log");
     t.expect_contains(subjects.out, "native commit");
+    const CommandResult heads = run_shell(
+        {"git", "--git-dir", git_dir.string(), "for-each-ref", "--format=%(refname:short)",
+         "refs/heads"},
+        f.root);
+    require_shell(t, heads, "git for-each-ref heads");
+    const std::vector<std::string> head_names = split_lines(heads.out);
+    if (head_names.empty())
+        t.fail("git export wrote no branch refs");
     const CommandResult tree =
-        run_shell({"git", "--git-dir", git_dir.string(), "show", "master:b.txt"}, f.root);
+        run_shell({"git", "--git-dir", git_dir.string(), "show", head_names.front() + ":b.txt"},
+                  f.root);
     require_shell(t, tree, "git show");
     t.expect_eq(tree.out, "native\n");
     t.expect_contains(f.vn({"fsck"}, vn_repo).out, "fsck: clean");

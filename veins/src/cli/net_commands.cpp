@@ -787,8 +787,11 @@ int clone_run(const std::vector<std::string>& args) {
                 if (body) {
                     auto commit = decode_commit(bytes_of(*body));
                     if (commit) {
+                        Progress progress("checking out files");
                         checkout_status = checkout_materialize_commit(root, store, std::nullopt,
-                                                                      commit->root_tree);
+                                                                      commit->root_tree, &progress);
+                        if (checkout_status == 0)
+                            progress.finish();
                     }
                 }
             }

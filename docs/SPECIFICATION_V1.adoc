@@ -1136,6 +1136,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
 | `vn mv` | Move tracked files, recording renames.
 | `vn rm [-delete] <path>...`, `vn ex <pattern>...` | Untrack paths from the working copy (files stay on disk by default), or add ignore patterns to `.vnexclude`.
+| `vn clean [-f]` | Delete untracked files matched by ignore rules. Prompts on a terminal; `-f` is required without one.
 | `vn merge <rev>...` | Create a merge commit. Never fails; may produce conflicts.
 | `vn rebase -s <rev> -d <rev>` | Rewrite commits onto a new parent, auto-rebasing descendants.
 | `vn squash`, `vn split`, `vn abandon` | Rewrite or remove changes.

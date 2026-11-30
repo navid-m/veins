@@ -152,6 +152,7 @@ set(VN_CORE_SOURCES
     src/worktree/pathspec.cpp
     src/worktree/remove.cpp
     src/worktree/exclude.cpp
+    src/worktree/clean.cpp
     src/worktree/attr.cpp
     src/refs/bookmark.cpp
     src/refs/tag.cpp

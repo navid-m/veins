@@ -411,7 +411,7 @@ std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p,
                                                        std::uint64_t max_size = 0);
 std::optional<std::vector<std::uint8_t>> read_file_range(const fs::path& p, std::uint64_t offset,
                                                          std::size_t length);
-bool write_file(const fs::path& p, Bytes data);
+bool write_file(const fs::path& p, Bytes data, bool create_parents = true);
 bool append_file(const fs::path& p, Bytes data);
 bool write_atomic(const fs::path& final_path, Bytes data);
 bool write_atomic(const fs::path& tmp_path, const fs::path& final_path, Bytes data);
@@ -434,6 +434,7 @@ std::string basename_string(const fs::path& p);
 struct StatInfo {
     std::uint8_t kind = 0; // 0 missing, 1 file, 2 directory, 3 symlink
     bool executable = false;
+    std::uint32_t mode = 0; // permission bits on POSIX, 0 elsewhere
     std::uint64_t size = 0;
     std::uint64_t mtime_ns = 0;
     std::uint64_t inode = 0;

@@ -87,6 +87,7 @@ void worktree_checkout_removes_later_files(test::Context& t) {
 }
 
 void worktree_checkout_error_names_path(test::Context& t) {
+    (void)t;
     VnFixture f;
     f.init();
     f.write("a", "first\n");
@@ -99,6 +100,32 @@ void worktree_checkout_error_names_path(test::Context& t) {
     fs::remove(f.repo / "a");
     f.write("a/keep.txt", "keep\n");
     f.failed({"co", first}, "checkout failed at: a: destination is a directory");
+}
+
+void worktree_clean_removes_ignored(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write("keep.txt", "keep\n");
+    f.write("tracked.log", "tracked\n");
+    f.commit("base");
+
+    f.vn({"ex", "*.log"});
+    f.vn({"ex", "build/"});
+    f.write("debug.log", "log\n");
+    f.write("build/a.o", "obj\n");
+    f.write("build/sub/b.o", "obj\n");
+    f.write("untracked.txt", "keep\n");
+
+    f.vn({"clean", "-f"});
+    t.expect(!f.exists("debug.log"));
+    t.expect(!f.exists("build/a.o"));
+    t.expect(!f.exists("build/sub/b.o"));
+    t.expect(!f.exists("build"));
+    t.expect(f.exists("keep.txt"));
+    t.expect(f.exists("tracked.log"));
+    t.expect(f.exists("untracked.txt"));
+    t.expect(f.exists(".vnexclude"));
+    t.expect_contains(f.vn({"clean", "-f"}).out, "nothing to clean");
 }
 
 void worktree_editor(test::Context& t) {
@@ -292,6 +319,7 @@ test::Suite worktree_suite() {
                 {"ignore_rules", worktree_ignore_rules},
                 {"checkout_removes_later_files", worktree_checkout_removes_later_files},
                 {"checkout_error_names_path", worktree_checkout_error_names_path},
+                {"clean_removes_ignored", worktree_clean_removes_ignored},
                 {"attributes_eol", worktree_attributes_eol},
                 {"inf_generated", worktree_inf_generated},
                 {"attributes_command", worktree_attributes_command},

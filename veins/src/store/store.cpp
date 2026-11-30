@@ -27,6 +27,7 @@ namespace vn {
 
 namespace {
 PromisorFetcher promisor_fetcher;
+PromisorBatchFetcher promisor_batch_fetcher;
 
 struct FastIdHash {
     std::size_t operator()(const Id& id) const noexcept {
@@ -48,6 +49,10 @@ struct FastIdEq {
 
 void set_promisor_fetcher(PromisorFetcher fetcher) {
     promisor_fetcher = std::move(fetcher);
+}
+
+void set_promisor_batch_fetcher(PromisorBatchFetcher fetcher) {
+    promisor_batch_fetcher = std::move(fetcher);
 }
 
 
@@ -1460,16 +1465,28 @@ static std::optional<Loc> read_record_loc(StoreHandle& handle, std::size_t pack_
 }
 
 std::optional<Loc> Store::find(const Id& id) {
-    for (std::size_t i = 0; i < handles_.size(); ++i) {
-        auto& handle = handles_[i];
+    auto try_pack = [&](std::size_t index) -> std::optional<Loc> {
+        auto& handle = handles_[index];
         if (!ensure_index(handle))
-            continue;
+            return std::nullopt;
         const auto pos = handle.index->find(id);
         if (!pos)
-            continue;
+            return std::nullopt;
         const std::uint64_t offset = handle.index->offsets[*pos];
-        if (auto loc = read_record_loc(handle, i, offset, id))
+        return read_record_loc(handle, index, offset, id);
+    };
+    if (handles_.size() > 1) {
+        const std::size_t hint = last_pack_hint_.load(std::memory_order_relaxed);
+        if (hint < handles_.size()) {
+            if (auto loc = try_pack(hint))
+                return loc;
+        }
+    }
+    for (std::size_t i = 0; i < handles_.size(); ++i) {
+        if (auto loc = try_pack(i)) {
+            last_pack_hint_.store(i, std::memory_order_relaxed);
             return loc;
+        }
     }
     return std::nullopt;
 }
@@ -1552,6 +1569,29 @@ std::optional<std::vector<std::uint8_t>> Store::read_body(const Id& id, std::uin
     if (std::memcmp(computed.data(), id.data(), ID_LEN) != 0)
         return std::nullopt;
     return std::move(*body);
+}
+
+bool Store::prefetch_chunks(const std::vector<Id>& ids) {
+    if (ids.empty())
+        return true;
+    if (root_.empty() || !promisor_batch_fetcher)
+        return false;
+    std::vector<Id> missing;
+    std::unordered_set<Id, FastIdHash, FastIdEq> seen;
+    missing.reserve(ids.size());
+    seen.reserve(ids.size());
+    for (const auto& id : ids) {
+        if (!seen.insert(id).second)
+            continue;
+        if (!contains(id))
+            missing.push_back(id);
+    }
+    if (missing.empty())
+        return true;
+    if (!promisor_batch_fetcher(root_, missing))
+        return false;
+    refresh(root_);
+    return true;
 }
 
 bool Store::append_body(const Id& id, std::uint8_t expected,
@@ -2571,6 +2611,32 @@ std::optional<std::vector<std::uint8_t>> read_blob(Store& store, const Id& id) {
     if (!append_blob_data(store, id, out, 0))
         return std::nullopt;
     return out;
+}
+
+static bool collect_blob_chunks_at(Store& store, const Id& id, std::vector<Id>& out,
+                                   std::size_t depth) {
+    if (depth > 64)
+        return false;
+    auto body = store.read_body(id, TYPE_BLOB);
+    if (!body)
+        return false;
+    auto blob = decode_blob(bytes_of(*body));
+    if (!blob)
+        return false;
+    if (blob->form == BlobForm::Leaf) {
+        for (const auto& entry : blob->entries)
+            out.push_back(entry.id);
+        return true;
+    }
+    for (const auto& entry : blob->entries) {
+        if (!collect_blob_chunks_at(store, entry.id, out, depth + 1))
+            return false;
+    }
+    return true;
+}
+
+bool collect_blob_chunks(Store& store, const Id& id, std::vector<Id>& out) {
+    return collect_blob_chunks_at(store, id, out, 0);
 }
 
 static void scan_blob_bytes(Bytes data, BlobMeasure& out) {

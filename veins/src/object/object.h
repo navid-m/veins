@@ -227,7 +227,7 @@ std::vector<TreeChange> compare_trees(Store& store, std::optional<Id> old_tree,
                                       std::optional<Id> new_tree);
 
 std::optional<std::vector<std::uint8_t>> read_blob(Store& store, const Id& id);
-
+bool collect_blob_chunks(Store& store, const Id& id, std::vector<Id>& out);
 struct BlobMeasure {
     std::uint64_t bytes = 0;
     std::uint64_t lines = 0;

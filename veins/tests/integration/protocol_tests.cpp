@@ -144,6 +144,34 @@ void protocol_lazy_checkout_old_commit(test::Context& t) {
     t.expect_contains(f.vn({"stat"}, clone).out, "working copy clean");
 }
 
+void protocol_lazy_checkout_large_blobs(test::Context& t) {
+    VnFixture f;
+    const fs::path source = f.root / "source";
+    fs::create_directories(source);
+    f.init(source);
+    std::string old_data;
+    std::string new_data;
+    for (int i = 0; i < 20000; ++i) {
+        old_data.push_back(static_cast<char>('a' + (i % 26)));
+        new_data.push_back(static_cast<char>('A' + (i % 26)));
+    }
+    f.write("big.bin", old_data, source);
+    f.write("other.bin", old_data, source);
+    f.vn({"bmk", "set", "master"}, source);
+    f.commit("initial", source);
+    f.vn({"access", "anonymous", "on"}, source);
+    f.write("big.bin", new_data, source);
+    f.commit("second", source);
+    const std::string first = f.commit_for_message("initial", source);
+
+    const fs::path clone = f.root / "clone";
+    f.vn({"clone", "-blobs:none", "file://" + source.string(), clone.string()}, f.root);
+    f.vn({"co", first}, clone);
+    t.expect_eq(f.read("big.bin", clone), old_data);
+    t.expect_eq(f.read("other.bin", clone), old_data);
+    t.expect_contains(f.vn({"stat"}, clone).out, "working copy clean");
+}
+
 void protocol_bad_inputs(test::Context& t) {
     (void)t;
     VnFixture f;
@@ -172,6 +200,7 @@ test::Suite protocol_suite() {
                 {"pull_fast_forwards_and_detects_divergence",
                  protocol_pull_fast_forwards_and_detects_divergence},
                 {"lazy_checkout_old_commit", protocol_lazy_checkout_old_commit},
+                {"lazy_checkout_large_blobs", protocol_lazy_checkout_large_blobs},
                 {"bad_inputs", protocol_bad_inputs},
             }};
 }

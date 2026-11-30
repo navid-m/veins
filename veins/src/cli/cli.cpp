@@ -2443,6 +2443,7 @@ void usage() {
     std::cout << "  rm           untrack paths, keeping files on disk by default\n";
     std::cout << "  mv           move a tracked file and record the rename\n";
     std::cout << "  ex           add paths or globs to .vnexclude\n";
+    std::cout << "  clean        delete untracked files matched by ignore rules\n";
     std::cout << "  attr         add or remove .vnattribs rules\n";
     std::cout << "  desc         set the working-copy commit message; alias: "
                  "describe\n";
@@ -2698,6 +2699,14 @@ void show_ex() {
     std::cout << "  vn ex '*.dSYM'\n";
 }
 
+void show_clean() {
+    std::cout << "usage: vn clean [-f]\n\n";
+    std::cout << "delete untracked files matched by .vnexclude or .gitignore rules\n\n";
+    std::cout << "options:\n";
+    std::cout << "  -f, --force     delete without prompting (required when stdin is "
+                 "not a terminal)\n";
+}
+
 void show_attr() {
     std::cout << "usage: vn attr <gen|txt|bin|lf|crlf|cr> <glob>...\n";
     std::cout << "       vn attr rm <gen|txt|bin|lf|crlf|cr> <glob>...\n";
@@ -2875,6 +2884,8 @@ int run_help(const std::vector<std::string>& args) {
         show_mv();
     else if (cmd == "ex")
         show_ex();
+    else if (cmd == "clean")
+        show_clean();
     else if (cmd == "attr")
         show_attr();
     else if (cmd == "undo")
@@ -2979,6 +2990,8 @@ int cli_run(const std::vector<std::string>& args) {
         return mv_run(args);
     if (cmd == "ex")
         return ex_run(args);
+    if (cmd == "clean")
+        return clean_run(args);
     if (cmd == "attr")
         return attr_run(args);
     if (cmd == "op")
