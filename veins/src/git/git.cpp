@@ -1900,7 +1900,7 @@ void git_mirror_usage() {
     std::cout << "usage: vn git mirror <push|list|pt> ...\n\n";
     std::cout << "mirror veins refs to a git remote\n\n";
     std::cout << "subcommands:\n";
-    std::cout << "  list, ls [path]            list git mirror remotes\n";
+    std::cout << "  list, ls [path]           list git mirror remotes\n";
     std::cout << "  push, psh [<remote>] [path]\n";
     std::cout << "                            export and push all bookmarks and "
                  "tags\n";
