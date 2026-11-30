@@ -146,6 +146,17 @@ void core_log_limits_revisions(test::Context& t) {
         f.failed({"log", bad});
 }
 
+void core_status_reports_branch(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write("a.txt", "one\n");
+    f.commit("first");
+    f.vn({"bmk", "set", "main"});
+    t.expect_contains(f.vn({"stat"}).out, "info: branch main");
+    f.vn({"co", f.hash("main")});
+    t.expect_contains(f.vn({"stat"}).out, "info: branch (detached)");
+}
+
 void core_checkout_materializes_and_new(test::Context& t) {
     VnFixture f;
     f.init();
@@ -190,6 +201,7 @@ test::Suite core_suite() {
                 {"status_paths_relative_to_cwd", core_status_paths_relative_to_cwd},
                 {"commit_log_show_hash", core_commit_log_show_hash},
                 {"log_limits_revisions", core_log_limits_revisions},
+                {"status_reports_branch", core_status_reports_branch},
                 {"checkout_materializes_and_new", core_checkout_materializes_and_new},
             }};
 }

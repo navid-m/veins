@@ -670,6 +670,14 @@ int run_status() {
         return 1;
     }
     const auto wc = working_copy_id(*view);
+    if (auto current = current_bookmark_name(*root);
+        current && find_bookmark(*view, *current)) {
+        info_prefix();
+        std::cout << "branch " << *current << "\n\n";
+    } else {
+        info_prefix();
+        std::cout << "branch (detached)\n";
+    }
     if (!wc) {
         info_prefix();
         std::cout << "working copy clean\n";
