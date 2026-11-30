@@ -1668,19 +1668,11 @@ pub fn conflict_ranges(
     if ours.kind == KIND_SUBTREE || theirs.kind == KIND_SUBTREE || base.kind == KIND_SUBTREE {
         return Ok(None);
     }
-    let (Some(base_id), Some(ours_id), Some(theirs_id)) =
-        (base.target, ours.target, theirs.target)
+    let (Some(base_id), Some(ours_id), Some(theirs_id)) = (base.target, ours.target, theirs.target)
     else {
         return Ok(None);
     };
-    merge_blobs(
-        store,
-        None,
-        base_id,
-        ours_id,
-        theirs_id,
-        adjacent,
-    )
+    merge_blobs(store, None, base_id, ours_id, theirs_id, adjacent)
 }
 
 pub fn edit_tree(

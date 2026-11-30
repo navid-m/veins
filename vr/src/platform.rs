@@ -9,9 +9,9 @@ use std::process::Command;
 mod imp {
     use super::*;
     use std::ffi::OsString;
+    use std::io::IsTerminal;
     use std::os::unix::ffi::{OsStrExt, OsStringExt};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::io::IsTerminal;
 
     pub fn path_from_bytes(bytes: &[u8]) -> PathBuf {
         PathBuf::from(OsString::from_vec(bytes.to_vec()))
@@ -297,7 +297,10 @@ mod imp {
     }
 
     pub fn create_symlink(_target: &Path, _link: &Path) -> io::Result<()> {
-        Err(io::Error::new(io::ErrorKind::Unsupported, "symlinks unavailable"))
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "symlinks unavailable",
+        ))
     }
 
     pub fn sync_file(path: &Path) -> io::Result<()> {

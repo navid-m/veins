@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 
-use crate::core;
 use crate::cli::output;
+use crate::core;
 use crate::error::{Error, Result};
 use crate::object::blob::{self, BlobForm};
 use crate::object::conflict::{self, Conflict, ConflictValue};
