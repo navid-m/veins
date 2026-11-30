@@ -2521,6 +2521,7 @@ void usage() {
     std::cout << "  version      print version information\n";
     std::cout << "  help         show help for a command\n";
     std::cout << "\n";
+    info_prefix();
     std::cout << "run 'vn help <command>' for details\n";
 }
 
