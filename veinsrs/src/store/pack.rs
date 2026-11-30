@@ -40,16 +40,44 @@ pub fn record_limit(kind: u8) -> usize {
     }
 }
 
-fn decompress(data: &[u8], raw_len: usize) -> Result<Vec<u8>> {
-    zstd::bulk::decompress(data, raw_len).map_err(|error| Error::new(error.to_string()))
+thread_local! {
+    static DECOMPRESSOR: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+        const { std::cell::RefCell::new(None) };
+    static DICT_DECOMPRESSOR: std::cell::RefCell<Option<zstd::bulk::Decompressor<'static>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-fn decompress_dict(data: &[u8], raw_len: usize, dictionary: &[u8]) -> Result<Vec<u8>> {
-    let mut decoder = zstd::bulk::Decompressor::with_dictionary(dictionary)
-        .map_err(|error| Error::new(error.to_string()))?;
-    decoder
-        .decompress(data, raw_len)
-        .map_err(|error| Error::new(error.to_string()))
+pub(crate) fn decompress(data: &[u8], raw_len: usize) -> Result<Vec<u8>> {
+    DECOMPRESSOR.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = zstd::bulk::Decompressor::new().ok();
+        }
+        let decoder = slot
+            .as_mut()
+            .ok_or_else(|| Error::new("cannot create zstd decoder"))?;
+        decoder
+            .decompress(data, raw_len)
+            .map_err(|error| Error::new(error.to_string()))
+    })
+}
+
+pub(crate) fn decompress_dict(data: &[u8], raw_len: usize, dictionary: &[u8]) -> Result<Vec<u8>> {
+    DICT_DECOMPRESSOR.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = zstd::bulk::Decompressor::new().ok();
+        }
+        let decoder = slot
+            .as_mut()
+            .ok_or_else(|| Error::new("cannot create zstd decoder"))?;
+        decoder
+            .set_dictionary(dictionary)
+            .map_err(|error| Error::new(error.to_string()))?;
+        decoder
+            .decompress(data, raw_len)
+            .map_err(|error| Error::new(error.to_string()))
+    })
 }
 
 fn get_body(pack: &Pack, index: usize, depth: usize) -> Result<Vec<u8>> {
@@ -201,21 +229,55 @@ pub struct PackOutput {
     pub count: usize,
 }
 
+thread_local! {
+    static COMPRESSOR: std::cell::RefCell<Option<zstd::bulk::Compressor<'static>>> =
+        const { std::cell::RefCell::new(None) };
+    static DICT_COMPRESSOR: std::cell::RefCell<Option<zstd::bulk::Compressor<'static>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 fn compress(data: &[u8], level: i32) -> Option<Vec<u8>> {
     if data.is_empty() {
         return None;
     }
-    let compressed = zstd::bulk::compress(data, level).ok()?;
-    (compressed.len() < data.len()).then_some(compressed)
+    COMPRESSOR.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = zstd::bulk::Compressor::new(level).ok();
+        }
+        let encoder = slot.as_mut()?;
+        encoder.set_compression_level(level).ok()?;
+        let compressed = encoder.compress(data).ok()?;
+        (compressed.len() < data.len()).then_some(compressed)
+    })
+}
+
+// Candidate selection only needs relative sizes, so probe a prefix at a cheap
+// level and re-compress the winner at the requested level. Frames written to
+// the pack are always produced at `level`.
+fn probe_level(level: i32) -> i32 {
+    if level > 1 { 1 } else { level }
+}
+
+fn probe_delta_size(target: &[u8], base: &[u8], level: i32) -> Option<usize> {
+    let frame = compress_dict(target, base, probe_level(level))?;
+    Some(frame.len() + 10)
 }
 
 fn compress_dict(data: &[u8], dictionary: &[u8], level: i32) -> Option<Vec<u8>> {
     if data.is_empty() || dictionary.is_empty() {
         return None;
     }
-    let mut encoder = zstd::bulk::Compressor::with_dictionary(level, dictionary).ok()?;
-    let compressed = encoder.compress(data).ok()?;
-    (compressed.len() < data.len()).then_some(compressed)
+    DICT_COMPRESSOR.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if slot.is_none() {
+            *slot = zstd::bulk::Compressor::new(level).ok();
+        }
+        let encoder = slot.as_mut()?;
+        encoder.set_dictionary(level, dictionary).ok()?;
+        let compressed = encoder.compress(data).ok()?;
+        (compressed.len() < data.len()).then_some(compressed)
+    })
 }
 
 struct BlobRoot {
@@ -372,7 +434,9 @@ fn select_pack_deltas(
                     if base_index >= chunk {
                         continue;
                     }
-                    if let Some(frame) = compress_dict(&bodies[chunk], &bodies[base_index], level) {
+                    if let Some(frame) =
+                        compress_dict(bodies[chunk], bodies[base_index], probe_level(level))
+                    {
                         best = best.min(frame.len() + 10);
                     }
                 }
@@ -520,8 +584,7 @@ fn select_pack_deltas(
                 .partition_point(|value| *value < target_offset);
             let mut best_size = solo;
             let mut best_base = usize::MAX;
-            let mut best_frame = Vec::new();
-            for delta in -2i64..=2 {
+            for delta in [0i64, -1, 1] {
                 let candidate = nearest as i64 + delta;
                 if candidate < 0 || candidate as usize >= base_root.entries.len() {
                     continue;
@@ -542,21 +605,22 @@ fn select_pack_deltas(
                 if ratio < 0.3 || ratio > 3.0 {
                     continue;
                 }
-                if let Some(frame) =
-                    compress_dict(&bodies[target_index], &bodies[base_index], level)
+                if let Some(estimate) =
+                    probe_delta_size(bodies[target_index], bodies[base_index], level)
                 {
-                    let framed = frame.len() + 10;
-                    if framed < best_size {
-                        best_size = framed;
+                    if estimate < best_size {
+                        best_size = estimate;
                         best_base = base_index;
-                        best_frame = frame;
                     }
                 }
             }
-            if best_base != usize::MAX {
+            if best_base != usize::MAX
+                && let Some(frame) = compress_dict(&bodies[target_index], &bodies[best_base], level)
+                && frame.len() + 10 < solo
+            {
                 base[target_index] = Some(best_base);
                 compression[target_index] = 2;
-                compressed[target_index] = best_frame;
+                compressed[target_index] = frame;
             }
         }
     }
@@ -600,18 +664,28 @@ pub fn encode(objects: &[RawObject], level: i32) -> PackOutput {
     let mut compressed: Vec<Vec<u8>> = vec![Vec::new(); unique.len()];
     let mut base: Vec<Option<usize>> = vec![None; unique.len()];
 
-    let initial: Vec<(u8, Vec<u8>)> = bodies
-        .par_iter()
-        .map(|body| {
-            if body.len() < 64 {
-                (0, Vec::new())
-            } else if let Some(value) = compress(body, level) {
-                (1, value)
-            } else {
-                (0, Vec::new())
-            }
-        })
-        .collect();
+    fn initial_compression(body: &[u8], level: i32) -> (u8, Vec<u8>) {
+        if body.len() < 64 {
+            (0, Vec::new())
+        } else if let Some(value) = compress(body, level) {
+            (1, value)
+        } else {
+            (0, Vec::new())
+        }
+    }
+
+    let initial: Vec<(u8, Vec<u8>)> =
+        if std::thread::available_parallelism().map_or(false, |n| n.get() > 1) {
+            bodies
+                .par_iter()
+                .map(|body| initial_compression(body, level))
+                .collect()
+        } else {
+            bodies
+                .iter()
+                .map(|body| initial_compression(body, level))
+                .collect()
+        };
     for (index, (kind, value)) in initial.into_iter().enumerate() {
         compression[index] = kind;
         compressed[index] = value;

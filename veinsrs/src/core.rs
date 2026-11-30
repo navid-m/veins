@@ -42,17 +42,45 @@ pub fn path_display(path: &Path) -> String {
 }
 
 pub fn read_file_opt(path: &Path, maximum: u64) -> Option<Vec<u8>> {
-    let metadata = fs::symlink_metadata(path).ok()?;
-    if !metadata.is_file() {
-        return None;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+            .open(path)
+            .ok()?;
+        let metadata = file.metadata().ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        if maximum != 0 && metadata.len() > maximum {
+            return None;
+        }
+        let length = usize::try_from(metadata.len()).ok()?;
+        if length == 0 {
+            let mut data = Vec::new();
+            file.read_to_end(&mut data).ok()?;
+            return Some(data);
+        }
+        let mut data = vec![0u8; length];
+        file.read_exact(&mut data).ok()?;
+        Some(data)
     }
-    if maximum != 0 && metadata.len() > maximum {
-        return None;
+    #[cfg(not(unix))]
+    {
+        let metadata = fs::symlink_metadata(path).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        if maximum != 0 && metadata.len() > maximum {
+            return None;
+        }
+        let mut file = fs::File::open(path).ok()?;
+        let mut data = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
+        file.read_to_end(&mut data).ok()?;
+        Some(data)
     }
-    let mut file = fs::File::open(path).ok()?;
-    let mut data = Vec::with_capacity(usize::try_from(metadata.len()).unwrap_or(0));
-    file.read_to_end(&mut data).ok()?;
-    Some(data)
 }
 
 pub fn read_file_range(path: &Path, offset: u64, length: usize) -> Option<Vec<u8>> {
@@ -77,29 +105,44 @@ pub fn read_file(path: &Path, maximum: u64) -> Result<Vec<u8>> {
     read_file_opt(path, maximum).ok_or_else(|| Error::io(format!("cannot read {}", path.display())))
 }
 
-pub fn write_file(path: &Path, data: &[u8]) -> bool {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && fs::create_dir_all(parent).is_err()
-    {
-        return false;
+fn create_parent(path: &Path) -> bool {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => fs::create_dir_all(parent).is_ok(),
+        _ => true,
     }
+}
+
+pub fn write_file(path: &Path, data: &[u8]) -> bool {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    let Ok(mut file) = options.open(path) else {
+    let file = match options.open(path) {
+        Ok(file) => Some(file),
+        Err(_) => {
+            if !create_parent(path) {
+                return false;
+            }
+            options.open(path).ok()
+        }
+    };
+    let Some(mut file) = file else {
         return false;
     };
     file.write_all(data).is_ok() && file.flush().is_ok()
 }
 
 pub fn append_file(path: &Path, data: &[u8]) -> bool {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-        && fs::create_dir_all(parent).is_err()
-    {
-        return false;
-    }
-    let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) else {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).append(true);
+    let file = match options.open(path) {
+        Ok(file) => Some(file),
+        Err(_) => {
+            if !create_parent(path) {
+                return false;
+            }
+            options.open(path).ok()
+        }
+    };
+    let Some(mut file) = file else {
         return false;
     };
     file.write_all(data).is_ok() && file.flush().is_ok()
@@ -228,8 +271,32 @@ pub fn stat_path(path: &Path) -> Option<StatInfo> {
     })
 }
 
+thread_local! {
+    static REPO_CONFIG: std::cell::RefCell<Option<(PathBuf, Vec<u8>)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn repo_config_data(root: &Path) -> Option<Vec<u8>> {
+    let path = root.join(".veins").join("config");
+    REPO_CONFIG.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if let Some((cached_path, data)) = slot.as_ref()
+            && *cached_path == path
+        {
+            return Some(data.clone());
+        }
+        let data = read_file_opt(&path, 0)?;
+        *slot = Some((path, data.clone()));
+        Some(data)
+    })
+}
+
+fn clear_repo_config_cache() {
+    REPO_CONFIG.with(|slot| *slot.borrow_mut() = None);
+}
+
 pub fn repo_config_value(root: &Path, key: &str) -> Option<String> {
-    let data = read_file_opt(&root.join(".veins").join("config"), 0)?;
+    let data = repo_config_data(root)?;
     let text = String::from_utf8_lossy(&data);
     for raw in text.lines() {
         let line = trim_str(raw);
@@ -271,22 +338,26 @@ fn config_without_key(data: &[u8], key: &str) -> Vec<u8> {
 
 pub fn repo_config_set(root: &Path, key: &str, value: &str) -> bool {
     let path = root.join(".veins").join("config");
-    let mut output = read_file_opt(&path, 0)
+    let mut output = repo_config_data(root)
         .map(|data| config_without_key(&data, key))
         .unwrap_or_default();
     output.extend_from_slice(key.as_bytes());
     output.extend_from_slice(b" = ");
     output.extend_from_slice(value.as_bytes());
     output.push(b'\n');
-    write_file(&path, &output)
+    let written = write_file(&path, &output);
+    clear_repo_config_cache();
+    written
 }
 
 pub fn repo_config_remove(root: &Path, key: &str) -> bool {
     let path = root.join(".veins").join("config");
-    let output = read_file_opt(&path, 0)
+    let output = repo_config_data(root)
         .map(|data| config_without_key(&data, key))
         .unwrap_or_default();
-    write_file(&path, &output)
+    let written = write_file(&path, &output);
+    clear_repo_config_cache();
+    written
 }
 
 pub fn repo_config_bool(root: &Path, key: &str, fallback: bool) -> bool {

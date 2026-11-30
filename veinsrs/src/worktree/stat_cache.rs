@@ -4,7 +4,6 @@ use std::path::Path;
 use crate::encoding::{Reader, Writer};
 use crate::error::Result;
 use crate::object::id::Id;
-use crate::platform;
 use crate::store::layout;
 
 #[derive(Clone)]
@@ -125,18 +124,16 @@ pub fn lookup<'a>(cache: &'a Cache, path: &[u8]) -> Option<&'a CacheEntry> {
 
 pub fn matches(
     entry: &CacheEntry,
-    metadata: &fs::Metadata,
+    info: &crate::core::StatInfo,
     executable: bool,
     now_ms: i64,
     written_ms: i64,
 ) -> bool {
-    let kind = file_kind(metadata);
-    let mtime_ns = mtime_ns(metadata);
-    if entry.size != metadata.len()
-        || entry.mtime_ns != mtime_ns
-        || entry.inode != platform::inode(metadata)
+    if entry.size != info.size
+        || entry.mtime_ns != info.mtime_ns
+        || entry.inode != info.inode
         || entry.executable != executable
-        || entry.kind != kind
+        || entry.kind != info.kind
     {
         return false;
     }
@@ -146,30 +143,11 @@ pub fn matches(
     let now_ns = now_ms.saturating_mul(1_000_000);
     let written_ns = written_ms.saturating_mul(1_000_000);
     const WINDOW: i64 = 2_000_000_000;
-    if mtime_ns as i64 >= written_ns - WINDOW {
+    if info.mtime_ns as i64 >= written_ns - WINDOW {
         return false;
     }
-    if now_ns - (mtime_ns as i64) < WINDOW {
+    if now_ns - (info.mtime_ns as i64) < WINDOW {
         return false;
     }
     true
-}
-
-pub fn mtime_ns(metadata: &fs::Metadata) -> u64 {
-    platform::mtime_ns(metadata)
-}
-
-pub fn file_kind(metadata: &fs::Metadata) -> u8 {
-    let file_type = metadata.file_type();
-    if file_type.is_symlink() {
-        3
-    } else if file_type.is_dir() {
-        2
-    } else {
-        1
-    }
-}
-
-pub fn executable(metadata: &fs::Metadata) -> bool {
-    platform::executable(metadata)
 }

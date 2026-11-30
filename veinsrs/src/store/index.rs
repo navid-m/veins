@@ -54,29 +54,35 @@ pub fn decode(data: &[u8], expected_pack_trailer: Option<[u8; 32]>) -> Result<In
     if count != fanout[255] as usize {
         return Err(Error::new("index fanout does not match entry count"));
     }
+    let ids_start = 1032;
+    let offsets_start = ids_start + count * 32;
+    let trailer_offset = data.len() - 32;
     let mut entries: Vec<IndexEntry> = Vec::with_capacity(count);
-    for index in 0..count {
-        let id = reader.id()?;
-        if index > 0 && entries[index - 1].id.0 >= id.0 {
+    let mut counts = [0u32; 256];
+    let mut previous: Option<[u8; 32]> = None;
+    for (index, chunk) in data[ids_start..offsets_start].chunks_exact(32).enumerate() {
+        let mut id = [0u8; 32];
+        id.copy_from_slice(chunk);
+        if previous.is_some_and(|value| value >= id) {
             return Err(Error::new("index ids are not sorted"));
         }
-        entries.push(IndexEntry { id, offset: 0 });
-    }
-    for entry in &mut entries {
-        entry.offset = reader.u64le()?;
+        previous = Some(id);
+        counts[id[0] as usize] += 1;
+        let mut offset_bytes = [0u8; 8];
+        let start = offsets_start + index * 8;
+        offset_bytes.copy_from_slice(&data[start..start + 8]);
+        entries.push(IndexEntry {
+            id: Id(id),
+            offset: u64::from_le_bytes(offset_bytes),
+        });
     }
     let mut pack_trailer = [0u8; 32];
-    pack_trailer.copy_from_slice(reader.raw(32)?);
-    let trailer_offset = data.len() - 32;
+    pack_trailer.copy_from_slice(&data[trailer_offset - 32..trailer_offset]);
     if hash_bytes(&data[..trailer_offset])[..] != data[trailer_offset..] {
         return Err(Error::new("index checksum mismatch"));
     }
     if expected_pack_trailer.is_some_and(|value| value != pack_trailer) {
         return Err(Error::new("index pack trailer mismatch"));
-    }
-    let mut counts = [0u32; 256];
-    for entry in &entries {
-        counts[entry.id.0[0] as usize] += 1;
     }
     let mut running = 0u32;
     for index in 0..256 {

@@ -499,13 +499,18 @@ pub fn materialize_with_progress(
     {
         progress.set_total(files.len() + conflicts.len());
     }
-    let written = files.par_iter().try_for_each(|entry| {
+    let write_all = |entry: &FlatEntry| -> Result<()> {
         write_entry(store, root, entry, &attributes)?;
         if let Some(progress) = progress {
             progress.advance(1);
         }
         Ok(())
-    });
+    };
+    let written = if std::thread::available_parallelism().map_or(false, |n| n.get() > 1) {
+        files.par_iter().try_for_each(write_all)
+    } else {
+        files.iter().try_for_each(write_all)
+    };
     if let Err(error) = written {
         if let Some(progress) = progress {
             progress.clear();

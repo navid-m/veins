@@ -1,4 +1,3 @@
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -226,13 +225,7 @@ fn build_dir(
         } else if info.kind == 1 {
             if cache_valid
                 && let Some(entry) = stat_cache::lookup(cache, &plan.rel)
-                && stat_cache::matches(
-                    entry,
-                    &fs::symlink_metadata(&plan.path)?,
-                    plan.executable,
-                    now_ms,
-                    cache.written_ms,
-                )
+                && stat_cache::matches(entry, &plan.info, plan.executable, now_ms, cache.written_ms)
             {
                 plan.target = Some(entry.target);
                 plan.trusted = entry.trusted;

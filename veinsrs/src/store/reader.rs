@@ -168,7 +168,12 @@ impl Store {
         }
     }
 
-    fn read_at_shared(&self, index: usize, offset: u64, length: usize) -> Option<Vec<u8>> {
+    fn read_at_shared(
+        &self,
+        index: usize,
+        offset: u64,
+        length: usize,
+    ) -> Option<std::borrow::Cow<'_, [u8]>> {
         if length as u64 > MAX_STORE_PACK_BYTES {
             return None;
         }
@@ -180,13 +185,13 @@ impl Store {
                 return None;
             }
             let end = start.saturating_add(length).min(data.len());
-            return Some(data[start..end].to_vec());
+            return Some(std::borrow::Cow::Borrowed(&data[start..end]));
         }
         let file = pack.file.as_ref()?;
         let mut data = vec![0u8; length];
         let done = read_at_into(file, offset, &mut data)?;
         data.truncate(done);
-        Some(data)
+        Some(std::borrow::Cow::Owned(data))
     }
 
     fn record_at(&self, pack_index: usize, offset: u64, expected: Option<Id>) -> Option<Location> {
@@ -302,11 +307,10 @@ impl Store {
         let raw_len =
             usize::try_from(location.raw_len).map_err(|_| Error::new("raw length overflow"))?;
         match location.compression {
-            0 => Ok(stored),
-            1 => zstd::bulk::decompress(&stored, raw_len)
-                .map_err(|error| Error::new(error.to_string())),
+            0 => Ok(stored.into_owned()),
+            1 => crate::store::pack::decompress(stored.as_ref(), raw_len),
             2 => {
-                let mut reader = Reader::new(&stored);
+                let mut reader = Reader::new(stored.as_ref());
                 let base_offset = reader.varint()?;
                 if base_offset >= location.record_offset {
                     return Err(Error::new("invalid pack delta base"));
@@ -316,11 +320,7 @@ impl Store {
                     .record_at(location.pack, base_offset, None)
                     .ok_or_else(|| Error::new("missing pack delta base"))?;
                 let body = self.get_at(base, depth + 1)?;
-                let mut decoder = zstd::bulk::Decompressor::with_dictionary(&body)
-                    .map_err(|error| Error::new(error.to_string()))?;
-                decoder
-                    .decompress(frame, raw_len)
-                    .map_err(|error| Error::new(error.to_string()))
+                crate::store::pack::decompress_dict(frame, raw_len, &body)
             }
             _ => Err(Error::new("invalid pack compression")),
         }

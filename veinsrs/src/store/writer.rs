@@ -5,6 +5,9 @@ use crate::object::id::{Id, object_id};
 use crate::object::{RawObject, TYPE_CHUNK};
 use crate::store::pack::{self, PackOutput};
 
+// Commits favour latency; `vn repack` re-compresses the history afterwards.
+const COMMIT_LEVEL: i32 = 2;
+
 #[derive(Default)]
 pub struct Writer {
     objects: Vec<RawObject>,
@@ -79,10 +82,10 @@ impl Writer {
         if self.quota_hit {
             return 2;
         }
-        pack::write_pack(root, &self.objects, self.limit, 3)
+        pack::write_pack(root, &self.objects, self.limit, COMMIT_LEVEL)
     }
 
     pub fn encode_finish(&self) -> PackOutput {
-        pack::encode(&self.objects, 3)
+        pack::encode(&self.objects, COMMIT_LEVEL)
     }
 }
