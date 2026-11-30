@@ -2236,9 +2236,9 @@ int run_inf(const std::vector<std::string>& args) {
                 BlobMeasure measure;
                 if (measure_blob(store, job.entry->target, measure)) {
                     result.bytes = measure.bytes;
-                    const bool binary = job.attributes.text == AttributeText::Binary ||
-                                        (job.attributes.text == AttributeText::Auto &&
-                                         measure.has_nul);
+                    const bool binary =
+                        job.attributes.text == AttributeText::Binary ||
+                        (job.attributes.text == AttributeText::Auto && measure.has_nul);
                     if (!binary)
                         result.lines = measure.lines;
                 }
@@ -2455,7 +2455,6 @@ void usage() {
                  "alias: gc\n";
     std::cout << "  self-test    run the format self-tests\n";
     std::cout << "  version      print version information\n";
-    std::cout << "  bench-import compare lazy import metadata; requires git\n";
     std::cout << "  help         show help for a command\n";
     std::cout << "\n";
     std::cout << "run 'vn help <command>' for details\n";
@@ -2823,12 +2822,6 @@ void show_git_mirror() {
     std::cout << "configured git remote\n";
 }
 
-void show_unimplemented(std::string_view command) {
-    std::cout << "usage: vn " << command << "\n\n";
-    std::cout << "this command is planned for a later stage of the C++ rewrite\n";
-    std::cout << "and is not available in the current local-core build\n";
-}
-
 int run_help(const std::vector<std::string>& args) {
     if (args.size() <= 2) {
         usage();
@@ -2925,9 +2918,7 @@ int run_help(const std::vector<std::string>& args) {
         } else {
             show_git();
         }
-    } else if (cmd == "bench-import")
-        show_unimplemented(cmd);
-    else {
+    } else {
         usage();
         error_prefix();
         std::cout << "unknown command: " << cmd << "\n";
@@ -3046,11 +3037,6 @@ int cli_run(const std::vector<std::string>& args) {
     }
     if (cmd == "git")
         return git_cli_run(args);
-    if (cmd == "bench-import") {
-        error_prefix();
-        std::cout << "command '" << cmd << "' is not available in this stage\n";
-        return 1;
-    }
     usage();
     error_prefix();
     std::cout << "unknown command: " << cmd << "\n";
