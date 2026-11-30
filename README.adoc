@@ -1,6 +1,6 @@
 = Veins
 
-https://veins.pages.dev[Veins] is a high performance VCS with an ergonomic and terse workflow, aiming to outperform Git for workloads with massive diffs in the commit history, while maintaining parity by allowing for export and import from existing Git repositories (without any dependency on Git either as a library or as a CLI).
+https://veins.pages.dev[Veins] is a high performance, cross-platform VCS with an ergonomic and terse workflow, aiming to outperform Git for workloads with massive diffs in the commit history, while maintaining parity by allowing for export and import from existing Git repositories (without any dependency on Git either as a library or as a CLI).
 
 It includes a merge/conflict-handling model that does NOT involve placing markers directly inside the file, and instead relies on structured `.ours` and `.theirs` sidecars, which can easily be handled by the VCS through the use of `vn resolve`.
 
