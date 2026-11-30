@@ -136,6 +136,7 @@ public:
     std::optional<Loc> find(const Id& id);
     bool contains(const Id& id);
     Result<std::vector<std::uint8_t>> get(const Loc& loc);
+    bool append_body(const Id& id, std::uint8_t expected, std::vector<std::uint8_t>& out);
     std::optional<std::vector<std::uint8_t>> read_body(const Id& id, std::uint8_t expected);
     std::optional<View> read_view(const Id& id);
     std::optional<Operation> read_operation(const Id& id);

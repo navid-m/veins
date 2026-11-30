@@ -2124,35 +2124,6 @@ std::string ext_of(std::string_view path) {
     return out;
 }
 
-bool looks_binary(Bytes data) {
-    const std::size_t limit = std::min<std::size_t>(data.size(), 8192);
-    for (std::size_t i = 0; i < limit; ++i)
-        if (data[i] == 0)
-            return true;
-    return false;
-}
-
-std::uint64_t count_nonblank(Bytes data) {
-    std::uint64_t count = 0;
-    std::size_t i = 0;
-    while (i < data.size()) {
-        std::size_t end = i;
-        while (end < data.size() && data[end] != '\n')
-            ++end;
-        bool blank = true;
-        for (std::size_t j = i; j < end; ++j) {
-            if (data[j] != ' ' && data[j] != '\t' && data[j] != '\r') {
-                blank = false;
-                break;
-            }
-        }
-        if (!blank)
-            ++count;
-        i = end >= data.size() ? data.size() : end + 1;
-    }
-    return count;
-}
-
 std::uint64_t dir_size(const fs::path& path, std::size_t depth) {
     if (depth > 64)
         return 0;
@@ -2262,13 +2233,14 @@ int run_inf(const std::vector<std::string>& args) {
                 const auto& job = jobs[index];
                 FileResult result;
                 result.ext = ext_of(job.entry->path);
-                if (auto data = read_blob(store, job.entry->target)) {
-                    result.bytes = data->size();
+                BlobMeasure measure;
+                if (measure_blob(store, job.entry->target, measure)) {
+                    result.bytes = measure.bytes;
                     const bool binary = job.attributes.text == AttributeText::Binary ||
                                         (job.attributes.text == AttributeText::Auto &&
-                                         looks_binary(bytes_of(*data)));
+                                         measure.has_nul);
                     if (!binary)
-                        result.lines = count_nonblank(bytes_of(*data));
+                        result.lines = measure.lines;
                 }
                 results[index] = std::move(result);
             }
@@ -2276,10 +2248,12 @@ int run_inf(const std::vector<std::string>& args) {
 
         std::size_t workers = std::min<std::size_t>(available_cpu_count(), jobs.size());
         workers = std::min<std::size_t>(workers, 16);
+        // Load every pack index up front: the per-chunk lookups below are far
+        // cheaper once the store no longer opens indexes lazily.
+        store.preload();
         if (workers <= 1) {
             worker();
         } else {
-            store.preload();
             std::vector<std::thread> threads;
             threads.reserve(workers);
             for (std::size_t w = 0; w < workers; ++w)

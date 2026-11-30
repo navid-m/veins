@@ -363,6 +363,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
     struct BuildResult {
         BlobBuild build;
         bool ok = false;
+        bool trusted = false;
     };
     std::vector<BuildResult> results(jobs.size());
     auto build_at = [&](std::size_t index) {
@@ -379,6 +380,17 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
             results[index].build = build_blob(bytes_of(*data));
         }
         results[index].ok = true;
+        // A file whose timestamp has sub-millisecond precision cannot be
+        // modified without the modification moving mtime, so a second stat
+        // that matches the first makes this hash durable for the cache. Coarse
+        // filesystems keep the conservative two-second window instead.
+        if ((plan.info.mtime_ns % 1'000'000u) != 0) {
+            const auto again = stat_path(plan.path);
+            results[index].trusted =
+                again && again->size == plan.info.size && again->mtime_ns == plan.info.mtime_ns &&
+                again->inode == plan.info.inode && again->kind == plan.info.kind &&
+                again->executable == plan.info.executable;
+        }
     };
     if (job_bytes >= 1'000'000)
         parallel_for(jobs.size(), build_at);
@@ -397,6 +409,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
             (void)txn.add_known(object.type, id, std::move(object.body));
         }
         plan.target = results[i].build.root;
+        plan.trusted = plan.trusted || results[i].trusted;
     }
 
     std::vector<TreeEntry> entries;

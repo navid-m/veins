@@ -9,3 +9,4 @@ compare_impls.py
 BENCH_RS_CPP.json
 BENCH_RS_CPP.md
 xveins/gmon.out
+*.sum

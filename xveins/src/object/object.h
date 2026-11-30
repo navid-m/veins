@@ -227,6 +227,15 @@ std::vector<TreeChange> compare_trees(Store& store, std::optional<Id> old_tree,
                                       std::optional<Id> new_tree);
 
 std::optional<std::vector<std::uint8_t>> read_blob(Store& store, const Id& id);
+
+struct BlobMeasure {
+    std::uint64_t bytes = 0;
+    std::uint64_t lines = 0;
+    bool line_has_content = false;
+    bool has_nul = false;
+};
+
+bool measure_blob(Store& store, const Id& id, BlobMeasure& out);
 bool is_lazy_blob(const Id& id);
 
 } // namespace vn

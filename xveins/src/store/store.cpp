@@ -507,13 +507,11 @@ static std::vector<std::uint8_t> zstd_compress(Bytes data, int level) {
         return {};
     (void)ZSTD_CCtx_setParameter(ctx, ZSTD_c_checksumFlag, 0);
     const std::size_t bound = ZSTD_compressBound(data.size());
-    std::vector<std::uint8_t> out(bound);
-    const std::size_t n = ZSTD_compress2(ctx, out.data(), bound, data.data(), data.size());
+    auto buffer = std::make_unique_for_overwrite<std::uint8_t[]>(bound);
+    const std::size_t n = ZSTD_compress2(ctx, buffer.get(), bound, data.data(), data.size());
     if (ZSTD_isError(n) || n >= data.size())
         return {};
-    out.resize(n);
-    out.shrink_to_fit();
-    return out;
+    return std::vector<std::uint8_t>(buffer.get(), buffer.get() + n);
 }
 
 namespace {
@@ -546,12 +544,12 @@ bool zstd_compress_dict(Bytes data, Bytes dict, int level, std::vector<std::uint
     (void)ZSTD_CCtx_setParameter(ctx, ZSTD_c_checksumFlag, 0);
     if (ZSTD_isError(ZSTD_CCtx_loadDictionary(ctx, dict.data(), dict.size())))
         return false;
-    out.resize(ZSTD_compressBound(data.size()));
-    const std::size_t n = ZSTD_compress2(ctx, out.data(), out.size(), data.data(), data.size());
+    const std::size_t bound = ZSTD_compressBound(data.size());
+    auto buffer = std::make_unique_for_overwrite<std::uint8_t[]>(bound);
+    const std::size_t n = ZSTD_compress2(ctx, buffer.get(), bound, data.data(), data.size());
     if (ZSTD_isError(n) || n >= data.size())
         return false;
-    out.resize(n);
-    out.shrink_to_fit();
+    out.assign(buffer.get(), buffer.get() + n);
     return true;
 }
 
@@ -839,7 +837,7 @@ void select_pack_deltas(std::vector<PendingObject>& pending, int level) {
             std::size_t nearest = static_cast<std::size_t>(lower - base_root.offsets.begin());
             std::size_t best_size = solo;
             std::size_t best_base = SIZE_MAX;
-            for (int delta = -2; delta <= 2; ++delta) {
+            for (int delta : {0, -1, 1}) {
                 const std::ptrdiff_t candidate = static_cast<std::ptrdiff_t>(nearest) + delta;
                 if (candidate < 0 ||
                     candidate >= static_cast<std::ptrdiff_t>(base_root.entries.size()))
@@ -1373,26 +1371,27 @@ void Store::preload() {
 }
 
 void Store::refresh(const fs::path& root) {
-    for (const auto& name : list_directory(packs_dir(root))) {
+    const fs::path dir = packs_dir(root);
+    std::unordered_set<std::string> known;
+    known.reserve(handles_.size());
+    for (const auto& handle : handles_)
+        known.insert(basename_string(handle.path));
+    bool added = false;
+    for (const auto& name : list_directory(dir)) {
         if (name.size() <= 6)
             continue;
         if (name.compare(name.size() - 6, 6, ".vpack") != 0)
             continue;
-        const fs::path path = packs_dir(root) / path_from_bytes(name);
-        bool found = false;
-        for (const auto& handle : handles_) {
-            if (handle.path == path) {
-                found = true;
-                break;
-            }
-        }
-        if (!found) {
-            StoreHandle handle;
-            handle.path = path;
-            handle.mtime_ns = handle_mtime(path);
-            handles_.push_back(std::move(handle));
-        }
+        if (!known.insert(name).second)
+            continue;
+        StoreHandle handle;
+        handle.path = dir / path_from_bytes(name);
+        handle.mtime_ns = handle_mtime(handle.path);
+        handles_.push_back(std::move(handle));
+        added = true;
     }
+    if (!added)
+        return;
     std::sort(handles_.begin(), handles_.end(), [](const StoreHandle& a, const StoreHandle& b) {
         if (a.mtime_ns != b.mtime_ns)
             return a.mtime_ns > b.mtime_ns;
@@ -1538,6 +1537,71 @@ std::optional<std::vector<std::uint8_t>> Store::read_body(const Id& id, std::uin
     return std::move(*body);
 }
 
+bool Store::append_body(const Id& id, std::uint8_t expected,
+                        std::vector<std::uint8_t>& out) {
+    auto loc = find(id);
+    if (!loc && expected == TYPE_CHUNK && promisor_fetcher && !root_.empty()) {
+        if (promisor_fetcher(root_, id)) {
+            refresh(root_);
+            loc = find(id);
+        }
+    }
+    if (!loc || loc->kind != expected)
+        return false;
+    StoreHandle& handle = handles_[loc->pack_index];
+    const std::size_t start = out.size();
+    std::vector<std::uint8_t> scratch;
+    auto stored = handle_view(handle, loc->data_offset, static_cast<std::size_t>(loc->stored_len),
+                              scratch);
+    if (!stored || static_cast<std::uint64_t>(stored->size()) != loc->stored_len)
+        return false;
+    if (loc->compression == 0) {
+        out.insert(out.end(), stored->begin(), stored->end());
+    } else if (loc->compression == 1) {
+        const auto raw_len = static_cast<std::size_t>(loc->raw_len);
+        out.resize(start + raw_len);
+        const std::size_t n = ZSTD_decompressDCtx(thread_decompress_context(), out.data() + start,
+                                                  raw_len, stored->data(), stored->size());
+        if (ZSTD_isError(n) || n != raw_len) {
+            out.resize(start);
+            return false;
+        }
+    } else if (loc->compression == 2) {
+        Reader header(*stored);
+        const auto base_off = header.varint();
+        if (!base_off || *base_off >= loc->record_offset)
+            return false;
+        const auto frame = header.raw(header.remaining());
+        if (!frame || frame->empty())
+            return false;
+        const auto base_loc = read_record_loc_at(handle, loc->pack_index, *base_off);
+        if (!base_loc)
+            return false;
+        auto base_body = get_loc(handle, *base_loc, 1);
+        if (!base_body)
+            return false;
+        const auto raw_len = static_cast<std::size_t>(loc->raw_len);
+        out.resize(start + raw_len);
+        const std::size_t n =
+            ZSTD_decompress_usingDict(thread_decompress_context(), out.data() + start, raw_len,
+                                      frame->data(), frame->size(), base_body->data(),
+                                      base_body->size());
+        if (ZSTD_isError(n) || n != raw_len) {
+            out.resize(start);
+            return false;
+        }
+    } else {
+        return false;
+    }
+    const Id computed =
+        object_id(expected, Bytes(out.data() + start, out.size() - start));
+    if (std::memcmp(computed.data(), id.data(), ID_LEN) != 0) {
+        out.resize(start);
+        return false;
+    }
+    return true;
+}
+
 std::optional<View> Store::read_view(const Id& id) {
     auto body = read_body(id, TYPE_VIEW);
     if (!body)
@@ -1637,7 +1701,9 @@ std::optional<std::vector<std::uint8_t>> Writer::find_cached(std::uint8_t type,
 int Writer::finish(const fs::path& root) {
     if (quota_hit_)
         return 2;
-    return write_pack(root, objects_, limit_);
+    // Commits favour latency; `vn repack` re-compresses the history afterwards.
+    constexpr int commit_level = 2;
+    return write_pack(root, objects_, limit_, commit_level);
 }
 
 
@@ -2466,11 +2532,13 @@ static bool append_blob_data(Store& store, const Id& id, std::vector<std::uint8_
         return true;
     }
     if (blob->form == BlobForm::Leaf) {
+        std::uint64_t total = 0;
+        for (const auto& entry : blob->entries)
+            total += entry.length;
+        out.reserve(out.size() + static_cast<std::size_t>(total));
         for (const auto& entry : blob->entries) {
-            auto chunk = store.read_body(entry.id, TYPE_CHUNK);
-            if (!chunk)
+            if (!store.append_body(entry.id, TYPE_CHUNK, out))
                 return false;
-            out.insert(out.end(), chunk->begin(), chunk->end());
         }
         return true;
     }
@@ -2486,6 +2554,90 @@ std::optional<std::vector<std::uint8_t>> read_blob(Store& store, const Id& id) {
     if (!append_blob_data(store, id, out, 0))
         return std::nullopt;
     return out;
+}
+
+static void scan_blob_bytes(Bytes data, BlobMeasure& out) {
+    const std::uint8_t* p = data.data();
+    std::size_t remaining = data.size();
+    if (out.bytes < 8192) {
+        const std::size_t prefix = std::min<std::size_t>(remaining, 8192 - out.bytes);
+        if (std::memchr(p, 0, prefix) != nullptr)
+            out.has_nul = true;
+    }
+    while (remaining > 0) {
+        const auto* newline =
+            static_cast<const std::uint8_t*>(std::memchr(p, '\n', remaining));
+        const std::size_t length =
+            newline ? static_cast<std::size_t>(newline - p) : remaining;
+        if (!out.line_has_content) {
+            for (std::size_t i = 0; i < length; ++i) {
+                const std::uint8_t byte = p[i];
+                if (byte != ' ' && byte != '\t' && byte != '\r') {
+                    out.line_has_content = true;
+                    break;
+                }
+            }
+        }
+        if (!newline) {
+            p += length;
+            remaining = 0;
+            break;
+        }
+        if (out.line_has_content)
+            ++out.lines;
+        out.line_has_content = false;
+        p = newline + 1;
+        remaining -= length + 1;
+    }
+    out.bytes += data.size();
+}
+
+static bool measure_blob_data(Store& store, const Id& id, BlobMeasure& out,
+                              std::vector<std::uint8_t>& scratch, std::size_t depth) {
+    if (depth > 64)
+        return false;
+    if (is_lazy_blob(id)) {
+        auto data = git_read_lazy_blob(store.root(), id);
+        if (!data)
+            return false;
+        scan_blob_bytes(bytes_of(*data), out);
+        return true;
+    }
+    auto body = store.read_body(id, TYPE_BLOB);
+    if (!body)
+        return false;
+    auto blob = decode_blob(bytes_of(*body));
+    if (!blob)
+        return false;
+    if (blob->form == BlobForm::Inline) {
+        scan_blob_bytes(bytes_of(blob->data), out);
+        return true;
+    }
+    if (blob->form == BlobForm::Leaf) {
+        for (const auto& entry : blob->entries) {
+            scratch.clear();
+            if (!store.append_body(entry.id, TYPE_CHUNK, scratch))
+                return false;
+            scan_blob_bytes(bytes_of(scratch), out);
+        }
+        return true;
+    }
+    for (const auto& entry : blob->entries) {
+        if (!measure_blob_data(store, entry.id, out, scratch, depth + 1))
+            return false;
+    }
+    return true;
+}
+
+bool measure_blob(Store& store, const Id& id, BlobMeasure& out) {
+    std::vector<std::uint8_t> scratch;
+    if (!measure_blob_data(store, id, out, scratch, 0))
+        return false;
+    if (out.line_has_content) {
+        ++out.lines;
+        out.line_has_content = false;
+    }
+    return true;
 }
 
 
