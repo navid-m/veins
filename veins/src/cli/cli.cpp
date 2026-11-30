@@ -671,12 +671,83 @@ std::string_view status_kind_name(std::uint8_t kind) {
     }
 }
 
+void print_porcelain(const std::vector<TreeChange>& changes,
+                     const std::vector<Rename>& renames) {
+    std::unordered_map<std::string, std::size_t> index_by_path;
+    for (std::size_t i = 0; i < changes.size(); ++i)
+        index_by_path.emplace(changes[i].path, i);
+
+    struct PorcelainLine {
+        std::string key;
+        std::string status;
+        Color color;
+        std::string rest;
+    };
+
+    std::vector<bool> consumed(changes.size(), false);
+    std::vector<PorcelainLine> lines;
+    for (const auto& rename : renames) {
+        if (rename.parent_index != 0 || rename.from_path == rename.to_path)
+            continue;
+        const auto from_it = index_by_path.find(rename.from_path);
+        const auto to_it = index_by_path.find(rename.to_path);
+        if (from_it == index_by_path.end() || to_it == index_by_path.end())
+            continue;
+        const std::size_t from_index = from_it->second;
+        const std::size_t to_index = to_it->second;
+        if (consumed[from_index] || consumed[to_index])
+            continue;
+        const auto& from = changes[from_index];
+        const auto& to = changes[to_index];
+        // Collapse only a real deletion and a real addition. If a new file
+        // occupies the old path, the rename no longer explains every change.
+        if (from.old_kind == KIND_MISSING || from.new_kind != KIND_MISSING ||
+            to.old_kind != KIND_MISSING)
+            continue;
+        consumed[from_index] = true;
+        consumed[to_index] = true;
+        lines.push_back(PorcelainLine{rename.to_path, "R", Color::BrightGreen,
+                                      rename.from_path + " -> " + rename.to_path});
+    }
+
+    for (std::size_t i = 0; i < changes.size(); ++i) {
+        if (consumed[i])
+            continue;
+        const auto& change = changes[i];
+        std::string status = "M";
+        Color color = Color::Cyan;
+        if (change.old_kind == KIND_MISSING) {
+            status = "A";
+            color = Color::BrightGreen;
+        } else if (change.new_kind == KIND_MISSING) {
+            status = "D";
+            color = Color::Red;
+        } else if (change.new_kind == KIND_CONFLICT) {
+            status = "C";
+            color = Color::BrightRed;
+        }
+        lines.push_back(PorcelainLine{change.path, status, color, change.path});
+    }
+
+    std::sort(lines.begin(), lines.end(),
+              [](const PorcelainLine& left, const PorcelainLine& right) {
+                  return left.key < right.key;
+              });
+    for (const auto& line : lines) {
+        print_colored(line.status, line.color, false, false);
+        std::cout << " " << line.rest << "\n";
+    }
+}
+
 int run_status(const std::vector<std::string>& args) {
     bool table = false;
+    bool porcelain = false;
     for (std::size_t i = 2; i < args.size(); ++i) {
         const std::string& arg = args[i];
         if (arg == "-t" || arg == "--table") {
             table = true;
+        } else if (arg == "-p" || arg == "-porcelain" || arg == "--porcelain") {
+            porcelain = true;
         } else if (is_flag(arg)) {
             error_prefix();
             std::cout << "unknown flag: " << arg << "\n";
@@ -686,6 +757,11 @@ int run_status(const std::vector<std::string>& args) {
             std::cout << "stat takes no paths\n";
             return 1;
         }
+    }
+    if (table && porcelain) {
+        error_prefix();
+        std::cout << "stat cannot combine -t and -p\n";
+        return 1;
     }
     const auto root = open_repo();
     if (!root)
@@ -702,17 +778,21 @@ int run_status(const std::vector<std::string>& args) {
         return 1;
     }
     const auto wc = working_copy_id(*view);
-    if (auto current = current_bookmark_name(*root);
-        current && find_bookmark(*view, *current)) {
-        info_prefix();
-        std::cout << "branch " << *current << "\n";
-    } else {
-        info_prefix();
-        std::cout << "branch (detached)\n";
+    if (!porcelain) {
+        if (auto current = current_bookmark_name(*root);
+            current && find_bookmark(*view, *current)) {
+            info_prefix();
+            std::cout << "branch " << *current << "\n";
+        } else {
+            info_prefix();
+            std::cout << "branch (detached)\n";
+        }
     }
     if (!wc) {
-        info_prefix();
-        std::cout << "working copy clean\n";
+        if (!porcelain) {
+            info_prefix();
+            std::cout << "working copy clean\n";
+        }
         return 0;
     }
     std::optional<Id> old_tree;
@@ -742,6 +822,10 @@ int run_status(const std::vector<std::string>& args) {
         old_tree && new_tree && std::memcmp(old_tree->data(), new_tree->data(), ID_LEN) == 0;
     const auto changes =
         trees_equal ? std::vector<TreeChange>{} : compare_trees(store, old_tree, new_tree);
+    if (porcelain) {
+        print_porcelain(changes, wc_commit->renames);
+        return 0;
+    }
     const std::string_view cwd = cwd_rel ? std::string_view(*cwd_rel) : std::string_view{};
     if (!changes.empty())
         std::cout << "\n";
@@ -2542,10 +2626,11 @@ void show_init() {
 }
 
 void show_status() {
-    std::cout << "usage: vn stat [-t]\n\n";
+    std::cout << "usage: vn stat [-t] [-p|-porcelain]\n\n";
     std::cout << "show working-copy changes relative to the parent commit\n\n";
     std::cout << "options:\n";
-    std::cout << "  -t, --table      show changes as STATUS/KIND/PATH columns\n\n";
+    std::cout << "  -t, --table      show changes as STATUS/KIND/PATH columns\n";
+    std::cout << "  -p, -porcelain   print status lines; renames appear as R <old> -> <new>\n\n";
     std::cout << "aliases: status\n";
 }
 

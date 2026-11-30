@@ -165,6 +165,28 @@ void core_status_reports_branch(test::Context& t) {
     t.expect_contains(f.vn({"stat"}).out, "info: branch (detached)");
 }
 
+void core_status_porcelain_reports_renames(test::Context& t) {
+    VnFixture f;
+    f.init();
+    f.write("a.txt", "hello\n");
+    f.write("keep.txt", "keep\n");
+    f.vn({"bmk", "set", "main"});
+    f.commit("first");
+    f.vn({"mv", "a.txt", "b.txt"});
+    f.write("keep.txt", "changed\n");
+    f.write("new.txt", "new\n");
+    const std::string listing = f.vn({"stat", "-p"}).out;
+    t.expect_contains(listing, "R a.txt -> b.txt");
+    t.expect_contains(listing, "A new.txt");
+    t.expect_contains(listing, "M keep.txt");
+    t.expect_not_contains(listing, "info:");
+    t.expect_contains(f.vn({"stat", "-porcelain"}).out, "R a.txt -> b.txt");
+    t.expect_contains(f.vn({"stat", "--porcelain"}).out, "R a.txt -> b.txt");
+    f.failed({"stat", "-t", "-p"}, "cannot combine");
+    f.commit("rename");
+    t.expect_eq(f.vn({"stat", "-p"}).out, "");
+}
+
 void core_checkout_materializes_and_new(test::Context& t) {
     VnFixture f;
     f.init();
@@ -210,6 +232,7 @@ test::Suite core_suite() {
                 {"commit_log_show_hash", core_commit_log_show_hash},
                 {"log_limits_revisions", core_log_limits_revisions},
                 {"status_reports_branch", core_status_reports_branch},
+                {"status_porcelain_reports_renames", core_status_porcelain_reports_renames},
                 {"checkout_materializes_and_new", core_checkout_materializes_and_new},
             }};
 }

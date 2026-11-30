@@ -648,6 +648,29 @@ fn status_reports_branch_and_table() {
 }
 
 #[test]
+fn status_porcelain_reports_renames() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "hello\n");
+    f.write("keep.txt", "keep\n");
+    f.vn(&["bmk", "set", "main"]);
+    f.commit("first");
+    f.vn(&["mv", "a.txt", "b.txt"]);
+    f.write("keep.txt", "changed\n");
+    f.write("new.txt", "new\n");
+    let listing = f.vn(&["stat", "-p"]);
+    assert!(listing.contains("R a.txt -> b.txt"));
+    assert!(listing.contains("A new.txt"));
+    assert!(listing.contains("M keep.txt"));
+    assert!(!listing.contains("info:"));
+    assert!(f.vn(&["stat", "-porcelain"]).contains("R a.txt -> b.txt"));
+    assert!(f.vn(&["stat", "--porcelain"]).contains("R a.txt -> b.txt"));
+    assert!(f.fail(&["stat", "-t", "-p"]).contains("cannot combine"));
+    f.commit("rename");
+    assert!(f.vn(&["stat", "-p"]).is_empty());
+}
+
+#[test]
 fn status_handles_subtree_file_transitions() {
     let f = Fixture::new();
     f.init();

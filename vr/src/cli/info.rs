@@ -44,12 +44,13 @@ will fail until one is added with 'vn remote add o <url>'
 "#
         }
         "stat" | "status" => {
-            r#"usage: vn stat [-t]
+            r#"usage: vn stat [-t] [-p|-porcelain]
 
 show working-copy changes relative to the parent commit
 
 options:
   -t, --table      show changes as STATUS/KIND/PATH columns
+  -p, -porcelain   print status lines; renames appear as R <old> -> <new>
 
 aliases: status
 "#
