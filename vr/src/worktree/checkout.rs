@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use rayon::prelude::*;
 
 use crate::core;
+use crate::cli::output;
 use crate::error::{Error, Result};
 use crate::object::blob::{self, BlobForm};
 use crate::object::conflict::{self, Conflict, ConflictValue};
@@ -719,7 +720,8 @@ pub fn materialize_with_progress(
     if let Some(progress) = progress {
         progress.finish();
     }
-    println!("info: checked out {} files", files.len());
+    output::info_prefix();
+    println!("checked out {} files", files.len());
     Ok(())
 }
 
