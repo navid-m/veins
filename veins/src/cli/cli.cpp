@@ -673,7 +673,10 @@ int run_status() {
     if (auto current = current_bookmark_name(*root);
         current && find_bookmark(*view, *current)) {
         info_prefix();
-        std::cout << "branch " << *current << "\n\n";
+        std::cout << "branch " << *current << "\n";
+        if (wc) {
+            std::cout << "\n";
+        }
     } else {
         info_prefix();
         std::cout << "branch (detached)\n";
