@@ -411,7 +411,8 @@ std::optional<std::vector<std::uint8_t>> read_file_opt(const fs::path& p,
                                                        std::uint64_t max_size = 0);
 std::optional<std::vector<std::uint8_t>> read_file_range(const fs::path& p, std::uint64_t offset,
                                                          std::size_t length);
-bool write_file(const fs::path& p, Bytes data, bool create_parents = true);
+bool write_file(const fs::path& p, Bytes data, bool create_parents = true,
+                std::uint32_t mode = 0644);
 bool append_file(const fs::path& p, Bytes data);
 bool write_atomic(const fs::path& final_path, Bytes data);
 bool write_atomic(const fs::path& tmp_path, const fs::path& final_path, Bytes data);

@@ -1129,7 +1129,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 
 | `vn init [path] [-git-import:<gitdir>] [-remote:<url>] [-remote-name:<name>]` | Create a repository, optionally importing an existing git repo and configuring a native remote.
 | `vn clone <url> [-blobs head\|none\|all]` | Clone via the native protocol. Records the source as remote `o`.
-| `vn status` | Working-copy changes, conflicts, files needing regeneration.
+| `vn status [-t]` | Working-copy changes, conflicts, files needing regeneration. `-t` renders changes as `STATUS`, `KIND`, and `PATH` columns. |
 | `vn log [-rev <revset>] [-lN \| -fN] [-no-col-titles] [-p]` | Show history, newest first, flagging conflicted and divergent changes.
 | `vn inf [-inc-gen]` | Show repository, language and author statistics; generated paths are excluded unless `-inc-gen` is passed.
 | `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
@@ -1146,7 +1146,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn undo`, `vn op log`, `vn op restore <op>`, `vn op revert <op>` | Operation log commands.
 | `vn bookmark set\|list\|delete`, `vn tag set\|ls\|rm\|latest` | Manage named pointers.
 | `vn remote add\|set-url\|list\|remove ...` | Manage native remotes stored in local config.
-| `vn fetch [<remote>]`, `vn pull [<remote>]`, `vn push [<remote>] [<bookmark>]` | Native protocol. All use the active remote when none is given; `push` uses the current bookmark when omitted. `pull` fast-forwards the current bookmark and checks it out.
+| `vn fetch [<remote>]`, `vn pull [<remote>]`, `vn push [<remote>] [<bookmark>]` | Native protocol. All use the active remote when none is given; `push` uses the current bookmark when omitted. `pull` fetches and fast-forwards only the current bookmark, then checks it out.
 | `vn git import [-source:<gitdir>] [-remote:<url>] [-remote-name:<name>] [path]`, `vn git export`, `vn git materialize [path]`, `vn git fetch`, `vn git push`, `vn git mirror`, `vn git remote` | Git bridge.
 | `vn serve -stdio <repo>`, `vn serve -listen <addr:port> -root <dir> ...` | Run the native server over stdio or TLS.
 | `vn key generate\|list\|show\|import` | Manage client keys.

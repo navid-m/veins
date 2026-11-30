@@ -80,6 +80,14 @@ void core_status_paths_relative_to_cwd(test::Context& t) {
     t.expect_contains(root_status, "A a.txt");
     t.expect_contains(root_status, "A dir/b.txt");
 
+    const std::string table_status = f.vn({"stat", "-t"}).out;
+    t.expect_contains(table_status, "STATUS");
+    t.expect_contains(table_status, "KIND");
+    t.expect_contains(table_status, "PATH");
+    t.expect_contains(table_status, "file");
+    t.expect_contains(table_status, "a.txt");
+    f.failed({"stat", "-bad"}, "unknown flag");
+
     const std::string dir_status = f.vn({"stat"}, f.repo / "dir").out;
     t.expect_contains(dir_status, "A ../a.txt");
     t.expect_contains(dir_status, "A b.txt");

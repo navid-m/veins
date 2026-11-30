@@ -52,7 +52,7 @@ commands:
             VERSION="${CIRCLE_TAG#v}"
             if [ -z "$VERSION" ]; then VERSION="0.0.0-dev"; fi
             echo "export VERSION=$VERSION" >> "$BASH_ENV"
-            cmake -S xveins -B build -G Ninja \
+            cmake -S veins -B build -G Ninja \
               -DCMAKE_BUILD_TYPE=Release \
               -DVN_VERSION="$VERSION"
       - run:
@@ -106,7 +106,7 @@ jobs:
       - run:
           name: Configure with AddressSanitizer and UndefinedBehaviorSanitizer
           command: |
-            cmake -S xveins -B build -G Ninja \
+            cmake -S veins -B build -G Ninja \
               -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
               -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
@@ -118,6 +118,28 @@ jobs:
           name: Test
           command: |
             ASAN_OPTIONS=detect_leaks=0 UBSAN_OPTIONS=halt_on_error=1 \
+              ctest --test-dir build --output-on-failure
+
+  build-linux-x86_64-tsan:
+    executor: linux-x86_64
+    steps:
+      - install-linux-deps
+      - checkout
+      - run:
+          name: Configure with ThreadSanitizer
+          command: |
+            cmake -S veins -B build -G Ninja \
+              -DCMAKE_BUILD_TYPE=Debug \
+              -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+              -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+              -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+      - run:
+          name: Build
+          command: cmake --build build -j "$(nproc)"
+      - run:
+          name: Test
+          command: |
+            TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1 \
               ctest --test-dir build --output-on-failure
 
   build-windows-x86_64:
@@ -141,7 +163,7 @@ jobs:
           command: |
             $version = if ($env:CIRCLE_TAG) { $env:CIRCLE_TAG -replace '^v', '' } else { '0.0.0-dev' }
             "VERSION=$version" | Out-File -FilePath $env:BASH_ENV -Append -Encoding ascii
-            cmake -S xveins -B build -G Ninja `
+            cmake -S veins -B build -G Ninja `
               -DCMAKE_BUILD_TYPE=Release `
               -DVN_VERSION="$version" `
               -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg-2026.10.16/scripts/buildsystems/vcpkg.cmake `
@@ -213,12 +235,14 @@ workflows:
       - build-linux-x86_64
       - build-linux-aarch64
       - build-linux-x86_64-asan
+      - build-linux-x86_64-tsan
       - build-windows-x86_64
       - release-report:
           requires:
             - build-linux-x86_64
             - build-linux-aarch64
             - build-linux-x86_64-asan
+            - build-linux-x86_64-tsan
             - build-windows-x86_64
           filters:
             branches:

@@ -102,6 +102,32 @@ void worktree_checkout_error_names_path(test::Context& t) {
     f.failed({"co", first}, "checkout failed at: a: destination is a directory");
 }
 
+void worktree_checkout_preserves_executable(test::Context& t) {
+#if defined(_WIN32)
+    (void)t;
+    t.expect(true);
+#else
+    VnFixture f;
+    f.init();
+    f.write("a.txt", "one\n");
+    f.commit("first");
+    const std::string first = f.commit_for_message("first");
+    f.write("tool.sh", "#!/bin/sh\necho hi\n");
+    fs::permissions(f.repo / "tool.sh",
+                    fs::perms::owner_exec | fs::perms::group_exec | fs::perms::others_exec,
+                    fs::perm_options::add);
+    f.commit("second");
+    const std::string second = f.hash("@");
+
+    f.vn({"co", first});
+    t.expect(!f.exists("tool.sh"));
+    f.vn({"co", second});
+    t.expect_contains(f.vn({"stat"}).out, "working copy clean");
+    const auto perms = fs::status(f.repo / "tool.sh").permissions();
+    t.expect((perms & fs::perms::owner_exec) != fs::perms::none);
+#endif
+}
+
 void worktree_clean_removes_ignored(test::Context& t) {
     VnFixture f;
     f.init();
@@ -319,6 +345,7 @@ test::Suite worktree_suite() {
                 {"ignore_rules", worktree_ignore_rules},
                 {"checkout_removes_later_files", worktree_checkout_removes_later_files},
                 {"checkout_error_names_path", worktree_checkout_error_names_path},
+                {"checkout_preserves_executable", worktree_checkout_preserves_executable},
                 {"clean_removes_ignored", worktree_clean_removes_ignored},
                 {"attributes_eol", worktree_attributes_eol},
                 {"inf_generated", worktree_inf_generated},

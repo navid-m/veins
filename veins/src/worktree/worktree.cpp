@@ -601,15 +601,18 @@ bool write_bytes_to_path(const fs::path& root, std::string_view rel, Bytes data,
     }
     if (existing && existing->kind == 3)
         (void)remove_file(final_path);
-    if (!write_file(final_path, data, !dirs_ready)) {
+    const std::uint32_t desired_mode = executable ? 0755u : 0644u;
+    if (!write_file(final_path, data, !dirs_ready, desired_mode)) {
         error.set(std::string(rel), "cannot write file");
         return false;
     }
 #if !defined(_WIN32)
-    const mode_t mode = executable ? 0755 : 0644;
+    const mode_t mode = static_cast<mode_t>(desired_mode);
     const bool has_regular = existing && existing->kind == 1;
-    const bool mode_matches = has_regular && existing->mode == static_cast<std::uint32_t>(mode);
-    const bool creation_matches = !has_regular && (mode & ~process_umask()) == mode;
+    const bool mode_matches = has_regular && existing->mode == desired_mode;
+    const bool creation_matches =
+        !has_regular &&
+        (desired_mode & ~static_cast<std::uint32_t>(process_umask())) == desired_mode;
     if (!mode_matches && !creation_matches)
         (void)::chmod(final_path.c_str(), mode);
 #else

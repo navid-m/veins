@@ -811,6 +811,7 @@ struct FetchOptions {
     std::string path = ".";
     std::string explicit_key;
     std::string explicit_pin;
+    std::string ref_filter;
     bool have_remote = false;
 };
 
@@ -885,11 +886,23 @@ int fetch_command(FetchOptions& options) {
         report_client_error(*client, "cannot list remote refs");
         return 1;
     }
+    if (!options.ref_filter.empty()) {
+        refs.erase(std::remove_if(refs.begin(), refs.end(),
+                                  [&](const proto::RefInfo& ref) {
+                                      return ref.kind != 0 || ref.name != options.ref_filter;
+                                  }),
+                   refs.end());
+    }
     std::vector<Id> haves = read_heads(root);
     std::vector<Id> wants;
     for (const auto& ref : refs)
         wants.push_back(ref.target);
     if (wants.empty()) {
+        if (!options.ref_filter.empty()) {
+            error_prefix();
+            std::cout << "no " << options.ref_filter << " on remote " << options.remote_name << "\n";
+            return 1;
+        }
         info_prefix();
         std::cout << "no refs to fetch\n";
         return 0;
@@ -942,9 +955,6 @@ int pull_run(const std::vector<std::string>& args) {
     FetchOptions options;
     if (!parse_fetch_options(args, options))
         return 1;
-    if (fetch_command(options) != 0)
-        return 1;
-
     auto repo = discover_repo(path_from_bytes(options.path));
     if (!repo) {
         error_prefix();
@@ -952,17 +962,21 @@ int pull_run(const std::vector<std::string>& args) {
         return 1;
     }
     const fs::path root = *repo;
-    Store store = Store::open_all(root);
-    const int snap = snapshot_run(root, store);
-    if (snap != 0)
-        return snap;
-
     auto bookmark_name = current_bookmark_name(root);
     if (!bookmark_name) {
         error_prefix();
         std::cout << "no current bookmark; check out a bookmark before pulling\n";
         return 1;
     }
+    options.ref_filter = *bookmark_name;
+    if (fetch_command(options) != 0)
+        return 1;
+
+    Store store = Store::open_all(root);
+    const int snap = snapshot_run(root, store);
+    if (snap != 0)
+        return snap;
+
     auto view = current_view(root, store);
     if (!view) {
         error_prefix();

@@ -1057,11 +1057,12 @@ static bool replace_file(const fs::path& from, const fs::path& to) {
 #endif
 }
 
-bool write_file(const fs::path& p, Bytes data, bool create_parents) {
+bool write_file(const fs::path& p, Bytes data, bool create_parents, std::uint32_t mode) {
     std::error_code ec;
     if (create_parents && !p.parent_path().empty())
         fs::create_directories(p.parent_path(), ec);
 #if defined(_WIN32)
+    (void)mode;
     std::ofstream out(p, std::ios::binary | std::ios::trunc);
     if (!out)
         return false;
@@ -1076,7 +1077,7 @@ bool write_file(const fs::path& p, Bytes data, bool create_parents) {
 #if defined(O_NOFOLLOW)
     flags |= O_NOFOLLOW;
 #endif
-    const int fd = ::open(p.c_str(), flags, 0644);
+    const int fd = ::open(p.c_str(), flags, static_cast<mode_t>(mode));
     if (fd < 0)
         return false;
     std::size_t done = 0;

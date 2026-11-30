@@ -654,7 +654,39 @@ std::string status_path(std::string_view path, std::string_view cwd_rel) {
     return out;
 }
 
-int run_status() {
+std::string_view status_kind_name(std::uint8_t kind) {
+    switch (kind) {
+    case KIND_FILE:
+        return "file";
+    case KIND_EXECUTABLE:
+        return "executable";
+    case KIND_SYMLINK:
+        return "symlink";
+    case KIND_CONFLICT:
+        return "conflict";
+    case KIND_SUBMODULE:
+        return "submodule";
+    default:
+        return "missing";
+    }
+}
+
+int run_status(const std::vector<std::string>& args) {
+    bool table = false;
+    for (std::size_t i = 2; i < args.size(); ++i) {
+        const std::string& arg = args[i];
+        if (arg == "-t" || arg == "--table") {
+            table = true;
+        } else if (is_flag(arg)) {
+            error_prefix();
+            std::cout << "unknown flag: " << arg << "\n";
+            return 1;
+        } else {
+            error_prefix();
+            std::cout << "stat takes no paths\n";
+            return 1;
+        }
+    }
     const auto root = open_repo();
     if (!root)
         return 1;
@@ -674,9 +706,6 @@ int run_status() {
         current && find_bookmark(*view, *current)) {
         info_prefix();
         std::cout << "branch " << *current << "\n";
-        if (wc) {
-            std::cout << "\n";
-        }
     } else {
         info_prefix();
         std::cout << "branch (detached)\n";
@@ -714,21 +743,44 @@ int run_status() {
     const auto changes =
         trees_equal ? std::vector<TreeChange>{} : compare_trees(store, old_tree, new_tree);
     const std::string_view cwd = cwd_rel ? std::string_view(*cwd_rel) : std::string_view{};
+    if (!changes.empty())
+        std::cout << "\n";
     std::size_t conflicts = 0;
+    if (table && !changes.empty()) {
+        std::cout << "STATUS  KIND";
+        for (std::size_t i = 4; i < 10; ++i)
+            std::cout << ' ';
+        std::cout << "  PATH\n";
+    }
     for (const auto& change : changes) {
         const std::string display_path = status_path(change.path, cwd);
+        std::string_view status = "M";
+        Color color = Color::Cyan;
         if (change.old_kind == KIND_MISSING) {
-            print_colored("A", Color::BrightGreen, false, false);
-            std::cout << " " << display_path << "\n";
+            status = "A";
+            color = Color::BrightGreen;
         } else if (change.new_kind == KIND_MISSING) {
-            print_colored("D", Color::Red, false, false);
-            std::cout << " " << display_path << "\n";
+            status = "D";
+            color = Color::Red;
         } else if (change.new_kind == KIND_CONFLICT) {
-            print_colored("C", Color::BrightRed, false, false);
-            std::cout << " " << display_path << "\n";
+            status = "C";
+            color = Color::BrightRed;
             ++conflicts;
+        }
+        if (table) {
+            print_colored(status, color, false, false);
+            for (std::size_t i = status.size(); i < 6; ++i)
+                std::cout << ' ';
+            std::cout << "  ";
+            const std::uint8_t kind_id =
+                change.new_kind == KIND_MISSING ? change.old_kind : change.new_kind;
+            const std::string_view kind = status_kind_name(kind_id);
+            print_styled(kind, Color::Default, true, false);
+            for (std::size_t i = kind.size(); i < 10; ++i)
+                std::cout << ' ';
+            std::cout << "  " << display_path << "\n";
         } else {
-            print_colored("M", Color::Cyan, false, false);
+            print_colored(status, color, false, false);
             std::cout << " " << display_path << "\n";
         }
     }
@@ -2489,8 +2541,10 @@ void show_init() {
 }
 
 void show_status() {
-    std::cout << "usage: vn stat\n\n";
+    std::cout << "usage: vn stat [-t]\n\n";
     std::cout << "show working-copy changes relative to the parent commit\n\n";
+    std::cout << "options:\n";
+    std::cout << "  -t, --table      show changes as STATUS/KIND/PATH columns\n\n";
     std::cout << "aliases: status\n";
 }
 
@@ -2964,7 +3018,7 @@ int cli_run(const std::vector<std::string>& args) {
     if (cmd == "init")
         return run_init(args);
     if (cmd == "stat" || cmd == "status" || cmd == "s")
-        return run_status();
+        return run_status(args);
     if (cmd == "ls")
         return run_ls(args);
     if (cmd == "inf")
