@@ -565,10 +565,17 @@ std::optional<Id> import_tree(Writer& writer, Repo& repo, IdMap& trees, IdMap& b
     return trees.get(oid);
 }
 
+static void set_export_error(std::string* error, std::string text) {
+    if (error)
+        *error = std::move(text);
+}
+
 bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs, const Id& id,
-                 Oid& out, std::size_t depth) {
-    if (depth > MAX_TREE_DEPTH)
+                 Oid& out, std::size_t depth, std::string* error) {
+    if (depth > MAX_TREE_DEPTH) {
+        set_export_error(error, "tree depth limit exceeded at " + hex_encode(id));
         return false;
+    }
     if (auto existing = trees.reverse(id)) {
         out = *existing;
         return true;
@@ -576,18 +583,24 @@ bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs,
     const fs::path mirror = git_dir(root);
     if (auto raw = load_raw(root, id)) {
         auto oid = object_hash(git::KIND_TREE, Bytes(raw->data(), raw->size()));
-        if (!oid || !write_loose(mirror, git::KIND_TREE, *oid, Bytes(raw->data(), raw->size())))
+        if (!oid || !write_loose(mirror, git::KIND_TREE, *oid, Bytes(raw->data(), raw->size()))) {
+            set_export_error(error, "cannot write git tree for " + hex_encode(id));
             return false;
+        }
         trees.put(*oid, id);
         out = *oid;
         return true;
     }
     auto body = store.read_body(id, TYPE_TREE);
-    if (!body)
+    if (!body) {
+        set_export_error(error, "cannot read tree object " + hex_encode(id));
         return false;
+    }
     auto tree = decode_tree(bytes_of(*body));
-    if (!tree)
+    if (!tree) {
+        set_export_error(error, "cannot decode tree object " + hex_encode(id));
         return false;
+    }
 
     struct GitEntry {
         std::string mode;
@@ -603,11 +616,15 @@ bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs,
         out_entry.mode = mode_for_kind(entry.kind);
         out_entry.dir = entry.kind == KIND_SUBTREE;
         if (entry.kind == KIND_SUBTREE) {
-            if (!export_tree(root, store, trees, blobs, entry.target, out_entry.oid, depth + 1))
+            if (!export_tree(root, store, trees, blobs, entry.target, out_entry.oid, depth + 1,
+                             error)) {
                 return false;
+            }
         } else if (entry.kind == KIND_SUBMODULE) {
             std::memcpy(out_entry.oid.data(), entry.target.data(), 20);
         } else if (entry.kind == KIND_CONFLICT) {
+            set_export_error(error, "tree " + hex_encode(id) +
+                                        " has an unresolved conflict at " + entry.name);
             return false;
         } else {
             Oid oid{};
@@ -618,12 +635,20 @@ bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs,
                 oid = *existing;
             } else {
                 auto data = read_blob(store, entry.target);
-                if (!data)
+                if (!data) {
+                    set_export_error(error, "cannot read blob " + hex_encode(entry.target) +
+                                                " for " + entry.name + " in tree " +
+                                                hex_encode(id));
                     return false;
+                }
                 auto hash = object_hash(git::KIND_BLOB, Bytes(data->data(), data->size()));
                 if (!hash ||
-                    !write_loose(mirror, git::KIND_BLOB, *hash, Bytes(data->data(), data->size())))
+                    !write_loose(mirror, git::KIND_BLOB, *hash,
+                                 Bytes(data->data(), data->size()))) {
+                    set_export_error(error, "cannot write git blob for " + entry.name +
+                                                " in tree " + hex_encode(id));
                     return false;
+                }
                 oid = *hash;
                 blobs.put(oid, entry.target);
             }
@@ -649,32 +674,45 @@ bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs,
         git_body.insert(git_body.end(), entry.oid.begin(), entry.oid.end());
     }
     auto oid = object_hash(git::KIND_TREE, Bytes(git_body.data(), git_body.size()));
-    if (!oid || !write_loose(mirror, git::KIND_TREE, *oid, Bytes(git_body.data(), git_body.size())))
+    if (!oid || !write_loose(mirror, git::KIND_TREE, *oid, Bytes(git_body.data(), git_body.size()))) {
+        set_export_error(error, "cannot write git tree for " + hex_encode(id));
         return false;
+    }
     trees.put(*oid, id);
     out = *oid;
     return true;
 }
 
 bool export_commit(const fs::path& root, Store& store, IdMap& commits, IdMap& trees, IdMap& blobs,
-                   const std::vector<Id>& native, const Id& id, Oid& out, std::size_t depth) {
-    if (depth > MAX_TREE_DEPTH)
+                   const std::vector<Id>& native, const Id& id, Oid& out, std::size_t depth,
+                   std::string* error) {
+    if (depth > MAX_TREE_DEPTH) {
+        set_export_error(error, "commit depth limit exceeded at " + hex_encode(id));
         return false;
+    }
     if (auto existing = commits.reverse(id)) {
         out = *existing;
         return true;
     }
     auto loaded = load_commit(store, id);
-    if (!loaded)
+    if (!loaded) {
+        set_export_error(error, "cannot load commit " + hex_encode(id));
         return false;
+    }
     Oid tree_oid{};
-    if (!export_tree(root, store, trees, blobs, loaded->commit.root_tree, tree_oid, 0))
+    if (!export_tree(root, store, trees, blobs, loaded->commit.root_tree, tree_oid, 0, error)) {
+        if (error && !error->empty())
+            *error = "commit " + hex_encode(id) + ": " + *error;
         return false;
+    }
     std::vector<Oid> parents;
     for (const auto& parent : loaded->commit.parents) {
         auto oid = commits.reverse(parent);
-        if (!oid)
+        if (!oid) {
+            set_export_error(error, "parent " + hex_encode(parent) + " of commit " + hex_encode(id) +
+                                        " was not exported");
             return false;
+        }
         parents.push_back(*oid);
     }
     const fs::path mirror = git_dir(root);
@@ -711,8 +749,10 @@ bool export_commit(const fs::path& root, Store& store, IdMap& commits, IdMap& tr
         body = serialize_commit(parsed);
     }
     auto oid = object_hash(git::KIND_COMMIT, Bytes(body.data(), body.size()));
-    if (!oid || !write_loose(mirror, git::KIND_COMMIT, *oid, Bytes(body.data(), body.size())))
+    if (!oid || !write_loose(mirror, git::KIND_COMMIT, *oid, Bytes(body.data(), body.size()))) {
+        set_export_error(error, "cannot write git commit for " + hex_encode(id));
         return false;
+    }
     commits.put(*oid, id);
     out = *oid;
     return true;
@@ -1316,11 +1356,25 @@ int git_export(const fs::path& root) {
 
     std::size_t exported = 0;
     bool failed = false;
+    std::string failure_detail;
     for (const auto& id : ordered) {
         if (commits.reverse(id))
             continue;
         Oid oid{};
-        if (!git::export_commit(root, store, commits, trees, blobs, native, id, oid)) {
+        std::string reason;
+        if (!git::export_commit(root, store, commits, trees, blobs, native, id, oid, 0, &reason)) {
+            failure_detail = "commit " + hex_encode(id);
+            auto loaded = load_commit(store, id);
+            if (loaded) {
+                std::string message = loaded->commit.message;
+                const std::size_t newline = message.find('\n');
+                if (newline != std::string::npos)
+                    message.resize(newline);
+                if (!message.empty())
+                    failure_detail += " (" + message + ")";
+            }
+            if (!reason.empty())
+                failure_detail += ": " + reason;
             failed = true;
             break;
         }
@@ -1329,7 +1383,10 @@ int git_export(const fs::path& root) {
     int status = 0;
     if (failed) {
         error_prefix();
-        std::cout << "git export failed\n";
+        std::cout << "git export failed";
+        if (!failure_detail.empty())
+            std::cout << "\n  " << failure_detail;
+        std::cout << "\n";
         status = 1;
     } else {
         for (const auto& item : resolved_bookmarks) {

@@ -6,6 +6,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -112,9 +113,9 @@ struct StoreHandle {
     std::optional<Index> index;
     std::optional<Pack> pack;
 #if !defined(_WIN32)
-    std::atomic<int> fd{-1};
     std::atomic<void*> map{nullptr};
     std::atomic<std::size_t> map_len{0};
+    mutable std::mutex map_mutex;
 #endif
 
     StoreHandle() = default;

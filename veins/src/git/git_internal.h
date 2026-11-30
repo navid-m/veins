@@ -143,8 +143,9 @@ std::optional<Id> import_tree(Writer& writer, Repo& repo, IdMap& trees, IdMap& b
                               std::size_t depth = 0);
 
 bool export_tree(const fs::path& root, Store& store, IdMap& trees, IdMap& blobs, const Id& id,
-                 Oid& out, std::size_t depth = 0);
+                 Oid& out, std::size_t depth = 0, std::string* error = nullptr);
 bool export_commit(const fs::path& root, Store& store, IdMap& commits, IdMap& trees, IdMap& blobs,
-                   const std::vector<Id>& native, const Id& id, Oid& out, std::size_t depth = 0);
+                   const std::vector<Id>& native, const Id& id, Oid& out, std::size_t depth = 0,
+                   std::string* error = nullptr);
 
 } // namespace vn::git

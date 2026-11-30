@@ -1155,10 +1155,8 @@ int repack_repository(const fs::path& root, int level, bool verbose) {
 #if !defined(_WIN32)
 StoreHandle::StoreHandle(StoreHandle&& other) noexcept
     : path(std::move(other.path)), mtime_ns(other.mtime_ns), index(std::move(other.index)),
-      pack(std::move(other.pack)), fd(other.fd.load(std::memory_order_relaxed)),
-      map(other.map.load(std::memory_order_relaxed)),
+      pack(std::move(other.pack)), map(other.map.load(std::memory_order_relaxed)),
       map_len(other.map_len.load(std::memory_order_relaxed)) {
-    other.fd.store(-1, std::memory_order_relaxed);
     other.map.store(nullptr, std::memory_order_relaxed);
     other.map_len.store(0, std::memory_order_relaxed);
 }
@@ -1166,9 +1164,6 @@ StoreHandle::StoreHandle(StoreHandle&& other) noexcept
 StoreHandle& StoreHandle::operator=(StoreHandle&& other) noexcept {
     if (this == &other)
         return *this;
-    const int current = fd.load(std::memory_order_relaxed);
-    if (current >= 0)
-        ::close(current);
     void* current_map = map.load(std::memory_order_relaxed);
     if (current_map)
         ::munmap(current_map, map_len.load(std::memory_order_relaxed));
@@ -1176,19 +1171,14 @@ StoreHandle& StoreHandle::operator=(StoreHandle&& other) noexcept {
     mtime_ns = other.mtime_ns;
     index = std::move(other.index);
     pack = std::move(other.pack);
-    fd.store(other.fd.load(std::memory_order_relaxed), std::memory_order_relaxed);
     map.store(other.map.load(std::memory_order_relaxed), std::memory_order_relaxed);
     map_len.store(other.map_len.load(std::memory_order_relaxed), std::memory_order_relaxed);
-    other.fd.store(-1, std::memory_order_relaxed);
     other.map.store(nullptr, std::memory_order_relaxed);
     other.map_len.store(0, std::memory_order_relaxed);
     return *this;
 }
 
 StoreHandle::~StoreHandle() {
-    const int current = fd.load(std::memory_order_relaxed);
-    if (current >= 0)
-        ::close(current);
     void* current_map = map.load(std::memory_order_relaxed);
     if (current_map)
         ::munmap(current_map, map_len.load(std::memory_order_relaxed));
@@ -1199,27 +1189,6 @@ StoreHandle& StoreHandle::operator=(StoreHandle&& other) noexcept = default;
 StoreHandle::~StoreHandle() = default;
 #endif
 
-static int handle_fd(StoreHandle& handle) {
-#if !defined(_WIN32)
-    const int cached = handle.fd.load(std::memory_order_acquire);
-    if (cached >= 0)
-        return cached;
-    const int opened = ::open(handle.path.c_str(), O_RDONLY | O_CLOEXEC);
-    if (opened < 0)
-        return -1;
-    int expected = -1;
-    if (!handle.fd.compare_exchange_strong(expected, opened, std::memory_order_acq_rel,
-                                           std::memory_order_acquire)) {
-        ::close(opened);
-        return expected;
-    }
-    return opened;
-#else
-    (void)handle;
-    return -1;
-#endif
-}
-
 static const void* handle_mapping(StoreHandle& handle, std::size_t& length) {
 #if !defined(_WIN32)
     const void* cached = handle.map.load(std::memory_order_acquire);
@@ -1227,25 +1196,28 @@ static const void* handle_mapping(StoreHandle& handle, std::size_t& length) {
         length = handle.map_len.load(std::memory_order_relaxed);
         return cached;
     }
-    const int fd = handle_fd(handle);
+    std::lock_guard<std::mutex> lock(handle.map_mutex);
+    cached = handle.map.load(std::memory_order_acquire);
+    if (cached) {
+        length = handle.map_len.load(std::memory_order_relaxed);
+        return cached;
+    }
+    const int fd = ::open(handle.path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return nullptr;
     struct stat st {};
     if (::fstat(fd, &st) != 0 || st.st_size <= 0 ||
-        static_cast<std::uint64_t>(st.st_size) > MAX_STORE_PACK_BYTES)
+        static_cast<std::uint64_t>(st.st_size) > MAX_STORE_PACK_BYTES) {
+        ::close(fd);
         return nullptr;
+    }
     const std::size_t n = static_cast<std::size_t>(st.st_size);
     void* mapped = ::mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    ::close(fd);
     if (mapped == MAP_FAILED)
         return nullptr;
     handle.map_len.store(n, std::memory_order_relaxed);
-    void* expected = nullptr;
-    if (!handle.map.compare_exchange_strong(expected, mapped, std::memory_order_acq_rel,
-                                            std::memory_order_acquire)) {
-        ::munmap(mapped, n);
-        length = handle.map_len.load(std::memory_order_relaxed);
-        return expected;
-    }
+    handle.map.store(mapped, std::memory_order_release);
     length = n;
     return mapped;
 #else
@@ -1271,7 +1243,7 @@ read_handle_range(StoreHandle& handle, std::uint64_t offset, std::size_t length)
             std::memcpy(data.data(), static_cast<const std::uint8_t*>(mapped) + offset, available);
         return data;
     }
-    const int fd = handle_fd(handle);
+    const int fd = ::open(handle.path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return std::nullopt;
     std::vector<std::uint8_t> data(length);
@@ -1287,6 +1259,7 @@ read_handle_range(StoreHandle& handle, std::uint64_t offset, std::size_t length)
             break;
         }
     }
+    ::close(fd);
     data.resize(done);
     return data;
 #else
@@ -1386,10 +1359,8 @@ Store Store::open_all(const fs::path& root) {
 }
 
 void Store::preload() {
-    for (auto& handle : handles_) {
+    for (auto& handle : handles_)
         (void)ensure_index(handle);
-        (void)handle_fd(handle);
-    }
 }
 
 void Store::refresh(const fs::path& root) {
