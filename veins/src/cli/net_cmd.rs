@@ -202,6 +202,20 @@ fn remote_key_name(root: &Path, remote: &str) -> String {
     String::new()
 }
 
+/// Persist a certificate fingerprint captured by `-autopin` and warn that the
+/// server was trusted on first use.
+fn remember_autopin(root: &Path, remote: &str, client: &Client) -> Result<()> {
+    let Some(pin) = client.observed_pin.as_deref() else {
+        return Ok(());
+    };
+    if !core::repo_config_set(root, &remote_key(remote, "tls-pin"), pin) {
+        return Err(Error::new("cannot write repository config"));
+    }
+    output::warning_prefix();
+    println!("trusted TLS certificate on first use; pinned sha256:{pin}");
+    Ok(())
+}
+
 fn default_target(refs: &[RefInfo]) -> Option<Id> {
     for reference in refs {
         if reference.kind == 0 && matches!(reference.name.as_str(), "main" | "master") {
@@ -320,6 +334,7 @@ fn clone(arguments: &[String]) -> Result<u8> {
     let mut policy = "head".to_string();
     let mut key_name = String::new();
     let mut pin = String::new();
+    let mut autopin = false;
     for argument in arguments {
         if let Some(value) = argument.strip_prefix("-blobs:") {
             policy = value.to_string();
@@ -327,6 +342,8 @@ fn clone(arguments: &[String]) -> Result<u8> {
             key_name = value.to_string();
         } else if let Some(value) = argument.strip_prefix("-pin:") {
             pin = value.to_string();
+        } else if argument == "-autopin" {
+            autopin = true;
         } else if core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else if url.is_empty() {
@@ -339,6 +356,12 @@ fn clone(arguments: &[String]) -> Result<u8> {
         return Err(Error::new("clone requires a URL"));
     }
     let parsed = messages::parse_url(&url).ok_or_else(|| Error::new("unsupported URL"))?;
+    if autopin && !parsed.tls {
+        return Err(Error::new("-autopin requires a veins:// URL"));
+    }
+    if autopin && !pin.is_empty() {
+        return Err(Error::new("-autopin cannot be combined with -pin"));
+    }
     if path.is_empty() {
         path = last_segment(&parsed.path);
     }
@@ -368,7 +391,8 @@ fn clone(arguments: &[String]) -> Result<u8> {
     }
     core::repo_config_set(&root, "remote.default", "o");
     let repo_name = messages::url_repo_name(&url);
-    let mut client = Client::connect(&url, &key_name, &repo_name, &pin)?;
+    let mut client = Client::connect(&url, &key_name, &repo_name, &pin, autopin)?;
+    remember_autopin(&root, "o", &client)?;
     let refs = client.list_refs()?;
     let wants: Vec<Id> = refs.iter().map(|reference| reference.target).collect();
     if wants.is_empty() {
@@ -420,11 +444,14 @@ fn fetch_filtered(arguments: &[String], filter: Option<&str>) -> Result<u8> {
     let mut explicit_pin = String::new();
     let mut path = ".".to_string();
     let mut have_remote = false;
+    let mut autopin = false;
     for argument in arguments {
         if let Some(value) = argument.strip_prefix("-key:") {
             explicit_key = value.to_string();
         } else if let Some(value) = argument.strip_prefix("-pin:") {
             explicit_pin = value.to_string();
+        } else if argument == "-autopin" {
+            autopin = true;
         } else if core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else if !have_remote {
@@ -433,6 +460,9 @@ fn fetch_filtered(arguments: &[String], filter: Option<&str>) -> Result<u8> {
         } else {
             path = argument.clone();
         }
+    }
+    if autopin && !explicit_pin.is_empty() {
+        return Err(Error::new("-autopin cannot be combined with -pin"));
     }
     let root =
         layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
@@ -451,7 +481,8 @@ fn fetch_filtered(arguments: &[String], filter: Option<&str>) -> Result<u8> {
     } else {
         core::repo_config_value(&root, &remote_key(&remote_name, "tls-pin")).unwrap_or_default()
     };
-    let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
+    let mut client = Client::connect(&url, &key, &repo_name, &pin, autopin)?;
+    remember_autopin(&root, &remote_name, &client)?;
     let mut refs = client.list_refs()?;
     if let Some(name) = filter {
         refs.retain(|reference| reference.kind == 0 && reference.name == name);
@@ -486,7 +517,10 @@ fn pull(arguments: &[String]) -> Result<u8> {
     let mut have_remote = false;
     for argument in arguments {
         if core::is_flag(argument) {
-            if argument.starts_with("-key:") || argument.starts_with("-pin:") {
+            if argument.starts_with("-key:")
+                || argument.starts_with("-pin:")
+                || argument == "-autopin"
+            {
                 continue;
             }
             return Err(Error::new(format!("unknown flag: {argument}")));
@@ -499,7 +533,11 @@ fn pull(arguments: &[String]) -> Result<u8> {
     }
     let mut forward: Vec<String> = arguments
         .iter()
-        .filter(|argument| argument.starts_with("-key:") || argument.starts_with("-pin:"))
+        .filter(|argument| {
+            argument.starts_with("-key:")
+                || argument.starts_with("-pin:")
+                || *argument == "-autopin"
+        })
         .cloned()
         .collect();
     if have_remote {
@@ -954,6 +992,7 @@ fn push(arguments: &[String]) -> Result<u8> {
     let mut explicit_pin = String::new();
     let mut path = ".".to_string();
     let mut have_remote = false;
+    let mut autopin = false;
     for argument in arguments {
         if let Some(value) = argument.strip_prefix("-key:") {
             if value.starts_with("ed25519:") {
@@ -964,6 +1003,8 @@ fn push(arguments: &[String]) -> Result<u8> {
             explicit_key = value.to_string();
         } else if let Some(value) = argument.strip_prefix("-pin:") {
             explicit_pin = value.to_string();
+        } else if argument == "-autopin" {
+            autopin = true;
         } else if core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else if !have_remote {
@@ -974,6 +1015,9 @@ fn push(arguments: &[String]) -> Result<u8> {
         } else {
             path = argument.clone();
         }
+    }
+    if autopin && !explicit_pin.is_empty() {
+        return Err(Error::new("-autopin cannot be combined with -pin"));
     }
     let root =
         layout::discover(Path::new(&path)).map_err(|_| Error::new("not a veins repository"))?;
@@ -1009,9 +1053,10 @@ fn push(arguments: &[String]) -> Result<u8> {
     };
     let connecting = crate::core::Progress::new("connecting to remote", 0);
     connecting.update(0, true);
-    let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
+    let mut client = Client::connect(&url, &key, &repo_name, &pin, autopin)?;
     let remote_refs = client.list_refs()?;
     connecting.finish();
+    remember_autopin(&root, &remote_name, &client)?;
     let mut updates = Vec::new();
     let remote_bookmark = remote_refs
         .iter()
@@ -1388,15 +1433,28 @@ fn access(arguments: &[String]) -> Result<u8> {
 
 fn whoami(arguments: &[String]) -> Result<u8> {
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
-    let remote = arguments
-        .first()
-        .cloned()
-        .unwrap_or_else(|| active_remote(&root));
+    let mut autopin = false;
+    let mut remote = String::new();
+    for argument in arguments {
+        if argument == "-autopin" {
+            autopin = true;
+        } else if core::is_flag(argument) {
+            return Err(Error::new(format!("unknown flag: {argument}")));
+        } else if remote.is_empty() {
+            remote = argument.clone();
+        } else {
+            return Err(Error::new("whoami accepts at most one remote"));
+        }
+    }
+    if remote.is_empty() {
+        remote = active_remote(&root);
+    }
     let url = remote_url(&root, &remote).ok_or_else(|| Error::new("unknown remote"))?;
     let key = remote_key_name(&root, &remote);
     let repo_name = messages::url_repo_name(&url);
     let pin = core::repo_config_value(&root, &remote_key(&remote, "tls-pin")).unwrap_or_default();
-    let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
+    let mut client = Client::connect(&url, &key, &repo_name, &pin, autopin)?;
+    remember_autopin(&root, &remote, &client)?;
     let (role, _) = client.whoami()?;
     println!("role: {}", messages::role_name(role));
     Ok(0)

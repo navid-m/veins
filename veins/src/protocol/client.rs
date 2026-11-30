@@ -16,11 +16,21 @@ pub struct Client {
     pub authenticated: bool,
     pub fingerprint: Vec<u8>,
     pub error: String,
+    /// Fingerprint captured when `autopin` trusted the server certificate on
+    /// first use; the caller persists it as the remote's TLS pin.
+    pub observed_pin: Option<String>,
 }
 
 impl Client {
-    pub fn connect(url: &str, key_name: &str, repo_name: &str, pin: &str) -> Result<Self> {
+    pub fn connect(
+        url: &str,
+        key_name: &str,
+        repo_name: &str,
+        pin: &str,
+        autopin: bool,
+    ) -> Result<Self> {
         let parsed = messages::parse_url(url).ok_or_else(|| Error::new("invalid remote URL"))?;
+        let mut observed_pin = None;
         let stream = if parsed.ssh {
             let remote = [
                 "vn".to_string(),
@@ -42,7 +52,9 @@ impl Client {
             Stream::spawn_program("ssh", &arguments)
                 .map_err(|_| Error::new("cannot start the SSH transport"))?
         } else if parsed.tls {
-            super::tls::connect(&parsed.host, parsed.port, pin)?
+            let (stream, observed) = super::tls::connect(&parsed.host, parsed.port, pin, autopin)?;
+            observed_pin = observed;
+            stream
         } else {
             Stream::spawn(&[
                 "serve".to_string(),
@@ -57,6 +69,7 @@ impl Client {
             authenticated: false,
             fingerprint: Vec::new(),
             error: String::new(),
+            observed_pin,
         };
         let nonce = crypto::secure_random(32);
         if nonce.len() != 32 {

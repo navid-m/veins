@@ -47,7 +47,7 @@ pub fn fetch_chunks(root: &Path, ids: &[Id]) -> Result<()> {
     let (url, key, pin) =
         remote_config(root).ok_or_else(|| Error::new("no promisor remote configured"))?;
     let repo_name = messages::url_repo_name(&url);
-    let mut client = Client::connect(&url, &key, &repo_name, &pin)?;
+    let mut client = Client::connect(&url, &key, &repo_name, &pin, false)?;
     const BATCH: usize = 4096;
     for batch in ids.chunks(BATCH) {
         client.get_chunks(root, batch)?;

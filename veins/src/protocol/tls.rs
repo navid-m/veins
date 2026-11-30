@@ -82,9 +82,24 @@ pub fn client_context(pinned: bool) -> Result<Arc<ClientConfig>> {
     Ok(Arc::new(config))
 }
 
-pub fn connect(host: &str, port: i32, pin: &str) -> Result<Stream> {
+/// Connect to a TLS server and authenticate its certificate.
+///
+/// With a non-empty `pin`, the certificate is matched against that SHA-256
+/// fingerprint. With `autopin` and no pin, the certificate is accepted and its
+/// fingerprint is returned so the caller can persist it (trust on first use).
+/// Otherwise the certificate is validated against the system trust store.
+///
+/// The returned fingerprint is set only when `autopin` performed the trust
+/// decision.
+pub fn connect(
+    host: &str,
+    port: i32,
+    pin: &str,
+    autopin: bool,
+) -> Result<(Stream, Option<String>)> {
     let pinned = !pin.is_empty();
-    let config = client_context(pinned)?;
+    let capture = !pinned && autopin;
+    let config = client_context(pinned || capture)?;
     let name =
         ServerName::try_from(host.to_string()).map_err(|_| Error::new("invalid TLS host name"))?;
     let mut socket = TcpStream::connect((host, port as u16))
@@ -94,7 +109,8 @@ pub fn connect(host: &str, port: i32, pin: &str) -> Result<Stream> {
     connection
         .complete_io(&mut socket)
         .map_err(|error| Error::new(format!("TLS handshake failed: {error}")))?;
-    if pinned {
+    let mut observed = None;
+    if pinned || capture {
         let Some(certificate) = connection
             .peer_certificates()
             .and_then(|certs| certs.first())
@@ -102,14 +118,19 @@ pub fn connect(host: &str, port: i32, pin: &str) -> Result<Stream> {
             return Err(Error::new("TLS certificate pin mismatch"));
         };
         let digest = ring::digest::digest(&ring::digest::SHA256, certificate.as_ref());
-        if !hex_equal(&hex_encode(digest.as_ref()), pin) {
-            return Err(Error::new("TLS certificate pin mismatch"));
+        let fingerprint = hex_encode(digest.as_ref());
+        if pinned {
+            if !hex_equal(&fingerprint, pin) {
+                return Err(Error::new("TLS certificate pin mismatch"));
+            }
+        } else {
+            observed = Some(fingerprint);
         }
     }
     let binding = exporter(&connection);
-    Ok(Stream::from_duplex(
-        Box::new(StreamOwned::new(connection, socket)),
-        binding,
+    Ok((
+        Stream::from_duplex(Box::new(StreamOwned::new(connection, socket)), binding),
+        observed,
     ))
 }
 

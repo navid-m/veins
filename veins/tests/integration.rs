@@ -771,6 +771,32 @@ fn tls_clone_and_push() {
         ],
     );
     assert_eq!(f.read_in(&clone, "a.txt"), "hello\n");
+
+    let autopin = f.root.join("clone-autopin");
+    f.vn_in(
+        &f.root,
+        &["clone", &url, autopin.to_str().unwrap(), "-autopin"],
+    );
+    assert_eq!(f.read_in(&autopin, "a.txt"), "hello\n");
+    let config = fs::read_to_string(autopin.join(".veins/config")).unwrap();
+    let expected = pin.replace(':', "").to_lowercase();
+    assert!(
+        config.contains(&format!("remote.o.tls-pin = {expected}")),
+        "autopin config = {config}"
+    );
+
+    let rejected = f.command(
+        &[
+            "clone",
+            &url,
+            f.root.join("clone-both").to_str().unwrap(),
+            "-autopin",
+            &format!("-pin:{pin}"),
+        ],
+        &f.root,
+    );
+    assert!(!rejected.status.success(), "-autopin with -pin should fail");
+
     server.kill().ok();
     server.wait().ok();
 }

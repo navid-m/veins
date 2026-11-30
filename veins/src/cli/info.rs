@@ -422,30 +422,36 @@ examples:
 "#
         }
         "clone" => {
-            r#"usage: vn clone <url> [-blobs:<head|none|all>] [-key:<name>] [-pin:<sha256>] [path]
+            r#"usage: vn clone <url> [-blobs:<head|none|all>] [-key:<name>] [-pin:<sha256>] [-autopin] [path]
 
 clone a repository over file://, ssh://, or veins://
 
 records the URL as remote 'o' and makes it the active remote
 without -key, the key stored by 'vn auth use' is used when available
+
+-pin:<sha256> matches the server certificate fingerprint
+-autopin trusts and stores the certificate on first use (trust on
+first use); later connections fail if the certificate changes
 "#
         }
         "fetch" => {
-            r#"usage: vn fetch [-key:<name>] [<remote>] [path]
+            r#"usage: vn fetch [-key:<name>] [-pin:<sha256>] [-autopin] [<remote>] [path]
 
 fetch new history and chunks from a configured native remote
 
 without <remote>, the active remote is used
 auth falls back to remote.<name>.key, then 'vn auth use'
+-autopin pins the server certificate when the remote has no pin yet
 "#
         }
         "pull" | "pl" => {
-            r#"usage: vn pull [-key:<name>] [<remote>] [path]
+            r#"usage: vn pull [-key:<name>] [-pin:<sha256>] [-autopin] [<remote>] [path]
 
 fetch the active remote and fast-forward the current bookmark
 
 the working copy is checked out after a fast-forward
 when local and remote history have diverged, use 'vn merge' or 'vn rebase'
+-autopin pins the server certificate when the remote has no pin yet
 alias: pl
 "#
         }
@@ -460,7 +466,7 @@ then o, then the first configured remote
 "#
         }
         "push" | "psh" => {
-            r#"usage: vn push [-key:<name>] [<remote>] [<bookmark>] [path]
+            r#"usage: vn push [-key:<name>] [-pin:<sha256>] [-autopin] [<remote>] [<bookmark>] [path]
 
 push a bookmark to a configured native remote
 
@@ -468,6 +474,7 @@ without <remote>, the active remote is used
 without <bookmark>, the current bookmark is pushed
 tags reachable from the pushed bookmark are pushed too
 auth falls back to remote.<name>.key, then 'vn auth use'
+-autopin pins the server certificate when the remote has no pin yet
 "#
         }
         "serve" => {
@@ -501,9 +508,10 @@ manage a served repository's .veins/access policy
 "#
         }
         "whoami" => {
-            r#"usage: vn whoami [<remote>|<url>]
+            r#"usage: vn whoami [-autopin] [<remote>|<url>]
 
 connect to a server and report the granted role and key fingerprint
+-autopin pins the server certificate when the remote has no pin yet
 "#
         }
         "git" => {
