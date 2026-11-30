@@ -674,7 +674,7 @@ int run_status() {
         current && find_bookmark(*view, *current)) {
         info_prefix();
         std::cout << "branch " << *current << "\n";
-        if (!wc) {
+        if (wc) {
             std::cout << "\n";
         }
     } else {
