@@ -330,7 +330,9 @@ fn bookmarks_and_tags() {
     f.write("f.txt", "two\n");
     f.commit("two");
     let listing = f.vn(&["bmk", "ls"]);
-    assert!(listing.contains("main"));
+    assert!(listing.contains("main*"));
+    assert!(listing.contains("main*  "));
+    assert!(f.vn(&["bmk", "ls", "-no-col-titles"]).contains("main*  "));
     f.vn(&["bmk", "rename", "main", "trunk"]);
     let listing = f.vn(&["bmk", "ls"]);
     assert!(listing.contains("trunk"));

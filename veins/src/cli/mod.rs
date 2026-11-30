@@ -46,7 +46,7 @@ fn dispatch(arguments: &[String]) -> Result<u8> {
         "op" => history::op(rest),
         "undo" => history::undo(),
         "co" | "checkout" => commands::checkout::run(rest),
-        "bmk" => refs::bookmark(rest),
+        "bmk" | "b" => refs::bookmark(rest),
         "tag" => refs::tag(rest),
         "cfg" => config_cmd::run(rest),
         "rm" => worktree_cmd::remove(rest),

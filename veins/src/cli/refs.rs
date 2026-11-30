@@ -72,7 +72,7 @@ fn bookmark_usage() {
     println!("  set <name> [-rev <rev>]   create or move a bookmark (default: @)");
     println!("  mv <name> [-rev <rev>]    alias of set");
     println!("  rename [<old>] <new>      rename a bookmark (default: current)");
-    println!("  ls [-no-col-titles]       list bookmarks");
+    println!("  ls [-no-col-titles]       list bookmarks (* marks the current one)");
     println!("  rm <name>                 delete a bookmark");
     println!();
     println!("examples:");
@@ -241,6 +241,17 @@ fn bookmark_remove(arguments: &[String]) -> Result<u8> {
     Ok(0)
 }
 
+fn print_bookmark_name(name: &str, current: bool, width: usize) {
+    print!("{name}");
+    if current {
+        print!("{}", output::red("*"));
+    }
+    let used = name.chars().count() + usize::from(current);
+    for _ in used..width {
+        print!(" ");
+    }
+}
+
 fn bookmark_list(arguments: &[String]) -> Result<u8> {
     let mut titles = true;
     let mut end_flags = false;
@@ -256,13 +267,16 @@ fn bookmark_list(arguments: &[String]) -> Result<u8> {
         }
     }
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
+    let current = core::current_bookmark_name(&root);
     let mut store = Store::open(&root)?;
     let view =
         ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
     let working_copy = ops::working_copy_id(&view);
     let mut name_width = 8;
     for bookmark in &view.bookmarks {
-        name_width = name_width.max(String::from_utf8_lossy(&bookmark.name).len());
+        let name = String::from_utf8_lossy(&bookmark.name);
+        let marker = usize::from(current.as_deref() == Some(name.as_ref()));
+        name_width = name_width.max(name.chars().count() + marker);
     }
     if titles {
         output::print_cell("Bookmark", name_width);
@@ -274,7 +288,8 @@ fn bookmark_list(arguments: &[String]) -> Result<u8> {
     }
     for bookmark in &view.bookmarks {
         let name = String::from_utf8_lossy(&bookmark.name);
-        output::print_cell(&name, name_width);
+        let is_current = current.as_deref() == Some(name.as_ref());
+        print_bookmark_name(&name, is_current, name_width);
         print!("  ");
         let Some(target) = bookmark.targets.adds.first().copied().flatten() else {
             output::print_cell("<missing>", 12);

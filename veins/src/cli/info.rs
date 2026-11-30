@@ -203,7 +203,7 @@ options:
   -v, -verbose              print the size change
 "#
         }
-        "bmk" => {
+        "bmk" | "b" => {
             r#"usage: vn bmk <set|mv|rename|ls|rm> ...
 
 manage named, movable pointers to commits (branches)
@@ -212,7 +212,7 @@ subcommands:
   set <name> [-rev <rev>]   create or move a bookmark (default: @)
   mv <name> [-rev <rev>]    alias of set
   rename [<old>] <new>      rename a bookmark (default: current)
-  ls [-no-col-titles]       list bookmarks
+  ls [-no-col-titles]       list bookmarks (* marks the current one)
   rm <name>                 delete a bookmark
 
 examples:
