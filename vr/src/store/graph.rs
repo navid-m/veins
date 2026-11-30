@@ -384,17 +384,25 @@ fn scan_blob_bytes(data: &[u8], out: &mut BlobMeasure) {
             out.has_nul = true;
         }
     }
-    for byte in data {
-        match byte {
-            b'\n' => {
-                if out.line_has_content {
-                    out.lines += 1;
-                    out.line_has_content = false;
-                }
-            }
-            b' ' | b'\t' | b'\r' => {}
-            _ => out.line_has_content = true,
+    let mut remaining = data;
+    while !remaining.is_empty() {
+        let newline = crate::platform::find_byte(b'\n', remaining);
+        let length = newline.unwrap_or(remaining.len());
+        if !out.line_has_content
+            && remaining[..length]
+                .iter()
+                .any(|byte| !matches!(*byte, b' ' | b'\t' | b'\r'))
+        {
+            out.line_has_content = true;
         }
+        let Some(newline) = newline else {
+            break;
+        };
+        if out.line_has_content {
+            out.lines += 1;
+            out.line_has_content = false;
+        }
+        remaining = &remaining[newline + 1..];
     }
     out.bytes += data.len() as u64;
 }

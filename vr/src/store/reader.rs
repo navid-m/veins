@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -56,12 +57,53 @@ fn read_at_into(file: &File, offset: u64, buffer: &mut [u8]) -> Option<usize> {
     Some(done)
 }
 
+enum PackSource {
+    Mapped(Mapping),
+    File(File),
+    Unavailable,
+}
+
+impl PackSource {
+    fn open(path: &Path) -> Self {
+        if let Some(map) = Mapping::open(path) {
+            return Self::Mapped(map);
+        }
+        match File::open(path) {
+            Ok(file) => Self::File(file),
+            Err(_) => Self::Unavailable,
+        }
+    }
+
+    fn read(&self, offset: u64, length: usize) -> Option<Cow<'_, [u8]>> {
+        if length as u64 > MAX_STORE_PACK_BYTES {
+            return None;
+        }
+        match self {
+            Self::Mapped(map) => {
+                let data = map.as_slice();
+                let start = usize::try_from(offset).ok()?;
+                if start >= data.len() {
+                    return None;
+                }
+                let end = start.saturating_add(length).min(data.len());
+                Some(Cow::Borrowed(&data[start..end]))
+            }
+            Self::File(file) => {
+                let mut data = vec![0u8; length];
+                let done = read_at_into(file, offset, &mut data)?;
+                data.truncate(done);
+                Some(Cow::Owned(data))
+            }
+            Self::Unavailable => None,
+        }
+    }
+}
+
 struct PackFile {
     path: PathBuf,
     mtime_ns: u64,
     index: Option<Index>,
-    file: Option<File>,
-    map: Option<Mapping>,
+    source: OnceLock<PackSource>,
 }
 
 #[derive(Clone, Copy)]
@@ -129,8 +171,7 @@ impl Store {
                     path,
                     mtime_ns,
                     index: None,
-                    file: None,
-                    map: None,
+                    source: OnceLock::new(),
                 });
                 added = true;
             }
@@ -174,71 +215,18 @@ impl Store {
         true
     }
 
-    fn open_file(&mut self, index: usize) -> bool {
-        let pack = &mut self.packs[index];
-        if pack.file.is_some() {
-            return true;
-        }
-        match File::open(&pack.path) {
-            Ok(file) => {
-                pack.file = Some(file);
-                true
-            }
-            Err(_) => false,
-        }
-    }
-
-    fn ensure_mapping(&mut self, index: usize) {
-        let pack = &mut self.packs[index];
-        if pack.map.is_none() {
-            pack.map = Mapping::open(&pack.path);
-        }
-    }
-
-    fn read_at_shared(
-        &self,
-        index: usize,
-        offset: u64,
-        length: usize,
-    ) -> Option<std::borrow::Cow<'_, [u8]>> {
-        if length as u64 > MAX_STORE_PACK_BYTES {
-            return None;
-        }
+    fn source(&self, index: usize) -> Option<&PackSource> {
         let pack = self.packs.get(index)?;
-        if let Some(map) = &pack.map {
-            let data = map.as_slice();
-            let start = usize::try_from(offset).ok()?;
-            if start >= data.len() {
-                return None;
-            }
-            let end = start.saturating_add(length).min(data.len());
-            return Some(std::borrow::Cow::Borrowed(&data[start..end]));
-        }
-        let file = pack.file.as_ref()?;
-        let mut data = vec![0u8; length];
-        let done = read_at_into(file, offset, &mut data)?;
-        data.truncate(done);
-        Some(std::borrow::Cow::Owned(data))
+        Some(pack.source.get_or_init(|| PackSource::open(&pack.path)))
+    }
+
+    fn read_at_shared(&self, index: usize, offset: u64, length: usize) -> Option<Cow<'_, [u8]>> {
+        self.source(index)?.read(offset, length)
     }
 
     fn record_at(&self, pack_index: usize, offset: u64, expected: Option<Id>) -> Option<Location> {
-        let mut header_buffer = [0u8; 96];
-        let header: &[u8] = {
-            let pack = self.packs.get(pack_index)?;
-            if let Some(map) = &pack.map {
-                let data = map.as_slice();
-                let start = usize::try_from(offset).ok()?;
-                if start >= data.len() {
-                    return None;
-                }
-                let end = start.saturating_add(header_buffer.len()).min(data.len());
-                &data[start..end]
-            } else {
-                let file = pack.file.as_ref()?;
-                let length = read_at_into(file, offset, &mut header_buffer)?;
-                &header_buffer[..length]
-            }
-        };
+        let header = self.read_at_shared(pack_index, offset, 96)?;
+        let header = header.as_ref();
         if header.len() < 34 {
             return None;
         }
@@ -317,13 +305,6 @@ impl Store {
         match self.master_entry(id) {
             Some(entry) => {
                 let pack = entry.pack as usize;
-                self.ensure_mapping(pack);
-                if self.packs.get(pack)?.map.is_none() && !self.open_file(pack) {
-                    return None;
-                }
-                if self.packs.get(pack)?.map.is_some() {
-                    self.packs[pack].file = None;
-                }
                 if let Some(location) = self.record_at(pack, entry.offset, Some(id)) {
                     self.last_pack = pack;
                     return Some(location);
@@ -359,13 +340,6 @@ impl Store {
             let position = entry.find(id)?;
             entry.entries[position].offset
         };
-        self.ensure_mapping(index);
-        if self.packs.get(index)?.map.is_none() && !self.open_file(index) {
-            return None;
-        }
-        if self.packs.get(index)?.map.is_some() {
-            self.packs[index].file = None;
-        }
         self.record_at(index, offset, Some(id))
     }
 
@@ -410,12 +384,6 @@ impl Store {
     pub fn get(&mut self, location: Location) -> Result<Vec<u8>> {
         if location.pack >= self.packs.len() {
             return Err(Error::new("pack location out of range"));
-        }
-        self.ensure_mapping(location.pack);
-        if self.packs[location.pack].map.is_none() {
-            self.open_file(location.pack);
-        } else {
-            self.packs[location.pack].file = None;
         }
         self.get_at(location, 0)
     }
@@ -486,12 +454,6 @@ impl Store {
         }
         for index in 0..self.packs.len() {
             self.ensure_index(index);
-            self.ensure_mapping(index);
-            if self.packs[index].map.is_some() {
-                self.packs[index].file = None;
-            } else {
-                self.open_file(index);
-            }
             if let Some(progress) = progress {
                 progress.advance(1);
             }

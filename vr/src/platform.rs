@@ -83,6 +83,18 @@ mod imp {
         file.read_at(buffer, offset)
     }
 
+    pub fn find_byte(byte: u8, data: &[u8]) -> Option<usize> {
+        if data.is_empty() {
+            return None;
+        }
+        let found = unsafe { libc::memchr(data.as_ptr().cast(), byte as libc::c_int, data.len()) };
+        if found.is_null() {
+            None
+        } else {
+            Some(found as usize - data.as_ptr() as usize)
+        }
+    }
+
     pub fn shell(command: &str) -> Command {
         let mut process = Command::new("sh");
         process.arg("-c").arg(command);
@@ -192,6 +204,10 @@ mod imp {
         file.seek_read(buffer, offset)
     }
 
+    pub fn find_byte(byte: u8, data: &[u8]) -> Option<usize> {
+        data.iter().position(|value| *value == byte)
+    }
+
     pub fn shell(command: &str) -> Command {
         let mut process = Command::new("cmd");
         process.arg("/C").arg(command);
@@ -295,6 +311,10 @@ mod imp {
         let mut file = file;
         file.seek(SeekFrom::Start(offset))?;
         file.read(buffer)
+    }
+
+    pub fn find_byte(byte: u8, data: &[u8]) -> Option<usize> {
+        data.iter().position(|value| *value == byte)
     }
 
     pub fn shell(command: &str) -> Command {
