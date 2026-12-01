@@ -836,6 +836,38 @@ fn exclude_collapses_shell_expanded_globs() {
 }
 
 #[test]
+fn restore_paths_from_parent_and_revision() {
+    let f = Fixture::new();
+    f.init();
+    f.write("docs/a.adoc", "one\n");
+    f.write("docs/sub/b.html", "b\n");
+    f.write("keep.txt", "v1\n");
+    f.commit("first");
+    f.vn(&["tag", "set", "base"]);
+    f.write("docs/a.adoc", "two\n");
+    f.commit("second");
+    fs::remove_dir_all(f.repo.join("docs")).unwrap();
+    f.write("keep.txt", "working\n");
+
+    let output = f.vn(&["rst", "docs/"]);
+    assert!(output.contains("restored 2 path(s) from parent"));
+    assert_eq!(f.read("docs/a.adoc"), "two\n");
+    assert_eq!(f.read("docs/sub/b.html"), "b\n");
+    assert_eq!(f.read("keep.txt"), "working\n");
+
+    let output = f.vn(&["rst", "keep.txt", "-r", "base"]);
+    assert!(output.contains("restored 1 path(s) from base"));
+    assert_eq!(f.read("keep.txt"), "v1\n");
+
+    fs::remove_file(f.repo.join("docs/a.adoc")).unwrap();
+    f.vn(&["rst", "docs/*.adoc", "-r", "base"]);
+    assert_eq!(f.read("docs/a.adoc"), "one\n");
+
+    let error = f.fail(&["rst", "missing.txt"]);
+    assert!(error.contains("path not found"));
+}
+
+#[test]
 fn status_reports_branch_and_table() {
     let f = Fixture::new();
     f.init();

@@ -750,6 +750,59 @@ pub fn materialize_optional(
     }
 }
 
+/// Write selected tree entries into the working directory without touching any
+/// path that was not selected.
+pub fn restore_entries(root: &Path, store: &mut Store, entries: &[FlatEntry]) -> Result<usize> {
+    if entries.is_empty() {
+        return Ok(0);
+    }
+    let attributes = AttributeRules::load(root);
+    store.preload()?;
+    if store.has_promisor() {
+        let mut seen_conflicts = std::collections::HashSet::new();
+        let mut seen_blobs = std::collections::HashSet::new();
+        let mut chunks = Vec::new();
+        for entry in entries {
+            collect_entry_chunks(
+                store,
+                entry,
+                &mut seen_conflicts,
+                &mut seen_blobs,
+                &mut chunks,
+            )?;
+        }
+        let mut missing = Vec::new();
+        for id in chunks {
+            if !store.contains(id) {
+                missing.push(id);
+            }
+        }
+        if !missing.is_empty() {
+            promisor::fetch_chunks(root, &missing)?;
+            store.refresh()?;
+            store.preload()?;
+        }
+    }
+    let mut restored = 0usize;
+    for entry in entries {
+        match entry.kind {
+            tree::KIND_FILE | tree::KIND_EXECUTABLE | tree::KIND_SYMLINK => {
+                write_entry(store, root, entry, &attributes)?;
+                restored += 1;
+            }
+            tree::KIND_CONFLICT => {
+                materialize_conflict(store, root, &entry.path, entry.target, &attributes)?;
+                restored += 1;
+            }
+            _ => {}
+        }
+    }
+    if restored > 0 {
+        clear_stat_cache(root);
+    }
+    Ok(restored)
+}
+
 pub fn clear_stat_cache(root: &Path) {
     let _ = fs::remove_file(layout::working_copy_dir(root).join("stat-cache"));
 }

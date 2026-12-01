@@ -364,6 +364,18 @@ untracked files are never added. The result is left as the current
 working-copy change, so run 'vn go -message <message>' to record it.
 "#
         }
+        "rst" | "restore" => {
+            r#"usage: vn rst [-rev <rev>] <path>...
+
+restore paths in the working directory from a revision
+
+options:
+  -r, -rev <rev>            revision to restore from (default: parent)
+
+paths may be files, directories, or globs. Only matching paths are
+written; other working-copy changes are left untouched. Alias: restore
+"#
+        }
         "merge" => {
             r#"usage: vn merge -message <message> <rev>...
 
