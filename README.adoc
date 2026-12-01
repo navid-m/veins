@@ -6,42 +6,6 @@ It includes a merge/conflict-handling model that does NOT involve placing marker
 
 Despite being written with Rust, this project has no affiliation with the unusual, contrarian, and otherwise useless hole that is the Rust community.
 
-== Conflicts
-
-A merge never fails and never writes conflict markers into your files. `vn xs` renders unresolved conflicts as a tree, grouped by directory, with the conflicting line ranges for each side:
-
-[source,text]
-----
-3 conflicts
-├─ src/
-│  ├─ main.rs  text
-│  │  ├─ ours   2-2
-│  │  ├─ theirs 2-2
-│  │  └─ base   2-2
-│  └─ sub/
-│     └─ util.rs  delete/modify
-└─ story.txt  text
-   ├─ ours   1-1, 5-5
-   ├─ theirs 1-1, 5-5
-   └─ base   1-1, 5-5
-----
-
-Use `vn xs -porcelain` for tab-separated, machine-readable output. On a terminal the output is colored: `ours` is green, `theirs` cyan, `base` dim, and each tree level uses its own branch color. Set `NO_COLOR=1` to disable color.
-
-`vn ls` uses the same tree style, with branches color-coded by depth:
-
-[source,text]
-----
-.
-├─ docs/
-│  └─ guide.txt
-├─ src/
-│  ├─ main.rs
-│  └─ sub/
-│     └─ util.rs
-└─ story.txt
-----
-
 == Performance
 
 Measured with the Veins C++ build (v0.0.1), the Veins Rust build (v0.1.0), and Git 2.43.0 on Linux 6.14 (AMD Ryzen 5 5600, 12 threads, ext4 on SSD). Each figure is a median over five independent runs; command-latency rows also time seven warm invocations per run. Git auto-gc was disabled to avoid background interference. Pack writes default to no fsync, matching Git's default; set `VN_FSYNC=1` to force durable writes.
