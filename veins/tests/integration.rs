@@ -134,6 +134,19 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn version_reports_short_revision() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.commit("first");
+    let version = f.vn(&["version"]);
+    let hash = f.vn(&["hash", "-short"]).trim().to_string();
+    assert!(version.starts_with("veins v"));
+    assert!(version.contains(&hash));
+    assert!(version.contains("(store v1)"));
+}
+
+#[test]
 fn init_status_list_and_diff() {
     let f = Fixture::new();
     f.init();

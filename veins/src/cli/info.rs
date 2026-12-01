@@ -16,8 +16,18 @@ use crate::worktree::attributes::{AttributeRules, AttributeText};
 use super::output;
 
 pub fn version() -> Result<u8> {
-    println!("veins v{} (store v1)", env!("CARGO_PKG_VERSION"));
+    match current_short_hash() {
+        Some(hash) => println!("veins v{} {} (store v1)", env!("CARGO_PKG_VERSION"), hash),
+        None => println!("veins v{} (store v1)", env!("CARGO_PKG_VERSION")),
+    }
     Ok(0)
+}
+
+fn current_short_hash() -> Option<String> {
+    let root = output::open_repo()?;
+    let mut store = Store::open(&root).ok()?;
+    let view = ops::current_view(&root, &mut store).ok()??;
+    ops::working_copy_id(&view).map(|id| id.short())
 }
 
 pub fn help(arguments: &[String]) -> Result<u8> {
@@ -403,6 +413,8 @@ run the format self-tests
             r#"usage: vn version
 
 print version information
+
+includes the short working-copy revision when run inside a repository
 "#
         }
         "help" => {
