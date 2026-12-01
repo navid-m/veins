@@ -1808,7 +1808,7 @@ pub fn git(arguments: &[String]) -> Result<u8> {
                 }
             }
         }
-        "push" => {
+        "push" | "psh" => {
             let remote = arguments
                 .get(1)
                 .cloned()
