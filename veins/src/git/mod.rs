@@ -55,11 +55,21 @@ fn run_git(arguments: &[&str], cwd: Option<&Path>, stdin: Option<&[u8]>) -> Resu
     }
     let output = child.wait_with_output().map_err(Error::from)?;
     if !output.status.success() {
-        return Err(Error::new(
-            String::from_utf8_lossy(&output.stderr).into_owned(),
-        ));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let message = stderr.trim();
+        return Err(Error::new(if message.is_empty() {
+            format!("git exited with status {}", output.status)
+        } else {
+            message.to_string()
+        }));
     }
     Ok(output.stdout)
+}
+
+fn report_error(context: &str, error: Error) -> i32 {
+    crate::cli::output::error_prefix();
+    println!("{context}: {error}");
+    1
 }
 
 fn git_dir_command(arguments: &[&str], mirror: &Path, stdin: Option<&[u8]>) -> Result<Vec<u8>> {
@@ -1369,14 +1379,15 @@ pub fn fetch(root: &Path, remote: &str) -> i32 {
         println!("cannot create git mirror");
         return 1;
     }
-    if configure_mirror(root, remote_name, &url).is_err() {
-        return 1;
+    if let Err(error) = configure_mirror(root, remote_name, &url) {
+        return report_error(
+            &format!("cannot configure git remote {remote_name}"),
+            error,
+        );
     }
     let mirror = mirror_dir(root);
-    if git_dir_command(&["fetch", "--prune", remote_name], &mirror, None).is_err() {
-        crate::cli::output::error_prefix();
-        println!("git fetch failed");
-        return 1;
+    if let Err(error) = git_dir_command(&["fetch", "--prune", remote_name], &mirror, None) {
+        return report_error(&format!("git fetch from {remote_name} failed"), error);
     }
     import(root)
 }
@@ -1391,11 +1402,14 @@ pub fn push(root: &Path, remote: &str, bookmark: &str) -> i32 {
         println!("unknown git remote: {remote_name}");
         return 1;
     };
-    if configure_mirror(root, remote_name, &url).is_err() {
-        return 1;
+    if let Err(error) = configure_mirror(root, remote_name, &url) {
+        return report_error(
+            &format!("cannot configure git remote {remote_name}"),
+            error,
+        );
     }
     let mirror = mirror_dir(root);
-    if git_dir_command(
+    if let Err(error) = git_dir_command(
         &[
             "push",
             remote_name,
@@ -1403,10 +1417,8 @@ pub fn push(root: &Path, remote: &str, bookmark: &str) -> i32 {
         ],
         &mirror,
         None,
-    )
-    .is_err()
-    {
-        return 1;
+    ) {
+        return report_error(&format!("git push to {remote_name} failed"), error);
     }
     0
 }
@@ -1427,17 +1439,22 @@ pub fn mirror_push(root: &Path, remote: &str, options: &MirrorOptions) -> i32 {
         println!("unknown git remote: {remote}");
         return 1;
     };
-    if configure_mirror(root, remote, &url).is_err() {
-        return 1;
+    if let Err(error) = configure_mirror(root, remote, &url) {
+        return report_error(&format!("cannot configure git remote {remote}"), error);
     }
     let mirror = mirror_dir(root);
     let mut store = match Store::open(root) {
         Ok(store) => store,
-        Err(_) => return 1,
+        Err(error) => return report_error("cannot open repository store", error),
     };
     let view = match ops::current_view(root, &mut store) {
         Ok(Some(view)) => view,
-        _ => return 1,
+        Ok(None) => {
+            crate::cli::output::error_prefix();
+            println!("no operation state");
+            return 1;
+        }
+        Err(error) => return report_error("cannot read operation state", error),
     };
     let mut args: Vec<String> = vec!["push".to_string()];
     if options.dry_run {
@@ -1518,8 +1535,8 @@ pub fn mirror_push(root: &Path, remote: &str, options: &MirrorOptions) -> i32 {
         }
     }
     let references: Vec<&str> = args.iter().map(String::as_str).collect();
-    if git_dir_command(&references, &mirror, None).is_err() {
-        return 1;
+    if let Err(error) = git_dir_command(&references, &mirror, None) {
+        return report_error(&format!("git mirror push to {remote} failed"), error);
     }
     crate::cli::output::info_prefix();
     if options.dry_run {
@@ -1540,8 +1557,8 @@ pub fn mirror_tag(root: &Path, remote: &str, tag: &str, options: &MirrorOptions)
         println!("unknown git remote: {remote}");
         return 1;
     };
-    if configure_mirror(root, remote, &url).is_err() {
-        return 1;
+    if let Err(error) = configure_mirror(root, remote, &url) {
+        return report_error(&format!("cannot configure git remote {remote}"), error);
     }
     let mirror = mirror_dir(root);
     let mut args = vec!["push".to_string()];
@@ -1554,8 +1571,8 @@ pub fn mirror_tag(root: &Path, remote: &str, tag: &str, options: &MirrorOptions)
     args.push(remote.to_string());
     args.push(format!("refs/tags/{tag}:refs/tags/{tag}"));
     let references: Vec<&str> = args.iter().map(String::as_str).collect();
-    if git_dir_command(&references, &mirror, None).is_err() {
-        return 1;
+    if let Err(error) = git_dir_command(&references, &mirror, None) {
+        return report_error(&format!("git tag push to {remote} failed"), error);
     }
     crate::cli::output::info_prefix();
     println!(
