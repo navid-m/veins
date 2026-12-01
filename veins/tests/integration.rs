@@ -1333,6 +1333,16 @@ fn rebase_conflict_produces_conflicted_commit() {
 }
 
 #[test]
+fn git_remote_add_requires_name_and_url() {
+    let f = Fixture::new();
+    f.init();
+    let error = f.fail(&["git", "remote", "add", "https://example.com/repo.git"]);
+    assert!(error.contains("requires a name and URL"));
+    let error = f.fail(&["git", "remote", "remove"]);
+    assert!(error.contains("requires a name"));
+}
+
+#[test]
 fn git_mirror_push_and_tag_prune() {
     if Command::new("git").arg("--version").output().is_err() {
         return;

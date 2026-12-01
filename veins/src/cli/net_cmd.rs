@@ -1597,10 +1597,20 @@ pub fn git(arguments: &[String]) -> Result<u8> {
                 "add" => {
                     let name = arguments.get(2).cloned().unwrap_or_default();
                     let url = arguments.get(3).cloned().unwrap_or_default();
+                    if name.is_empty() || url.is_empty() {
+                        return Err(Error::new(
+                            "git remote add requires a name and URL: vn git remote add <name> <url>",
+                        ));
+                    }
                     Ok(crate::git::mirror_remote(&root, "add", &name, &url) as u8)
                 }
                 "remove" | "rm" => {
                     let name = arguments.get(2).cloned().unwrap_or_default();
+                    if name.is_empty() {
+                        return Err(Error::new(
+                            "git remote remove requires a name: vn git remote remove <name>",
+                        ));
+                    }
                     Ok(crate::git::mirror_remote(&root, "remove", &name, "") as u8)
                 }
                 "list" | "ls" => {
