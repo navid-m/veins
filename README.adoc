@@ -8,8 +8,6 @@ Despite being written with Rust, this project has no affiliation with the unusua
 
 == Performance
 
-Measured with the Veins C++ build (v0.0.1), the Veins Rust build (v0.1.0), and Git 2.43.0 on Linux 6.14 (AMD Ryzen 5 5600, 12 threads, ext4 on SSD). Each figure is a median over five independent runs; command-latency rows also time seven warm invocations per run. Git auto-gc was disabled to avoid background interference. Pack writes default to no fsync, matching Git's default; set `VN_FSYNC=1` to force durable writes.
-
 [cols="4,1,1,1",options="header"]
 |===
 | Benchmark | Veins (C++) | Veins (Rust) | Git
