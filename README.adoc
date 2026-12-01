@@ -6,7 +6,7 @@ It includes a merge/conflict-handling model that does NOT involve placing marker
 
 Despite being written with Rust, this project has no affiliation with the unusual, contrarian, and otherwise useless hole that is the Rust community.
 
-== Performance ==
+== Performance
 Measured with Veins v0.1.0 and Git 2.43.0 on Linux 6.14 (AMD Ryzen 5 5600, 12 threads, ext4 on SSD). Each figure is a median over five independent runs; command-latency rows also time seven warm invocations per run. Git auto-gc was disabled to prevent background interference.
 
 [cols="3,1,1,1",options="header"]
@@ -17,6 +17,8 @@ Measured with Veins v0.1.0 and Git 2.43.0 on Linux 6.14 (AMD Ryzen 5 5600, 12 th
 | Clone, 500 commits, local | 35.7 ms | 143 ms | 4.01x
 | Object store after 5 revisions, 20 MiB file | 2.38 MiB | 5.24 MiB | 2.20x
 |===
+
+Veins outperforms Git on all benchmarks measured.
 
 '''
 
