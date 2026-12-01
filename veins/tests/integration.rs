@@ -806,6 +806,36 @@ fn clean_removes_ignored() {
 }
 
 #[test]
+fn exclude_collapses_shell_expanded_globs() {
+    let single = Fixture::new();
+    single.init();
+    single.write("hello.log", "log\n");
+    single.vn(&["ex", "hello.log"]);
+    assert_eq!(single.read(".vnexclude"), "*.log\n");
+
+    let partial = Fixture::new();
+    partial.init();
+    partial.write("hello.log", "log\n");
+    partial.write("keep.log", "log\n");
+    partial.vn(&["ex", "hello.log"]);
+    assert_eq!(partial.read(".vnexclude"), "hello.log\n");
+
+    let expanded = Fixture::new();
+    expanded.init();
+    expanded.write("hello.log", "log\n");
+    expanded.write("keep.log", "log\n");
+    expanded.vn(&["ex", "hello.log", "keep.log"]);
+    assert_eq!(expanded.read(".vnexclude"), "*.log\n");
+
+    let compound = Fixture::new();
+    compound.init();
+    compound.write("a.tar.gz", "archive\n");
+    compound.write("b.tar.gz", "archive\n");
+    compound.vn(&["ex", "a.tar.gz", "b.tar.gz"]);
+    assert_eq!(compound.read(".vnexclude"), "*.tar.gz\n");
+}
+
+#[test]
 fn status_reports_branch_and_table() {
     let f = Fixture::new();
     f.init();

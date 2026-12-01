@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -497,6 +497,127 @@ fn scan_clean(
     }
 }
 
+fn split_parent_name(path: &str) -> (&str, &str) {
+    match path.rsplit_once('/') {
+        Some((parent, name)) => (parent, name),
+        None => ("", path),
+    }
+}
+
+fn file_extension(name: &str) -> Option<&str> {
+    if name.starts_with('.') {
+        return None;
+    }
+    let (stem, extension) = name.rsplit_once('.')?;
+    if stem.is_empty() || extension.is_empty() {
+        return None;
+    }
+    Some(extension)
+}
+
+fn has_glob_metacharacters(value: &str) -> bool {
+    value.contains('*') || value.contains('?') || value.contains('[')
+}
+
+fn common_glob_suffix(names: &[String]) -> Option<String> {
+    let first = names.first()?;
+    let mut suffix = String::new();
+    for character in first.chars().rev() {
+        let candidate = format!("{character}{suffix}");
+        if !names.iter().all(|name| name.ends_with(&candidate)) {
+            break;
+        }
+        suffix = candidate;
+    }
+    let dot = if names.len() == 1 {
+        suffix.rfind('.')?
+    } else {
+        suffix.find('.')?
+    };
+    if dot == 0 {
+        return Some(suffix);
+    }
+    Some(suffix[dot..].to_string())
+}
+
+// collapse_expanded_globs reconstructs a simple glob such as "*.log" when the
+// shell has already expanded it into every matching file. A group is only
+// collapsed when its operands are exactly the complete set of files with that
+// extension in the directory, so an explicitly named file stays literal when
+// other files with the same extension exist.
+fn collapse_expanded_globs(root: &Path, patterns: Vec<String>) -> Vec<String> {
+    let mut groups: BTreeMap<(String, String), Vec<usize>> = BTreeMap::new();
+    for (index, pattern) in patterns.iter().enumerate() {
+        if has_glob_metacharacters(pattern) {
+            continue;
+        }
+        let (parent, name) = split_parent_name(pattern);
+        let Some(extension) = file_extension(name) else {
+            continue;
+        };
+        let disk = if parent.is_empty() {
+            root.join(name)
+        } else {
+            root.join(parent).join(name)
+        };
+        if !disk.is_file() {
+            continue;
+        }
+        groups
+            .entry((parent.to_string(), extension.to_string()))
+            .or_default()
+            .push(index);
+    }
+    let mut inferred: Vec<Option<String>> = vec![None; patterns.len()];
+    for ((parent, extension), indices) in groups {
+        let directory = if parent.is_empty() {
+            root.to_path_buf()
+        } else {
+            root.join(&parent)
+        };
+        let Ok(entries) = fs::read_dir(&directory) else {
+            continue;
+        };
+        let mut names = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') || file_extension(&name) != Some(extension.as_str()) {
+                continue;
+            }
+            names.push(name);
+        }
+        let mut expected: Vec<String> = indices
+            .iter()
+            .map(|index| split_parent_name(&patterns[*index]).1.to_string())
+            .collect();
+        expected.sort();
+        expected.dedup();
+        names.sort();
+        if expected != names || names.is_empty() {
+            continue;
+        }
+        let Some(suffix) = common_glob_suffix(&names) else {
+            continue;
+        };
+        let replacement = if parent.is_empty() {
+            format!("*{suffix}")
+        } else {
+            format!("{parent}/*{suffix}")
+        };
+        for index in indices {
+            inferred[index] = Some(replacement.clone());
+        }
+    }
+    let mut output: Vec<String> = Vec::new();
+    for (index, pattern) in patterns.into_iter().enumerate() {
+        let value = inferred[index].clone().unwrap_or(pattern);
+        if !output.contains(&value) {
+            output.push(value);
+        }
+    }
+    output
+}
+
 pub fn exclude(arguments: &[String]) -> Result<u8> {
     let mut operands = Vec::new();
     let mut end_flags = false;
@@ -529,6 +650,7 @@ pub fn exclude(arguments: &[String]) -> Result<u8> {
         }
         patterns.push(normalized);
     }
+    let patterns = collapse_expanded_globs(&root, patterns);
     let path = root.join(".vnexclude");
     let data = core::read_file_opt(&path, 0).unwrap_or_default();
     let text = String::from_utf8_lossy(&data);

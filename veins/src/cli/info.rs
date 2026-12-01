@@ -304,8 +304,9 @@ move a tracked file; the following snapshot records the rename
 append ignore patterns to the repository root .vnexclude
 
 patterns use gitignore syntax and are resolved relative to the current
-directory. Quote wildcard patterns so the shell does not expand them:
-  vn ex '*.dSYM'
+directory. A shell-expanded simple glob is stored back as the glob, so
+vn ex *.log writes *.log. Quote a pattern to keep it literal, or pass an
+explicit path such as ./hello.log.
 "#
         }
         "clean" => {
