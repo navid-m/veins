@@ -239,6 +239,69 @@ fn checkout_materializes_and_new() {
 }
 
 #[test]
+fn revert_restores_tree_without_committing() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.write("b.txt", "keep\n");
+    f.commit("first");
+    let first = f.hash("@");
+    f.write("a.txt", "two\n");
+    fs::remove_file(f.repo.join("b.txt")).unwrap();
+    f.write("c.txt", "new\n");
+    f.commit("second");
+    let ops_before = f.vn(&["op", "log"]).lines().count();
+    f.vn(&["revert", &first]);
+    assert_eq!(f.read("a.txt"), "one\n");
+    assert_eq!(f.read("b.txt"), "keep\n");
+    assert!(!f.exists("c.txt"));
+    assert_eq!(f.vn(&["op", "log"]).lines().count(), ops_before + 1);
+    let status = f.vn(&["stat"]);
+    assert!(status.contains("M a.txt"));
+    assert!(status.contains("A b.txt"));
+    assert!(status.contains("D c.txt"));
+    f.vn(&["go", "-m", "revert to first"]);
+    let log = f.log_lines();
+    assert!(log.iter().any(|line| line.contains("second")));
+    assert!(log.iter().any(|line| line.contains("revert to first")));
+    assert!(f.vn(&["diff", &first, "@"]).contains("no diff"));
+}
+
+#[test]
+fn revert_does_not_add_untracked_files() {
+    let f = Fixture::new();
+    f.init();
+    f.write("tracked.txt", "one\n");
+    f.commit("first");
+    let first = f.hash("@");
+    f.write("tracked.txt", "two\n");
+    f.commit("second");
+    f.write("build/out.bin", "garbage\n");
+    f.write(".vnexclude", "build/\n");
+    let ops_before = f.vn(&["op", "log"]).lines().count();
+    f.vn(&["revert", &first]);
+    assert_eq!(f.vn(&["op", "log"]).lines().count(), ops_before + 1);
+    assert!(!f.vn(&["stat"]).contains("build/out.bin"));
+    f.vn(&["go", "-m", "revert to first"]);
+    let listing = f.vn(&["ls", "-plain"]);
+    assert!(!listing.contains("build/out.bin"));
+}
+
+#[test]
+fn stat_is_read_only_and_does_not_add_files() {
+    let f = Fixture::new();
+    f.init();
+    f.write("tracked.txt", "one\n");
+    f.commit("first");
+    f.write("build/out.bin", "garbage\n");
+    let ops_before = f.vn(&["op", "log"]);
+    let status = f.vn(&["stat"]);
+    assert!(status.contains("A build/out.bin"));
+    assert_eq!(f.vn(&["op", "log"]), ops_before);
+    assert_eq!(f.vn(&["stat"]), status);
+}
+
+#[test]
 fn worktree_rename_delete_exclude_remove() {
     let f = Fixture::new();
     f.init();

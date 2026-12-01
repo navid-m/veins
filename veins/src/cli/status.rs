@@ -135,12 +135,10 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     let cwd = pathspec::cwd_relative(&root).unwrap_or_default();
     let mut store = Store::open(&root)?;
-    snapshot::run_with(&root, &mut store)?;
-    let view =
-        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
+    let view = ops::current_view(&root, &mut store)?;
     if !porcelain {
-        match core::current_bookmark_name(&root) {
-            Some(name) if ops::find_bookmark(&view, name.as_bytes()).is_some() => {
+        match (&view, core::current_bookmark_name(&root)) {
+            (Some(view), Some(name)) if ops::find_bookmark(view, name.as_bytes()).is_some() => {
                 output::info_prefix();
                 println!("branch {name}");
             }
@@ -150,26 +148,28 @@ pub fn run(arguments: &[String]) -> Result<u8> {
             }
         }
     }
-    let Some(working_copy) = ops::working_copy_id(&view) else {
-        if !porcelain {
-            output::info_prefix();
-            println!("working copy clean");
+    let working_copy = view.as_ref().and_then(ops::working_copy_id);
+    let old_tree = match working_copy {
+        Some(id) => {
+            let commit = graph::load_commit(&mut store, id)?
+                .ok_or_else(|| Error::new("no operation state"))?;
+            match commit.parents.first() {
+                Some(parent) => {
+                    graph::load_commit(&mut store, *parent)?.map(|parent| parent.root_tree)
+                }
+                None => None,
+            }
         }
-        return Ok(0);
-    };
-    let commit = graph::load_commit(&mut store, working_copy)?
-        .ok_or_else(|| Error::new("no operation state"))?;
-    let old_tree = match commit.parents.first() {
-        Some(parent) => graph::load_commit(&mut store, *parent)?.map(|parent| parent.root_tree),
         None => None,
     };
-    let changes = if old_tree == Some(commit.root_tree) {
-        Vec::new()
-    } else {
-        graph::compare_trees(&mut store, old_tree, Some(commit.root_tree))?
+    let scan = snapshot::scan_working_copy(&root, &mut store)?;
+    let old_entries = match old_tree {
+        Some(tree) => graph::flatten(&mut store, tree)?,
+        None => Vec::new(),
     };
+    let changes = graph::compare_flat(&old_entries, &scan.entries);
     if porcelain {
-        print_porcelain(&changes, &commit.renames);
+        print_porcelain(&changes, &scan.renames);
         return Ok(0);
     }
     if !changes.is_empty() {
@@ -217,24 +217,26 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     if conflicts > 0 {
         println!("{conflicts} conflict(s)");
     }
-    let mut stack = vec![working_copy];
-    let mut seen = HashSet::new();
-    let mut conflicted_commits = 0usize;
-    let mut conflict_cache = std::collections::HashMap::new();
-    while let Some(id) = stack.pop() {
-        if !seen.insert(id) {
-            continue;
+    if let Some(working_copy) = working_copy {
+        let mut stack = vec![working_copy];
+        let mut seen = HashSet::new();
+        let mut conflicted_commits = 0usize;
+        let mut conflict_cache = std::collections::HashMap::new();
+        while let Some(id) = stack.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let Some(commit) = graph::load_commit(&mut store, id)? else {
+                continue;
+            };
+            if graph::tree_conflicted_with(&mut store, commit.root_tree, &mut conflict_cache)? {
+                conflicted_commits += 1;
+            }
+            stack.extend(commit.parents);
         }
-        let Some(commit) = graph::load_commit(&mut store, id)? else {
-            continue;
-        };
-        if graph::tree_conflicted_with(&mut store, commit.root_tree, &mut conflict_cache)? {
-            conflicted_commits += 1;
+        if conflicted_commits > 0 {
+            println!("{conflicted_commits} conflicted commit(s) in ancestry");
         }
-        stack.extend(commit.parents);
-    }
-    if conflicted_commits > 0 {
-        println!("{conflicted_commits} conflicted commit(s) in ancestry");
     }
     Ok(0)
 }

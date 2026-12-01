@@ -84,7 +84,11 @@ pub fn load(root: &Path) -> Cache {
             trusted,
         });
     }
-    if !cache.entries.windows(2).all(|pair| pair[0].path <= pair[1].path) {
+    if !cache
+        .entries
+        .windows(2)
+        .all(|pair| pair[0].path <= pair[1].path)
+    {
         cache
             .entries
             .sort_by(|left, right| left.path.cmp(&right.path));

@@ -340,6 +340,16 @@ record an operation that restores the previous operation view
 inspect and restore operations
 "#
         }
+        "revert" => {
+            r#"usage: vn revert <rev>
+
+set the working-copy tree to the tree of <rev> without committing
+
+only already-tracked paths are refreshed before the tree is replaced;
+untracked files are never added. The result is left as the current
+working-copy change, so run 'vn go -message <message>' to record it.
+"#
+        }
         "merge" => {
             r#"usage: vn merge <rev>...
 

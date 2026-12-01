@@ -514,11 +514,12 @@ Tags are named, movable pointers to commits. They are stored in `view.tags` and 
 
 === Model *(review)*
 
-The working copy is represented by a commit (conventionally `@`) recorded in the view per workspace. Before each command that reads or writes the working copy, veins MUST snapshot the files on disk into `@` (creating a new commit with the same change ID, and an operation if anything changed). Consequences:
+The working copy is represented by a commit (conventionally `@`) recorded in the view per workspace. Before each command that changes repository state, veins MUST snapshot the files on disk into `@` (creating a new commit with the same change ID, and an operation if anything changed). Read-only commands such as `vn stat` compute the working-copy tree in memory and MUST NOT create objects or operations. Consequences:
 
 * There is no staging area and no stash. Every on-disk edit is captured in history and can be restored through the operation log.
 * `vn new` starts a new empty change on top of `@`. `vn describe -message <msg>` sets a message. `vn commit -message <msg>` is `describe` followed by `new`.
 * Checking out a revision means making a new empty child of it the working-copy commit, then updating the files. A fresh clone does the same, so `vn stat` is clean until the first edit.
+* `vn revert <rev>` replaces the working-copy tree with the tree of `<rev>` without changing the working-copy commit's parent and without creating a commit. It refreshes only already-tracked paths before the replacement, so untracked files are never added. The result is left as the current working-copy change for `vn commit` to record.
 
 === Empty changes
 
@@ -1134,6 +1135,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn inf [-inc-gen]` | Show repository, language and author statistics; generated paths are excluded unless `-inc-gen` is passed.
 | `vn show <rev>`, `vn diff [-rev <rev>]` | Display a commit or a diff.
 | `vn new [<rev>...]`, `vn describe [-message <message>]`, `vn commit -message <message>` | Create and describe changes. `vn commit` does nothing when the working copy has no changes.
+| `vn revert <rev>` | Replace the working-copy tree with the tree of `<rev>` without creating a commit. Untracked files are never added.
 | `vn mv` | Move tracked files, recording renames.
 | `vn rm [-delete] <path>...`, `vn ex <pattern>...` | Untrack paths from the working copy (files stay on disk by default), or add ignore patterns to `.vnexclude`.
 | `vn clean [-f]` | Delete untracked files matched by ignore rules. Prompts on a terminal; `-f` is required without one.

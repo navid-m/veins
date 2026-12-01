@@ -45,6 +45,7 @@ fn dispatch(arguments: &[String]) -> Result<u8> {
         "amend" => history::amend(rest),
         "op" => history::op(rest),
         "undo" => history::undo(),
+        "revert" => commands::revert::run(rest),
         "co" | "checkout" => commands::checkout::run(rest),
         "bmk" | "b" => refs::bookmark(rest),
         "tag" => refs::tag(rest),
@@ -122,6 +123,7 @@ fn usage() {
     println!("  amend        rewrite a revision's message and its descendants");
     println!("  undo         restore the previous operation view");
     println!("  op           operation log commands");
+    println!("  revert       set the working copy to a revision without committing");
     println!("  fsck         verify repository integrity");
     println!("  repack       rewrite packs into one delta-compressed pack; alias: gc");
     println!("  self-test    run the format self-tests");

@@ -11,21 +11,27 @@ use crate::worktree::snapshot;
 pub fn run() -> Result<u8> {
     let root = layout::discover(Path::new("."))?;
     let mut store = Store::open(&root)?;
-    snapshot::run_with(&root, &mut store)?;
-    let view =
-        ops::current_view(&root, &mut store)?.ok_or_else(|| Error::new("no operation state"))?;
-    let Some(working_copy) = ops::working_copy_id(&view) else {
-        crate::cli::output::info_prefix();
-        println!("working copy clean");
-        return Ok(0);
-    };
-    let commit = graph::load_commit(&mut store, working_copy)?
-        .ok_or_else(|| Error::new("no operation state"))?;
-    let old_tree = match commit.parents.first() {
-        Some(parent) => graph::load_commit(&mut store, *parent)?.map(|parent| parent.root_tree),
+    let view = ops::current_view(&root, &mut store)?;
+    let working_copy = view.as_ref().and_then(ops::working_copy_id);
+    let old_tree = match working_copy {
+        Some(id) => {
+            let commit = graph::load_commit(&mut store, id)?
+                .ok_or_else(|| Error::new("no operation state"))?;
+            match commit.parents.first() {
+                Some(parent) => {
+                    graph::load_commit(&mut store, *parent)?.map(|parent| parent.root_tree)
+                }
+                None => None,
+            }
+        }
         None => None,
     };
-    let changes = graph::compare_trees(&mut store, old_tree, Some(commit.root_tree))?;
+    let scan = snapshot::scan_working_copy(&root, &mut store)?;
+    let old_entries = match old_tree {
+        Some(tree) => graph::flatten(&mut store, tree)?,
+        None => Vec::new(),
+    };
+    let changes = graph::compare_flat(&old_entries, &scan.entries);
     let empty = changes.is_empty();
     let mut conflicts = 0usize;
     for change in changes {

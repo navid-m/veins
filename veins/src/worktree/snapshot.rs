@@ -87,6 +87,7 @@ struct Plan {
     executable: bool,
     needs_read: bool,
     trusted: bool,
+    tracked: bool,
 }
 
 fn build_dir(
@@ -102,6 +103,8 @@ fn build_dir(
     new_cache: &mut Vec<CacheEntry>,
     now_ms: i64,
     state: &mut BuildState,
+    include_untracked: bool,
+    readonly: bool,
     depth: usize,
 ) -> Result<Option<Id>> {
     if depth > crate::object::MAX_TREE_DEPTH {
@@ -206,12 +209,17 @@ fn build_dir(
                 executable: false,
                 needs_read: false,
                 trusted: false,
+                tracked: true,
             });
             continue;
         }
         if ignored && old_index.is_none() {
             continue;
         }
+        if !include_untracked && old_index.is_none() {
+            continue;
+        }
+        let tracked = old_index.is_some();
         let mut plan = Plan {
             kind: if is_dir {
                 PlanKind::Directory
@@ -229,6 +237,7 @@ fn build_dir(
             executable: info.executable,
             needs_read: false,
             trusted: false,
+            tracked,
         };
         if is_dir {
             if let (Some(found), Some(tree)) = (old_index, old_tree.as_ref()) {
@@ -238,14 +247,16 @@ fn build_dir(
                 }
             }
         } else if info.kind == 3 {
-            if old_index.is_none() {
+            if !tracked {
                 state.added_files += 1;
             }
         } else if info.kind == 1 {
-            if old_index.is_none() {
+            if !tracked {
                 state.added_files += 1;
             }
-            if cache_valid
+            if readonly && !tracked {
+                plan.target = Some(Id::default());
+            } else if cache_valid
                 && let Some(entry) = stat_cache::lookup(cache, &plan.rel)
                 && stat_cache::matches(entry, &plan.info, plan.executable, now_ms, cache.written_ms)
             {
@@ -326,6 +337,8 @@ fn build_dir(
                     new_cache,
                     now_ms,
                     state,
+                    include_untracked,
+                    readonly,
                     depth + 1,
                 )?;
                 if state.failed {
@@ -340,45 +353,56 @@ fn build_dir(
                 }
             }
             PlanKind::Symlink => {
-                let Some(target) = core::path_read_symlink(&plan.path) else {
-                    state.failed = true;
-                    return Ok(None);
-                };
-                let Some(build) = read_blob_from_bytes(txn, &target) else {
-                    state.failed = true;
-                    return Ok(None);
+                let placeholder = readonly && !plan.tracked;
+                let target = if placeholder {
+                    Id::default()
+                } else {
+                    let Some(target) = core::path_read_symlink(&plan.path) else {
+                        state.failed = true;
+                        return Ok(None);
+                    };
+                    let Some(build) = read_blob_from_bytes(txn, &target) else {
+                        state.failed = true;
+                        return Ok(None);
+                    };
+                    build
                 };
                 entries.push(TreeEntry {
                     name: plan.name,
                     kind: tree::KIND_SYMLINK,
-                    target: build,
+                    target,
                 });
-                new_cache.push(CacheEntry {
-                    path: plan.rel,
-                    size: plan.info.size,
-                    mtime_ns: plan.info.mtime_ns,
-                    inode: plan.info.inode,
-                    kind: plan.info.kind,
-                    executable: false,
-                    target: build,
-                    trusted: false,
-                });
+                if !placeholder {
+                    new_cache.push(CacheEntry {
+                        path: plan.rel,
+                        size: plan.info.size,
+                        mtime_ns: plan.info.mtime_ns,
+                        inode: plan.info.inode,
+                        kind: plan.info.kind,
+                        executable: false,
+                        target,
+                        trusted: false,
+                    });
+                }
             }
             PlanKind::File => {
                 let Some(target) = plan.target else {
                     state.failed = true;
                     return Ok(None);
                 };
-                new_cache.push(CacheEntry {
-                    path: plan.rel,
-                    size: plan.info.size,
-                    mtime_ns: plan.info.mtime_ns,
-                    inode: plan.info.inode,
-                    kind: plan.info.kind,
-                    executable: plan.executable,
-                    target,
-                    trusted: plan.trusted,
-                });
+                let placeholder = readonly && !plan.tracked;
+                if !placeholder {
+                    new_cache.push(CacheEntry {
+                        path: plan.rel,
+                        size: plan.info.size,
+                        mtime_ns: plan.info.mtime_ns,
+                        inode: plan.info.inode,
+                        kind: plan.info.kind,
+                        executable: plan.executable,
+                        target,
+                        trusted: plan.trusted,
+                    });
+                }
                 entries.push(TreeEntry {
                     name: plan.name,
                     kind: if plan.executable {
@@ -459,7 +483,11 @@ fn cache_children(cache: &Cache) -> HashMap<Vec<u8>, DirChildren> {
                 if position == slash || path[position] == b'/' {
                     if position > start {
                         let component = path[start..position].to_vec();
-                        children.entry(prefix.clone()).or_default().dirs.insert(component.clone());
+                        children
+                            .entry(prefix.clone())
+                            .or_default()
+                            .dirs
+                            .insert(component.clone());
                         if !prefix.is_empty() {
                             prefix.push(b'/');
                         }
@@ -591,7 +619,9 @@ fn fast_scan_dir(
                     && again.executable == info.executable
             });
         if build.root != cached.target || info.executable != cached.executable {
-            state.changed_files.insert(rel.clone(), (build.root, info.executable));
+            state
+                .changed_files
+                .insert(rel.clone(), (build.root, info.executable));
             changed = true;
         }
         let updated = CacheEntry {
@@ -663,26 +693,29 @@ fn fast_build_dir(
             };
         }
     }
-    Ok(Some(txn.add_object(TYPE_TREE, tree::encode(&tree.entries)?)))
+    Ok(Some(
+        txn.add_object(TYPE_TREE, tree::encode(&tree.entries)?),
+    ))
 }
 
-pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
-    let mut txn = Txn::begin(root, store)?;
-    let working_copy = ops::working_copy_id(txn.view());
-    let old_commit = match working_copy {
-        Some(id) => Some(
-            graph::load_commit(store, id)?
-                .ok_or_else(|| Error::new("missing working-copy commit"))?,
-        ),
-        None => None,
-    };
-    let old_tree = old_commit.as_ref().map(|commit| commit.root_tree);
-    let old_empty = match &old_commit {
-        Some(commit) if commit.parents.len() == 1 => graph::load_commit(store, commit.parents[0])?
-            .is_some_and(|parent| parent.root_tree == commit.root_tree),
-        _ => false,
-    };
+struct ScanOutcome {
+    new_tree: Id,
+    used_fast: bool,
+    fast_cache_dirty: bool,
+    cache_entries: Vec<CacheEntry>,
+    added_files: usize,
+    deleted_files: usize,
+    now_ms: i64,
+}
 
+fn scan_worktree(
+    root: &Path,
+    store: &mut Store,
+    txn: &mut Txn,
+    old_tree: Option<Id>,
+    include_untracked: bool,
+    readonly: bool,
+) -> Result<ScanOutcome> {
     let mut rules = core::ignore_empty();
     core::ignore_load_root(&mut rules, root);
     let mut cache = stat_cache::load(root);
@@ -702,19 +735,10 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
             ..FastState::default()
         };
         let expected = cache_children(&cache);
-        let changed = fast_scan_dir(
-            &mut txn,
-            root,
-            b"",
-            &cache,
-            &expected,
-            now_ms,
-            &mut fast,
-            0,
-        )?;
+        let changed = fast_scan_dir(txn, root, b"", &cache, &expected, now_ms, &mut fast, 0)?;
         if fast.ok {
             let root_id = if changed {
-                fast_build_dir(&mut txn, store, b"", old, &fast, 0)?
+                fast_build_dir(txn, store, b"", old, &fast, 0)?
             } else {
                 Some(old)
             };
@@ -734,11 +758,11 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
         added_files: 0,
         deleted_files: 0,
     };
-    let new_root = if let Some(root_id) = fast_root {
+    let new_tree = if let Some(root_id) = fast_root {
         root_id
     } else {
         let built = build_dir(
-            &mut txn,
+            txn,
             store,
             root,
             b"",
@@ -750,6 +774,8 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
             &mut new_cache,
             now_ms,
             &mut state,
+            include_untracked,
+            readonly,
             0,
         )?;
         match built {
@@ -758,15 +784,57 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
             None => return Err(Error::new("failed to build working-copy tree")),
         }
     };
+    let cache_entries = if used_fast { cache.entries } else { new_cache };
+    Ok(ScanOutcome {
+        new_tree,
+        used_fast,
+        fast_cache_dirty,
+        cache_entries,
+        added_files: state.added_files,
+        deleted_files: state.deleted_files,
+        now_ms,
+    })
+}
 
-    if old_tree == Some(new_root) {
-        if used_fast {
-            if fast_cache_dirty {
-                stat_cache::save(root, &mut cache.entries, now_ms)?;
-            }
-        } else {
-            stat_cache::save(root, &mut new_cache, now_ms)?;
+fn save_scan_cache(root: &Path, scan: &mut ScanOutcome) -> Result<()> {
+    if scan.used_fast {
+        if scan.fast_cache_dirty {
+            stat_cache::save(root, &mut scan.cache_entries, scan.now_ms)?;
         }
+    } else {
+        stat_cache::save(root, &mut scan.cache_entries, scan.now_ms)?;
+    }
+    Ok(())
+}
+
+pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
+    run_with_mode(root, store, true)
+}
+
+pub fn run_tracked_with(root: &Path, store: &mut Store) -> Result<bool> {
+    run_with_mode(root, store, false)
+}
+
+fn run_with_mode(root: &Path, store: &mut Store, include_untracked: bool) -> Result<bool> {
+    let mut txn = Txn::begin(root, store)?;
+    let working_copy = ops::working_copy_id(txn.view());
+    let old_commit = match working_copy {
+        Some(id) => Some(
+            graph::load_commit(store, id)?
+                .ok_or_else(|| Error::new("missing working-copy commit"))?,
+        ),
+        None => None,
+    };
+    let old_tree = old_commit.as_ref().map(|commit| commit.root_tree);
+    let old_empty = match &old_commit {
+        Some(commit) if commit.parents.len() == 1 => graph::load_commit(store, commit.parents[0])?
+            .is_some_and(|parent| parent.root_tree == commit.root_tree),
+        _ => false,
+    };
+
+    let mut scan = scan_worktree(root, store, &mut txn, old_tree, include_untracked, false)?;
+    if old_tree == Some(scan.new_tree) {
+        save_scan_cache(root, &mut scan)?;
         return Ok(false);
     }
 
@@ -796,12 +864,12 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
         .as_ref()
         .map(|commit| commit.renames.clone())
         .unwrap_or_default();
-    if !used_fast
-        && state.added_files > 0
-        && state.deleted_files > 0
+    if !scan.used_fast
+        && scan.added_files > 0
+        && scan.deleted_files > 0
         && let Some(old) = old_tree
     {
-        let mut detected = detect_renames(store, txn.writer(), old, new_root)?;
+        let mut detected = detect_renames(store, txn.writer(), old, scan.new_tree)?;
         renames.append(&mut detected);
     }
     renames.sort_by(|left, right| {
@@ -813,7 +881,7 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
     let new_commit = Commit {
         version: 1,
         parents,
-        root_tree: new_root,
+        root_tree: scan.new_tree,
         change_id,
         author,
         committer,
@@ -839,14 +907,41 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
     txn.finish("snapshot")?;
     store.refresh()?;
     mark_native(root, commit_id)?;
-    if used_fast {
-        if fast_cache_dirty {
-            stat_cache::save(root, &mut cache.entries, now_ms)?;
-        }
-    } else {
-        stat_cache::save(root, &mut new_cache, now_ms)?;
-    }
+    save_scan_cache(root, &mut scan)?;
     Ok(true)
+}
+
+pub struct WorkTreeScan {
+    pub entries: Vec<FlatEntry>,
+    pub renames: Vec<Rename>,
+}
+
+/// Builds the working-copy tree in memory without writing objects or operations.
+pub fn scan_working_copy(root: &Path, store: &mut Store) -> Result<WorkTreeScan> {
+    let mut txn = Txn::begin(root, store)?;
+    let old_commit = match ops::working_copy_id(txn.view()) {
+        Some(working_copy) => Some(
+            graph::load_commit(store, working_copy)?
+                .ok_or_else(|| Error::new("missing working-copy commit"))?,
+        ),
+        None => None,
+    };
+    let old_tree = old_commit.as_ref().map(|commit| commit.root_tree);
+    let scan = scan_worktree(root, store, &mut txn, old_tree, true, true)?;
+    let mut entries = Vec::new();
+    flatten_any(
+        store,
+        Some(txn.writer()),
+        scan.new_tree,
+        &mut Vec::new(),
+        &mut entries,
+        0,
+    )?;
+    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    Ok(WorkTreeScan {
+        entries,
+        renames: old_commit.map(|commit| commit.renames).unwrap_or_default(),
+    })
 }
 
 fn flatten_any(

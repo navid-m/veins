@@ -262,21 +262,13 @@ pub fn short_change_ids(ids: &[String]) -> Vec<String> {
     let mut counts: Vec<HashMap<String, usize>> = (0..=max_len).map(|_| HashMap::new()).collect();
     for id in &unique {
         for length in 4..=id.len() {
-            *counts[length]
-                .entry(id[..length].to_string())
-                .or_insert(0) += 1;
+            *counts[length].entry(id[..length].to_string()).or_insert(0) += 1;
         }
     }
     ids.iter()
         .map(|id| {
             let mut length = 4.min(id.len());
-            while length < id.len()
-                && counts[length]
-                    .get(&id[..length])
-                    .copied()
-                    .unwrap_or(0)
-                    > 1
-            {
+            while length < id.len() && counts[length].get(&id[..length]).copied().unwrap_or(0) > 1 {
                 length += 1;
             }
             id[..length].to_string()
@@ -697,6 +689,61 @@ pub fn compare_trees(
     compare_tree_ids(store, old_tree, new_tree, &mut Vec::new(), &mut changes, 0)?;
     changes.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(changes)
+}
+
+pub fn compare_flat(old: &[FlatEntry], new: &[FlatEntry]) -> Vec<TreeChange> {
+    let mut changes = Vec::new();
+    let mut old_index = 0;
+    let mut new_index = 0;
+    while old_index < old.len() || new_index < new.len() {
+        let ordering = if old_index >= old.len() {
+            std::cmp::Ordering::Greater
+        } else if new_index >= new.len() {
+            std::cmp::Ordering::Less
+        } else {
+            old[old_index].path.cmp(&new[new_index].path)
+        };
+        match ordering {
+            std::cmp::Ordering::Less => {
+                let entry = &old[old_index];
+                changes.push(TreeChange {
+                    path: entry.path.clone(),
+                    old_kind: entry.kind,
+                    new_kind: KIND_MISSING,
+                    old_id: Some(entry.target),
+                    new_id: None,
+                });
+                old_index += 1;
+            }
+            std::cmp::Ordering::Greater => {
+                let entry = &new[new_index];
+                changes.push(TreeChange {
+                    path: entry.path.clone(),
+                    old_kind: KIND_MISSING,
+                    new_kind: entry.kind,
+                    old_id: None,
+                    new_id: Some(entry.target),
+                });
+                new_index += 1;
+            }
+            std::cmp::Ordering::Equal => {
+                let old_entry = &old[old_index];
+                let new_entry = &new[new_index];
+                if old_entry.kind != new_entry.kind || old_entry.target != new_entry.target {
+                    changes.push(TreeChange {
+                        path: old_entry.path.clone(),
+                        old_kind: old_entry.kind,
+                        new_kind: new_entry.kind,
+                        old_id: Some(old_entry.target),
+                        new_id: Some(new_entry.target),
+                    });
+                }
+                old_index += 1;
+                new_index += 1;
+            }
+        }
+    }
+    changes
 }
 
 pub fn flatten(store: &mut Store, tree_id: Id) -> Result<Vec<FlatEntry>> {
