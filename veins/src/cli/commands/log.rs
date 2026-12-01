@@ -75,10 +75,11 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     records.sort_by(|left, right| right.seconds.cmp(&left.seconds));
 
     let change_ids: Vec<String> = records.iter().map(|record| record.change.clone()).collect();
+    let short_ids = graph::short_change_ids(&change_ids);
     let mut change_width = 6;
     let mut author_width = 6;
     for (index, record) in records.iter().enumerate() {
-        change_width = change_width.max(graph::short_change_id(&change_ids, index).len());
+        change_width = change_width.max(short_ids[index].len());
         author_width = author_width.max(record.author.len());
     }
 
@@ -100,7 +101,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
         } else {
             " "
         };
-        let change = graph::short_change_id(&change_ids, index);
+        let change = &short_ids[index];
         let date = time::format_utc(record.seconds);
         let message = first_line(&record.message);
         print!(

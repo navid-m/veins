@@ -255,6 +255,35 @@ pub fn base32_encode(value: [u8; 16]) -> String {
     output
 }
 
+pub fn short_change_ids(ids: &[String]) -> Vec<String> {
+    use std::collections::{HashMap, HashSet};
+    let unique: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    let max_len = unique.iter().map(|id| id.len()).max().unwrap_or(0);
+    let mut counts: Vec<HashMap<String, usize>> = (0..=max_len).map(|_| HashMap::new()).collect();
+    for id in &unique {
+        for length in 4..=id.len() {
+            *counts[length]
+                .entry(id[..length].to_string())
+                .or_insert(0) += 1;
+        }
+    }
+    ids.iter()
+        .map(|id| {
+            let mut length = 4.min(id.len());
+            while length < id.len()
+                && counts[length]
+                    .get(&id[..length])
+                    .copied()
+                    .unwrap_or(0)
+                    > 1
+            {
+                length += 1;
+            }
+            id[..length].to_string()
+        })
+        .collect()
+}
+
 pub fn short_change_id(ids: &[String], index: usize) -> String {
     let target = &ids[index];
     let mut length = 4.min(target.len());
@@ -279,7 +308,7 @@ fn append_blob(store: &Store, id: Id, output: &mut Vec<u8>, depth: usize) -> Res
         output.extend_from_slice(&data);
         return Ok(true);
     }
-    let Some(body) = store.body_loaded(id, TYPE_BLOB)? else {
+    let Some(body) = store.body_raw_loaded(id, TYPE_BLOB)? else {
         return Ok(false);
     };
     let blob = blob::decode(&body)?;
@@ -320,7 +349,7 @@ fn append_blob_mut(store: &mut Store, id: Id, output: &mut Vec<u8>, depth: usize
         output.extend_from_slice(&data);
         return Ok(true);
     }
-    let Some(body) = store.body(id, TYPE_BLOB)? else {
+    let Some(body) = store.body_unchecked(id, TYPE_BLOB)? else {
         return Ok(false);
     };
     let blob = blob::decode(&body)?;
@@ -334,7 +363,7 @@ fn append_blob_mut(store: &mut Store, id: Id, output: &mut Vec<u8>, depth: usize
                 output.reserve(total);
             }
             for entry in blob.entries {
-                let Some(chunk) = store.body(entry.id, TYPE_CHUNK)? else {
+                let Some(chunk) = store.body_unchecked(entry.id, TYPE_CHUNK)? else {
                     return Ok(false);
                 };
                 output.extend_from_slice(&chunk);

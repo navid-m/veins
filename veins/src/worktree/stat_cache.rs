@@ -84,14 +84,18 @@ pub fn load(root: &Path) -> Cache {
             trusted,
         });
     }
-    cache
-        .entries
-        .sort_by(|left, right| left.path.cmp(&right.path));
+    if !cache.entries.windows(2).all(|pair| pair[0].path <= pair[1].path) {
+        cache
+            .entries
+            .sort_by(|left, right| left.path.cmp(&right.path));
+    }
     cache
 }
 
 pub fn save(root: &Path, entries: &mut [CacheEntry], written_ms: i64) -> Result<()> {
-    entries.sort_by(|left, right| left.path.cmp(&right.path));
+    if !entries.windows(2).all(|pair| pair[0].path <= pair[1].path) {
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+    }
     let mut writer = Writer::with_capacity(4096);
     writer.raw(b"VST1");
     writer.u8(50);
@@ -114,12 +118,15 @@ pub fn save(root: &Path, entries: &mut [CacheEntry], written_ms: i64) -> Result<
     Ok(())
 }
 
-pub fn lookup<'a>(cache: &'a Cache, path: &[u8]) -> Option<&'a CacheEntry> {
+pub fn lookup_index(cache: &Cache, path: &[u8]) -> Option<usize> {
     cache
         .entries
         .binary_search_by(|entry| entry.path.as_slice().cmp(path))
         .ok()
-        .map(|index| &cache.entries[index])
+}
+
+pub fn lookup<'a>(cache: &'a Cache, path: &[u8]) -> Option<&'a CacheEntry> {
+    lookup_index(cache, path).map(|index| &cache.entries[index])
 }
 
 pub fn matches(

@@ -187,17 +187,17 @@ pub fn log(arguments: &[String]) -> Result<u8> {
     }
 
     let mut change_ids: Vec<String> = records.iter().map(|record| record.change.clone()).collect();
+    let short_ids = graph::short_change_ids(&change_ids);
     let mut change_width = 6;
     let mut author_width = 6;
     let mut change_counts: HashMap<String, usize> = HashMap::new();
     for (position, record) in records.iter().enumerate() {
-        let short = graph::short_change_id(&change_ids, position);
-        change_width = change_width.max(short.len());
+        change_width = change_width.max(short_ids[position].len());
         author_width = author_width.max(record.author.len());
         *change_counts.entry(record.change.clone()).or_insert(0) += 1;
     }
     for position in 0..change_ids.len() {
-        change_ids[position] = graph::short_change_id(&change_ids, position);
+        change_ids[position] = short_ids[position].clone();
     }
 
     let color = output::enabled();

@@ -117,9 +117,15 @@ pub fn write_atomic(final_path: &Path, data: &[u8]) -> Result<()> {
         let mut file = File::create(&temporary)?;
         file.write_all(data)?;
     }
-    sync_file(&temporary)?;
+    let durable = std::env::var_os("VN_FSYNC")
+        .is_some_and(|value| !value.is_empty() && value.to_string_lossy() != "0");
+    if durable {
+        sync_file(&temporary)?;
+    }
     fs::rename(&temporary, final_path)?;
-    sync_directory(parent);
+    if durable {
+        sync_directory(parent);
+    }
     Ok(())
 }
 

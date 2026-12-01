@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
+use std::fs;
 use std::hash::{BuildHasherDefault, Hasher};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -797,6 +799,85 @@ pub fn encode(objects: &[RawObject], level: i32) -> PackOutput {
     }
 }
 
+thread_local! {
+    static COMPACTING: Cell<bool> = const { Cell::new(false) };
+}
+
+fn maybe_compact(root: &Path) {
+    if COMPACTING.with(Cell::get) {
+        return;
+    }
+    let packs_dir = crate::store::layout::packs_dir(root);
+    let mut pack_paths = Vec::new();
+    let mut total = 0u64;
+    for name in core::list_directory(&packs_dir) {
+        if !name.ends_with(b".vpack") {
+            continue;
+        }
+        let path = packs_dir.join(core::path_from_bytes(&name));
+        let Ok(metadata) = fs::metadata(&path) else {
+            return;
+        };
+        total = total.saturating_add(metadata.len());
+        if total > 64 * 1024 * 1024 {
+            return;
+        }
+        pack_paths.push(path);
+    }
+    if pack_paths.len() != 65 {
+        return;
+    }
+    let mut objects = Vec::new();
+    let mut seen = IdSet::default();
+    for path in pack_paths {
+        let Some(data) = core::read_file_opt(&path, MAX_STORE_PACK_BYTES) else {
+            return;
+        };
+        let Ok(pack) = decode(data) else {
+            return;
+        };
+        for (index, record) in pack.records.iter().enumerate() {
+            if !seen.insert(record.id) {
+                continue;
+            }
+            let Ok(body) = pack.get(index) else {
+                return;
+            };
+            objects.push(RawObject::known(record.kind, record.id, body));
+        }
+    }
+    if objects.is_empty() {
+        return;
+    }
+    let output = encode(&objects, 2);
+    if output.count == 0 {
+        return;
+    }
+    COMPACTING.with(|flag| flag.set(true));
+    let status = write_output(root, &output, 0);
+    COMPACTING.with(|flag| flag.set(false));
+    if status != 0 {
+        return;
+    }
+    for name in core::list_directory(&packs_dir) {
+        let text = String::from_utf8_lossy(&name);
+        let is_pack = text.ends_with(".vpack");
+        let is_index = text.ends_with(".vidx");
+        if !is_pack && !is_index {
+            continue;
+        }
+        let stem = if is_pack {
+            &text[..text.len() - 6]
+        } else {
+            &text[..text.len() - 5]
+        };
+        if stem == output.name {
+            continue;
+        }
+        let _ = core::remove_file(&packs_dir.join(core::path_from_bytes(&name)));
+    }
+}
+
 pub fn write_output(root: &Path, output: &PackOutput, limit: u64) -> i32 {
     if output.count == 0 {
         return 0;
@@ -818,6 +899,7 @@ pub fn write_output(root: &Path, output: &PackOutput, limit: u64) -> i32 {
         let _ = core::remove_file(&pack_final);
         return 1;
     }
+    maybe_compact(root);
     0
 }
 

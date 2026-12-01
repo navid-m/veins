@@ -11,16 +11,19 @@ struct DiffOp {
 }
 
 pub fn split_lines(data: &[u8]) -> Vec<&[u8]> {
-    let mut output = Vec::new();
-    let mut start = 0;
-    for (index, byte) in data.iter().enumerate() {
-        if *byte == b'\n' {
-            output.push(&data[start..index]);
-            start = index + 1;
+    let mut output = Vec::with_capacity(data.len() / 32 + 1);
+    let mut remaining = data;
+    while !remaining.is_empty() {
+        match crate::platform::find_byte(b'\n', remaining) {
+            Some(index) => {
+                output.push(&remaining[..index]);
+                remaining = &remaining[index + 1..];
+            }
+            None => {
+                output.push(remaining);
+                break;
+            }
         }
-    }
-    if start < data.len() {
-        output.push(&data[start..]);
     }
     output
 }

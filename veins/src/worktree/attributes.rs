@@ -184,6 +184,10 @@ impl AttributeRules {
         }
         self.mtime_ns > cache_written_ms * 1_000_000
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.rules.is_empty()
+    }
 }
 
 pub fn normalize_eol(data: &[u8], eol: AttributeEol) -> Vec<u8> {

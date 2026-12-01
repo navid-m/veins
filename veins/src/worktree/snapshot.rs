@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
@@ -9,7 +10,10 @@ use crate::object::blob;
 use crate::object::commit::{self, Commit, Rename};
 use crate::object::id::Id;
 use crate::object::path;
-use crate::object::tree::{self, FlatEntry, KIND_CONFLICT, KIND_SUBTREE, TreeEntry};
+use crate::object::tree::{
+    self, FlatEntry, KIND_CONFLICT, KIND_EXECUTABLE, KIND_FILE, KIND_SUBTREE, KIND_SYMLINK,
+    TreeEntry,
+};
 use crate::object::{TYPE_COMMIT, TYPE_TREE};
 use crate::store::Txn;
 use crate::store::graph;
@@ -61,6 +65,8 @@ fn join_rel(base: &[u8], name: &[u8]) -> Vec<u8> {
 
 struct BuildState {
     failed: bool,
+    added_files: usize,
+    deleted_files: usize,
 }
 
 enum PlanKind {
@@ -231,7 +237,14 @@ fn build_dir(
                     plan.child_old = Some(entry.target);
                 }
             }
+        } else if info.kind == 3 {
+            if old_index.is_none() {
+                state.added_files += 1;
+            }
         } else if info.kind == 1 {
+            if old_index.is_none() {
+                state.added_files += 1;
+            }
             if cache_valid
                 && let Some(entry) = stat_cache::lookup(cache, &plan.rel)
                 && stat_cache::matches(entry, &plan.info, plan.executable, now_ms, cache.written_ms)
@@ -242,6 +255,16 @@ fn build_dir(
             plan.needs_read = plan.target.is_none();
         }
         plans.push(plan);
+    }
+
+    if let Some(tree) = &old_tree {
+        for entry in &tree.entries {
+            if matches!(entry.kind, KIND_FILE | KIND_EXECUTABLE | KIND_SYMLINK)
+                && !plans.iter().any(|plan| plan.name == entry.name)
+            {
+                state.deleted_files += 1;
+            }
+        }
     }
 
     let jobs: Vec<usize> = plans
@@ -404,6 +427,245 @@ fn read_blob_from_bytes(txn: &mut Txn, data: &[u8]) -> Option<Id> {
     Some(build.root)
 }
 
+#[derive(Default)]
+struct FastState {
+    ok: bool,
+    changed_files: HashMap<Vec<u8>, (Id, bool)>,
+    changed_dirs: HashSet<Vec<u8>>,
+    updates: Vec<(usize, CacheEntry)>,
+    cache_dirty: bool,
+}
+
+#[derive(Default)]
+struct DirChildren {
+    files: HashSet<Vec<u8>>,
+    dirs: HashSet<Vec<u8>>,
+}
+
+fn cache_children(cache: &Cache) -> HashMap<Vec<u8>, DirChildren> {
+    let mut children: HashMap<Vec<u8>, DirChildren> = HashMap::new();
+    for entry in &cache.entries {
+        let path = &entry.path;
+        if let Some(slash) = path.iter().rposition(|byte| *byte == b'/') {
+            let parent = path[..slash].to_vec();
+            children
+                .entry(parent)
+                .or_default()
+                .files
+                .insert(path[slash + 1..].to_vec());
+            let mut prefix = Vec::new();
+            let mut start = 0;
+            for position in 0..=slash {
+                if position == slash || path[position] == b'/' {
+                    if position > start {
+                        let component = path[start..position].to_vec();
+                        children.entry(prefix.clone()).or_default().dirs.insert(component.clone());
+                        if !prefix.is_empty() {
+                            prefix.push(b'/');
+                        }
+                        prefix.extend_from_slice(&component);
+                    }
+                    start = position + 1;
+                }
+            }
+        } else {
+            children
+                .entry(Vec::new())
+                .or_default()
+                .files
+                .insert(path.clone());
+        }
+    }
+    children
+}
+
+fn fast_scan_dir(
+    txn: &mut Txn,
+    root: &Path,
+    base: &[u8],
+    cache: &Cache,
+    expected: &HashMap<Vec<u8>, DirChildren>,
+    now_ms: i64,
+    state: &mut FastState,
+    depth: usize,
+) -> Result<bool> {
+    if depth > crate::object::MAX_TREE_DEPTH {
+        state.ok = false;
+        return Ok(false);
+    }
+    let directory = if base.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(core::path_from_bytes(base))
+    };
+    if !directory.is_dir() {
+        state.ok = false;
+        return Ok(false);
+    }
+    let mut names = core::list_directory(&directory);
+    names.sort();
+    let infos: Vec<(Option<crate::core::StatInfo>, PathBuf)> = if names.len() >= 64 {
+        names
+            .par_iter()
+            .map(|name| {
+                let path = directory.join(core::path_from_bytes(name));
+                (core::stat_path(&path), path)
+            })
+            .collect()
+    } else {
+        names
+            .iter()
+            .map(|name| {
+                let path = directory.join(core::path_from_bytes(name));
+                (core::stat_path(&path), path)
+            })
+            .collect()
+    };
+    let mut visible_files = HashSet::new();
+    let mut visible_dirs = HashSet::new();
+    for (name, (info, _)) in names.iter().zip(&infos) {
+        if name == b".veins" || name == b".git" {
+            continue;
+        }
+        let Some(info) = info else {
+            state.ok = false;
+            return Ok(false);
+        };
+        if info.kind == 2 {
+            visible_dirs.insert(name.clone());
+        } else if info.kind == 1 {
+            visible_files.insert(name.clone());
+        } else {
+            state.ok = false;
+            return Ok(false);
+        }
+    }
+    let empty = DirChildren::default();
+    let children = expected.get(base).unwrap_or(&empty);
+    if visible_files != children.files || visible_dirs != children.dirs {
+        state.ok = false;
+        return Ok(false);
+    }
+
+    let mut changed = false;
+    for (name, (info, path)) in names.iter().zip(infos) {
+        if name == b".veins" || name == b".git" {
+            continue;
+        }
+        let Some(info) = info else {
+            state.ok = false;
+            return Ok(false);
+        };
+        let rel = join_rel(base, name);
+        if info.kind == 2 {
+            if fast_scan_dir(txn, root, &rel, cache, expected, now_ms, state, depth + 1)? {
+                changed = true;
+            }
+            if !state.ok {
+                return Ok(false);
+            }
+            continue;
+        }
+        let Some(index) = stat_cache::lookup_index(cache, &rel) else {
+            state.ok = false;
+            return Ok(false);
+        };
+        let cached = &cache.entries[index];
+        if stat_cache::matches(cached, &info, info.executable, now_ms, cache.written_ms) {
+            continue;
+        }
+        let Some(data) = core::read_file_opt(&path, 0) else {
+            state.ok = false;
+            return Ok(false);
+        };
+        let build = blob::build(&data);
+        for object in build.objects {
+            txn.add_known(object.kind, object.id, object.body);
+        }
+        let trusted = info.mtime_ns % 1_000_000 != 0
+            && core::stat_path(&path).is_some_and(|again| {
+                again.size == info.size
+                    && again.mtime_ns == info.mtime_ns
+                    && again.inode == info.inode
+                    && again.kind == info.kind
+                    && again.executable == info.executable
+            });
+        if build.root != cached.target || info.executable != cached.executable {
+            state.changed_files.insert(rel.clone(), (build.root, info.executable));
+            changed = true;
+        }
+        let updated = CacheEntry {
+            path: rel,
+            size: info.size,
+            mtime_ns: info.mtime_ns,
+            inode: info.inode,
+            kind: info.kind,
+            executable: info.executable,
+            target: build.root,
+            trusted,
+        };
+        if updated.size != cached.size
+            || updated.mtime_ns != cached.mtime_ns
+            || updated.inode != cached.inode
+            || updated.kind != cached.kind
+            || updated.executable != cached.executable
+            || updated.target != cached.target
+            || updated.trusted != cached.trusted
+        {
+            state.updates.push((index, updated));
+            state.cache_dirty = true;
+        }
+    }
+    if changed {
+        state.changed_dirs.insert(base.to_vec());
+    }
+    Ok(changed)
+}
+
+fn fast_build_dir(
+    txn: &mut Txn,
+    store: &mut Store,
+    base: &[u8],
+    old_tree: Id,
+    state: &FastState,
+    depth: usize,
+) -> Result<Option<Id>> {
+    if depth > crate::object::MAX_TREE_DEPTH {
+        return Ok(None);
+    }
+    if !state.changed_dirs.contains(base) {
+        return Ok(Some(old_tree));
+    }
+    let Some(body) = store.body(old_tree, TYPE_TREE)? else {
+        return Ok(None);
+    };
+    let mut tree = tree::decode(&body)?;
+    let mut rel = Vec::new();
+    for entry in &mut tree.entries {
+        rel.clear();
+        rel.extend_from_slice(base);
+        if !rel.is_empty() {
+            rel.push(b'/');
+        }
+        rel.extend_from_slice(&entry.name);
+        if entry.kind == KIND_SUBTREE {
+            let Some(child) = fast_build_dir(txn, store, &rel, entry.target, state, depth + 1)?
+            else {
+                return Ok(None);
+            };
+            entry.target = child;
+        } else if let Some((target, executable)) = state.changed_files.get(&rel) {
+            entry.target = *target;
+            entry.kind = if *executable {
+                KIND_EXECUTABLE
+            } else {
+                KIND_FILE
+            };
+        }
+    }
+    Ok(Some(txn.add_object(TYPE_TREE, tree::encode(&tree.entries)?)))
+}
+
 pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
     let mut txn = Txn::begin(root, store)?;
     let working_copy = ops::working_copy_id(txn.view());
@@ -423,35 +685,88 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
 
     let mut rules = core::ignore_empty();
     core::ignore_load_root(&mut rules, root);
-    let cache = stat_cache::load(root);
+    let mut cache = stat_cache::load(root);
     let attributes = AttributeRules::load(root);
     let cache_valid = !attributes.changed_since(cache.written_ms);
     let now_ms = time::now_millis();
+    let mut used_fast = false;
+    let mut fast_cache_dirty = false;
+    let mut fast_root = None;
+    if let Some(old) = old_tree
+        && cache_valid
+        && attributes.is_empty()
+        && rules.items.is_empty()
+    {
+        let mut fast = FastState {
+            ok: true,
+            ..FastState::default()
+        };
+        let expected = cache_children(&cache);
+        let changed = fast_scan_dir(
+            &mut txn,
+            root,
+            b"",
+            &cache,
+            &expected,
+            now_ms,
+            &mut fast,
+            0,
+        )?;
+        if fast.ok {
+            let root_id = if changed {
+                fast_build_dir(&mut txn, store, b"", old, &fast, 0)?
+            } else {
+                Some(old)
+            };
+            if let Some(root_id) = root_id {
+                for (index, entry) in fast.updates {
+                    cache.entries[index] = entry;
+                }
+                fast_cache_dirty = fast.cache_dirty;
+                used_fast = true;
+                fast_root = Some(root_id);
+            }
+        }
+    }
     let mut new_cache = Vec::new();
-    let mut state = BuildState { failed: false };
-    let built = build_dir(
-        &mut txn,
-        store,
-        root,
-        b"",
-        old_tree,
-        &rules,
-        &attributes,
-        cache_valid,
-        &cache,
-        &mut new_cache,
-        now_ms,
-        &mut state,
-        0,
-    )?;
-    let new_root = match built {
-        Some(id) => id,
-        None if !state.failed => txn.add_object(TYPE_TREE, tree::encode(&[])?),
-        None => return Err(Error::new("failed to build working-copy tree")),
+    let mut state = BuildState {
+        failed: false,
+        added_files: 0,
+        deleted_files: 0,
+    };
+    let new_root = if let Some(root_id) = fast_root {
+        root_id
+    } else {
+        let built = build_dir(
+            &mut txn,
+            store,
+            root,
+            b"",
+            old_tree,
+            &rules,
+            &attributes,
+            cache_valid,
+            &cache,
+            &mut new_cache,
+            now_ms,
+            &mut state,
+            0,
+        )?;
+        match built {
+            Some(id) => id,
+            None if !state.failed => txn.add_object(TYPE_TREE, tree::encode(&[])?),
+            None => return Err(Error::new("failed to build working-copy tree")),
+        }
     };
 
     if old_tree == Some(new_root) {
-        stat_cache::save(root, &mut new_cache, now_ms)?;
+        if used_fast {
+            if fast_cache_dirty {
+                stat_cache::save(root, &mut cache.entries, now_ms)?;
+            }
+        } else {
+            stat_cache::save(root, &mut new_cache, now_ms)?;
+        }
         return Ok(false);
     }
 
@@ -481,7 +796,11 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
         .as_ref()
         .map(|commit| commit.renames.clone())
         .unwrap_or_default();
-    if let Some(old) = old_tree {
+    if !used_fast
+        && state.added_files > 0
+        && state.deleted_files > 0
+        && let Some(old) = old_tree
+    {
         let mut detected = detect_renames(store, txn.writer(), old, new_root)?;
         renames.append(&mut detected);
     }
@@ -520,7 +839,13 @@ pub fn run_with(root: &Path, store: &mut Store) -> Result<bool> {
     txn.finish("snapshot")?;
     store.refresh()?;
     mark_native(root, commit_id)?;
-    stat_cache::save(root, &mut new_cache, now_ms)?;
+    if used_fast {
+        if fast_cache_dirty {
+            stat_cache::save(root, &mut cache.entries, now_ms)?;
+        }
+    } else {
+        stat_cache::save(root, &mut new_cache, now_ms)?;
+    }
     Ok(true)
 }
 

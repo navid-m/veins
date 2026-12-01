@@ -148,6 +148,11 @@ pub fn append_file(path: &Path, data: &[u8]) -> bool {
     file.write_all(data).is_ok() && file.flush().is_ok()
 }
 
+fn sync_requested() -> bool {
+    std::env::var_os("VN_FSYNC")
+        .is_some_and(|value| !value.is_empty() && value.to_string_lossy() != "0")
+}
+
 fn sync_file(path: &Path) -> bool {
     platform::sync_file(path).is_ok()
 }
@@ -172,7 +177,8 @@ pub fn write_atomic(tmp_path: &Path, final_path: &Path, data: &[u8]) -> bool {
     if !write_file(tmp_path, data) {
         return false;
     }
-    if !sync_file(tmp_path) {
+    let durable = sync_requested();
+    if durable && !sync_file(tmp_path) {
         let _ = fs::remove_file(tmp_path);
         return false;
     }
@@ -180,7 +186,7 @@ pub fn write_atomic(tmp_path: &Path, final_path: &Path, data: &[u8]) -> bool {
         let _ = fs::remove_file(tmp_path);
         return false;
     }
-    if let Some(parent) = final_path.parent() {
+    if durable && let Some(parent) = final_path.parent() {
         sync_directory(parent);
     }
     true
