@@ -67,6 +67,7 @@ fn describe(
     let new_id = txn.add_object(TYPE_COMMIT, encoded);
     ops::remove_head(txn.view_mut(), working_copy);
     ops::move_bookmarks(txn.view_mut(), working_copy, new_id);
+    ops::move_tags(txn.view_mut(), working_copy, new_id);
     ops::set_workspace(txn.view_mut(), new_id);
     ops::rebuild_heads(txn.view_mut());
     txn.finish("describe")?;

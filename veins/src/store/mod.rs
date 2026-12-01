@@ -1,4 +1,5 @@
 pub mod graph;
+pub mod guard;
 pub mod index;
 pub mod layout;
 pub mod ops;

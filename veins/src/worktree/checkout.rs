@@ -40,10 +40,11 @@ pub fn run(root: &Path, revision: &str) -> Result<()> {
     let detach_bookmark = !revision.is_empty() && revision != "@" && !bookmark_checkout;
 
     let working_copy = ops::working_copy_id(&view);
-    let old_root = match working_copy {
-        Some(id) => graph::load_commit(&mut store, id)?.map(|commit| commit.root_tree),
+    let working_commit = match working_copy {
+        Some(id) => graph::load_commit(&mut store, id)?,
         None => None,
     };
+    let old_root = working_commit.as_ref().map(|commit| commit.root_tree);
 
     if old_root != Some(target_commit.root_tree) {
         let progress = core::Progress::new("checking out files", 0);
@@ -57,18 +58,22 @@ pub fn run(root: &Path, revision: &str) -> Result<()> {
     }
 
     if working_copy != Some(target) {
-        let already_empty_child = match working_copy {
-            Some(id) => graph::load_commit(&mut store, id)?.is_some_and(|commit| {
-                commit.parents.len() == 1
-                    && commit.parents[0] == target
-                    && commit.root_tree == target_commit.root_tree
-                    && commit.message.is_empty()
-            }),
-            None => false,
-        };
+        let already_empty_child = working_commit.as_ref().is_some_and(|commit| {
+            commit.parents.len() == 1
+                && commit.parents[0] == target
+                && commit.root_tree == target_commit.root_tree
+                && commit.message.is_empty()
+        });
         if !already_empty_child {
             let mut txn = Txn::begin(root, &mut store)?;
-            if let Some(old_id) = working_copy {
+            if let (Some(old_id), Some(commit)) = (working_copy, working_commit.as_ref()) {
+                crate::store::guard::prepare_abandon(
+                    &mut store,
+                    txn.view_mut(),
+                    commit,
+                    old_id,
+                    "checking out another revision",
+                )?;
                 ops::remove_head(txn.view_mut(), old_id);
             }
             let child = create_working_copy_commit(&mut txn, &mut store, target)?;

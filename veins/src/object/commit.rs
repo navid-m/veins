@@ -37,6 +37,12 @@ pub struct Commit {
 }
 
 impl Commit {
+    pub fn message_is_blank(&self) -> bool {
+        self.message
+            .iter()
+            .all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r'))
+    }
+
     pub fn empty(change_id: [u8; 16], root_tree: Id, sig: Sig) -> Self {
         Self {
             version: 1,

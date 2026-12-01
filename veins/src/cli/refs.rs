@@ -168,13 +168,26 @@ fn bookmark_set(arguments: &[String]) -> Result<u8> {
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
     let mut txn = Txn::begin(&root, &mut store)?;
-    let target = graph::resolve_revision(&mut store, txn.view(), &revision)?.ok_or_else(|| {
-        Error::new(if revision.is_empty() {
-            "no working-copy commit"
-        } else {
-            "unknown revision"
-        })
-    })?;
+    let mut target =
+        graph::resolve_revision(&mut store, txn.view(), &revision)?.ok_or_else(|| {
+            Error::new(if revision.is_empty() {
+                "no working-copy commit"
+            } else {
+                "unknown revision"
+            })
+        })?;
+    if let Some(working_copy) = ops::working_copy_id(txn.view())
+        && target == working_copy
+    {
+        let commit = graph::load_commit(&mut store, working_copy)?
+            .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
+        target = crate::store::guard::reference_target(
+            &mut store,
+            &commit,
+            working_copy,
+            "pointing a bookmark at the working copy",
+        )?;
+    }
     let mut changed = true;
     if let Some(existing) = ops::find_bookmark(txn.view(), name.as_bytes()) {
         let bookmark = &mut txn.view_mut().bookmarks[existing];
@@ -400,13 +413,26 @@ fn tag_set(arguments: &[String]) -> Result<u8> {
     let mut store = Store::open(&root)?;
     snapshot::run_with(&root, &mut store)?;
     let mut txn = Txn::begin(&root, &mut store)?;
-    let target = graph::resolve_revision(&mut store, txn.view(), &revision)?.ok_or_else(|| {
-        Error::new(if revision.is_empty() {
-            "no working-copy commit"
-        } else {
-            "unknown revision"
-        })
-    })?;
+    let mut target =
+        graph::resolve_revision(&mut store, txn.view(), &revision)?.ok_or_else(|| {
+            Error::new(if revision.is_empty() {
+                "no working-copy commit"
+            } else {
+                "unknown revision"
+            })
+        })?;
+    if let Some(working_copy) = ops::working_copy_id(txn.view())
+        && target == working_copy
+    {
+        let commit = graph::load_commit(&mut store, working_copy)?
+            .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
+        target = crate::store::guard::tag_target(
+            &mut store,
+            &commit,
+            working_copy,
+            "tagging the working copy",
+        )?;
+    }
     let mut changed = true;
     if let Some(existing) = ops::find_tag(txn.view(), name.as_bytes()) {
         let tag = &mut txn.view_mut().tags[existing];

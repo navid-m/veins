@@ -56,6 +56,7 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     let new_id = txn.add_object(TYPE_COMMIT, commit::encode(&updated));
     ops::remove_head(txn.view_mut(), working_copy);
     ops::move_bookmarks(txn.view_mut(), working_copy, new_id);
+    ops::move_tags(txn.view_mut(), working_copy, new_id);
     if let Some(current) = core::current_bookmark_name(&root)
         && ops::find_bookmark(txn.view(), current.as_bytes()).is_some()
     {

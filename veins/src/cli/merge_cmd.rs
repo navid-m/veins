@@ -36,33 +36,65 @@ fn mark_native(root: &Path, id: Id) {
 
 fn merge(arguments: &[String]) -> Result<u8> {
     let mut revisions = Vec::new();
+    let mut message_parts = Vec::new();
     let mut end_flags = false;
-    for argument in arguments {
+    let mut index = 0;
+    while index < arguments.len() {
+        let argument = &arguments[index];
         if !end_flags && argument == "--" {
             end_flags = true;
+        } else if !end_flags && (argument == "-m" || argument == "-message") {
+            index += 1;
+            if index >= arguments.len() {
+                return Err(Error::new(format!("{argument} requires a message")));
+            }
+            message_parts.push(arguments[index].clone());
         } else if !end_flags && core::is_flag(argument) {
             return Err(Error::new(format!("unknown flag: {argument}")));
         } else {
             revisions.push(argument.clone());
         }
+        index += 1;
     }
     if revisions.is_empty() {
         return Err(Error::new("merge requires at least one revision"));
     }
+    if output::message_is_blank(&message_parts) {
+        return Err(Error::new("merge requires a non-empty message (-message)"));
+    }
+    let message = output::join_args(&message_parts);
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     snapshot::run(&root)?;
     let mut store = Store::open(&root)?;
     let mut txn = Txn::begin(&root, &mut store)?;
     let working_copy = ops::working_copy_id(txn.view())
         .ok_or_else(|| Error::new("no working-copy commit to merge into"))?;
-    let mut parents = vec![working_copy];
+    let working_commit = graph::load_commit(&mut store, working_copy)?
+        .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
+    let first_parent = crate::store::guard::parent_for_new_change(
+        &mut store,
+        txn.view(),
+        &working_commit,
+        working_copy,
+        "merging",
+    )?;
+    let collapsed = first_parent != working_copy;
+    let mut parents = vec![first_parent];
     for revision in &revisions {
         let resolved = graph::resolve_revision(&mut store, txn.view(), revision)?
             .ok_or_else(|| Error::new("unknown revision"))?;
         if resolved == working_copy {
+            if collapsed {
+                continue;
+            }
             return Err(Error::new("cannot merge a commit with itself"));
         }
-        parents.push(resolved);
+        if !parents.contains(&resolved) {
+            parents.push(resolved);
+        }
+    }
+    if parents.len() < 2 {
+        return Err(Error::new("merge requires at least one distinct revision"));
     }
     let old_root = engine::tree_of_commit(&mut store, working_copy)?;
     let adjacent = engine::adjacent(&root);
@@ -76,7 +108,7 @@ fn merge(arguments: &[String]) -> Result<u8> {
         outcome.tree,
         identity::random_change_id(),
         author,
-        "",
+        &message,
         crate::object::commit::RENAMES_RECORDED,
         &[],
     )?;
@@ -603,6 +635,7 @@ fn resolve(arguments: &[String]) -> Result<u8> {
     let new_id = txn.add_object(TYPE_COMMIT, crate::object::commit::encode(&commit));
     ops::remove_head(txn.view_mut(), working_copy);
     ops::move_bookmarks(txn.view_mut(), working_copy, new_id);
+    ops::move_tags(txn.view_mut(), working_copy, new_id);
     ops::set_workspace(txn.view_mut(), new_id);
     ops::rebuild_heads(txn.view_mut());
     txn.finish("resolve")?;

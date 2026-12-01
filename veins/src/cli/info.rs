@@ -137,6 +137,9 @@ options:
             r#"usage: vn new [<rev>...]
 
 start a new empty change on top of the working copy or a revision
+
+an undescribed working-copy change with changes must be described first;
+an empty undescribed working copy is replaced instead of entering history
 "#
         }
         "desc" | "describe" => {
@@ -351,10 +354,15 @@ working-copy change, so run 'vn go -message <message>' to record it.
 "#
         }
         "merge" => {
-            r#"usage: vn merge <rev>...
+            r#"usage: vn merge -message <message> <rev>...
 
 create a merge commit from the working-copy commit and the revisions
 the merge never fails; conflicts are stored as conflict values
+
+options:
+  -m, -message <message>    merge commit message (required)
+
+an empty undescribed working copy is collapsed into its parent
 "#
         }
         "rebase" => {

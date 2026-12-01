@@ -10,6 +10,7 @@ use crate::object::tree::{self, KIND_CONFLICT, KIND_MISSING, KIND_SUBTREE};
 use crate::object::{TYPE_COMMIT, TYPE_TREE};
 use crate::store::Txn;
 use crate::store::graph::{self, LogNode};
+use crate::store::guard;
 use crate::store::layout;
 use crate::store::ops;
 use crate::store::reader::Store;
@@ -804,18 +805,56 @@ pub fn new_change(arguments: &[String]) -> Result<u8> {
     let mut store = Store::open(&root)?;
     let mut txn = Txn::begin(&root, &mut store)?;
     let working_copy = ops::working_copy_id(txn.view());
+    let working_commit = match working_copy {
+        Some(id) => Some(
+            graph::load_commit(&mut store, id)?
+                .ok_or_else(|| Error::new("cannot read working-copy commit"))?,
+        ),
+        None => None,
+    };
     let (parents, root_tree, old_root) = if revisions.is_empty() {
         let working_copy = working_copy.ok_or_else(|| Error::new("no working-copy commit"))?;
-        let loaded = graph::load_commit(&mut store, working_copy)?
+        let loaded = working_commit
+            .as_ref()
             .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
-        (vec![working_copy], loaded.root_tree, Some(loaded.root_tree))
+        let base = guard::parent_for_new_change(
+            &mut store,
+            txn.view(),
+            loaded,
+            working_copy,
+            "starting a new change",
+        )?;
+        if base != working_copy {
+            ops::move_bookmarks(txn.view_mut(), working_copy, base);
+        }
+        (vec![base], loaded.root_tree, Some(loaded.root_tree))
     } else {
         let mut parents = Vec::new();
         let mut root_tree = None;
+        let mut included_working = false;
         for revision in &revisions {
-            let resolved = graph::resolve_revision(&mut store, txn.view(), revision)?
+            let mut resolved = graph::resolve_revision(&mut store, txn.view(), revision)?
                 .ok_or_else(|| Error::new("unknown revision"))?;
-            parents.push(resolved);
+            if Some(resolved) == working_copy {
+                let loaded = working_commit
+                    .as_ref()
+                    .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
+                let base = guard::parent_for_new_change(
+                    &mut store,
+                    txn.view(),
+                    loaded,
+                    resolved,
+                    "starting a new change",
+                )?;
+                if base != resolved {
+                    ops::move_bookmarks(txn.view_mut(), resolved, base);
+                }
+                resolved = base;
+                included_working = true;
+            }
+            if !parents.contains(&resolved) {
+                parents.push(resolved);
+            }
             if root_tree.is_none() {
                 root_tree =
                     graph::load_commit(&mut store, resolved)?.map(|commit| commit.root_tree);
@@ -825,6 +864,17 @@ pub fn new_change(arguments: &[String]) -> Result<u8> {
             Some(id) => graph::load_commit(&mut store, id)?.map(|commit| commit.root_tree),
             None => None,
         };
+        if let (Some(id), Some(commit)) = (working_copy, working_commit.as_ref())
+            && !included_working
+        {
+            guard::prepare_abandon(
+                &mut store,
+                txn.view_mut(),
+                commit,
+                id,
+                "starting a new change",
+            )?;
+        }
         (
             parents,
             root_tree.ok_or_else(|| Error::new("unknown revision"))?,
@@ -898,6 +948,7 @@ fn describe_impl(
     let new_id = txn.add_object(TYPE_COMMIT, encoded);
     ops::remove_head(txn.view_mut(), working_copy);
     ops::move_bookmarks(txn.view_mut(), working_copy, new_id);
+    ops::move_tags(txn.view_mut(), working_copy, new_id);
     if let Some(current) = core::current_bookmark_name(root)
         && ops::find_bookmark(txn.view(), current.as_bytes()).is_some()
     {

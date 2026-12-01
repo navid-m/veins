@@ -520,6 +520,7 @@ The working copy is represented by a commit (conventionally `@`) recorded in the
 * `vn new` starts a new empty change on top of `@`. `vn describe -message <msg>` sets a message. `vn commit -message <msg>` is `describe` followed by `new`.
 * Checking out a revision means making a new empty child of it the working-copy commit, then updating the files. A fresh clone does the same, so `vn stat` is clean until the first edit.
 * `vn revert <rev>` replaces the working-copy tree with the tree of `<rev>` without changing the working-copy commit's parent and without creating a commit. It refreshes only already-tracked paths before the replacement, so untracked files are never added. The result is left as the current working-copy change for `vn commit` to record.
+* A commit with a blank message may only be the working-copy commit. A command that would make a blank-message commit enter history MUST either collapse it (when it has no changes and exactly one parent) or fail and require the user to describe it first.
 
 === Empty changes
 
@@ -1139,7 +1140,7 @@ The program is `vn` (`vn.exe` on Windows). The first column below lists each com
 | `vn mv` | Move tracked files, recording renames.
 | `vn rm [-delete] <path>...`, `vn ex <pattern>...` | Untrack paths from the working copy (files stay on disk by default), or add ignore patterns to `.vnexclude`.
 | `vn clean [-f]` | Delete untracked files matched by ignore rules. Prompts on a terminal; `-f` is required without one.
-| `vn merge <rev>...` | Create a merge commit. Never fails; may produce conflicts.
+| `vn merge -message <message> <rev>...` | Create a merge commit. Requires a message. Never fails; may produce conflicts. An empty undescribed working copy is collapsed into its parent.
 | `vn rebase -s <rev> -d <rev>` | Rewrite commits onto a new parent, auto-rebasing descendants.
 | `vn squash`, `vn split`, `vn abandon` | Rewrite or remove changes.
 | `vn conflicts [-porcelain]` | List conflicts with hunk line ranges.

@@ -239,6 +239,112 @@ fn checkout_materializes_and_new() {
 }
 
 #[test]
+fn new_does_not_put_unset_commits_in_history() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.commit("first");
+    f.vn(&["new"]);
+    f.write("a.txt", "two\n");
+    f.commit("second");
+    let log = f.vn(&["log", "-a", "-no-col-titles"]);
+    assert_eq!(
+        log.lines().filter(|line| line.contains("<unset>")).count(),
+        1
+    );
+    assert!(log.contains("first"));
+    assert!(log.contains("second"));
+}
+
+#[test]
+fn new_requires_message_for_undescribed_changes() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.commit("first");
+    f.write("a.txt", "two\n");
+    let error = f.fail(&["new"]);
+    assert!(error.contains("working-copy change has no message"));
+    f.vn(&["desc", "-message", "second"]);
+    f.vn(&["new"]);
+    let log = f.vn(&["log", "-a", "-no-col-titles"]);
+    assert!(log.contains("second"));
+    assert_eq!(
+        log.lines().filter(|line| line.contains("<unset>")).count(),
+        1
+    );
+}
+
+#[test]
+fn merge_requires_message_and_drops_empty_working_copy() {
+    let f = Fixture::new();
+    f.init();
+    f.write("f.txt", "base\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("base");
+    f.vn(&["bmk", "set", "left"]);
+    f.vn(&["new", "left"]);
+    f.write("f.txt", "left\n");
+    f.commit("left");
+    f.vn(&["bmk", "set", "right"]);
+    f.vn(&["new", "master"]);
+    f.write("f.txt", "right\n");
+    f.commit("right");
+    let error = f.fail(&["merge", "left"]);
+    assert!(error.contains("merge requires a non-empty message"));
+    f.vn(&["merge", "-m", "merge left", "left"]);
+    let log = f.vn(&["log", "-a", "-no-col-titles"]);
+    assert_eq!(
+        log.lines().filter(|line| line.contains("<unset>")).count(),
+        0
+    );
+    assert!(log.contains("merge left"));
+    let shown = f.vn(&["show", "-a", "@"]);
+    let parents = shown
+        .lines()
+        .find_map(|line| line.strip_prefix("parents  "))
+        .unwrap();
+    assert_eq!(parents.split_whitespace().count(), 2);
+}
+
+#[test]
+fn checkout_does_not_leave_unset_bookmarks() {
+    let f = Fixture::new();
+    f.init();
+    f.write("a.txt", "one\n");
+    f.vn(&["bmk", "set", "main"]);
+    f.commit("first");
+    let first = f.hash("main");
+    f.write("a.txt", "two\n");
+    f.commit("second");
+    f.vn(&["bmk", "set", "feature"]);
+    f.vn(&["co", &first]);
+    let log = f.vn(&["log", "-a", "-no-col-titles"]);
+    assert_eq!(
+        log.lines().filter(|line| line.contains("<unset>")).count(),
+        1
+    );
+    let feature_line = log.lines().find(|line| line.contains("[feature]")).unwrap();
+    assert!(feature_line.contains("second"));
+}
+
+#[test]
+fn tags_follow_working_copy_rewrites() {
+    let f = Fixture::new();
+    f.init();
+    f.vn(&["tag", "set", "release"]);
+    f.write("a.txt", "one\n");
+    f.commit("first");
+    let log = f.vn(&["log", "-a", "-no-col-titles"]);
+    assert_eq!(
+        log.lines().filter(|line| line.contains("<unset>")).count(),
+        1
+    );
+    let release_line = log.lines().find(|line| line.contains("<release>")).unwrap();
+    assert!(release_line.contains("first"));
+}
+
+#[test]
 fn revert_restores_tree_without_committing() {
     let f = Fixture::new();
     f.init();
@@ -474,7 +580,7 @@ fn merge_clean_and_conflict() {
     f.write("f.txt", "right\n");
     f.write("right.txt", "right\n");
     f.commit("right");
-    f.vn(&["merge", "left"]);
+    f.vn(&["merge", "-m", "merge left", "left"]);
     assert!(f.vn(&["stat"]).contains("C f.txt"));
     assert!(f.exists("f.txt.base"));
     assert!(f.vn(&["xs", "-porcelain"]).contains("f.txt\ttext\t"));
@@ -1191,13 +1297,13 @@ fn merge_multiple_parents_and_resolve_current() {
     f.vn(&["new", "master"]);
     f.write("right.txt", "right\n");
     f.commit("right");
-    f.vn(&["merge", "left", "right"]);
+    f.vn(&["merge", "-m", "merge left and right", "left", "right"]);
     let metadata = f.vn(&["show", "@"]);
     let parents = metadata
         .lines()
         .find_map(|line| line.strip_prefix("parents  "))
         .unwrap();
-    assert_eq!(parents.split_whitespace().count(), 3);
+    assert_eq!(parents.split_whitespace().count(), 2);
 }
 
 #[test]

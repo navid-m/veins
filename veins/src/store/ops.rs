@@ -182,6 +182,17 @@ pub fn move_bookmarks(view: &mut View, old_id: Id, new_id: Id) {
     }
 }
 
+pub fn move_tags(view: &mut View, old_id: Id, new_id: Id) {
+    if old_id == new_id {
+        return;
+    }
+    for tag in &mut view.tags {
+        if tag.target == old_id {
+            tag.target = new_id;
+        }
+    }
+}
+
 pub fn set_bookmark_target(view: &mut View, name: &[u8], target: Id) {
     if let Some(index) = find_bookmark(view, name) {
         view.bookmarks[index].targets.adds = vec![Some(target)];

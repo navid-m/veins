@@ -896,6 +896,7 @@ fn run_with_mode(root: &Path, store: &mut Store, include_untracked: bool) -> Res
     if let Some(old_id) = working_copy {
         ops::remove_head(txn.view_mut(), old_id);
         ops::move_bookmarks(txn.view_mut(), old_id, commit_id);
+        ops::move_tags(txn.view_mut(), old_id, commit_id);
     }
     if let Some(current) = core::current_bookmark_name(root)
         && ops::find_bookmark(txn.view(), current.as_bytes()).is_some()
