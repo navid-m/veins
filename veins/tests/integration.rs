@@ -1062,6 +1062,72 @@ fn protocol_clone_push_fetch_pull() {
 }
 
 #[test]
+fn pull_merge_handles_diverged_history() {
+    let f = Fixture::new();
+    let source = f.root.join("source");
+    fs::create_dir_all(&source).unwrap();
+    f.vn_in(&source, &["init", "."]);
+    f.write_in(&source, "a.txt", "hello\n");
+    f.vn_in(&source, &["bmk", "set", "master"]);
+    f.vn_in(&source, &["go", "-m", "initial"]);
+    f.vn_in(&source, &["access", "anonymous", "on"]);
+    let key_output = f.vn_in(&source, &["key", "generate", "integration"]);
+    let public_key = key_output
+        .lines()
+        .find_map(|line| line.strip_prefix("public key: "))
+        .unwrap()
+        .to_string();
+    f.vn_in(
+        &source,
+        &[
+            "access",
+            "add",
+            "-role",
+            "write",
+            "-key",
+            &public_key,
+            "-name",
+            "integration",
+        ],
+    );
+    let clone_a = f.root.join("clone-a");
+    let clone_b = f.root.join("clone-b");
+    let url = format!("file://{}", source.display());
+    f.vn_in(&f.root, &["clone", &url, clone_a.to_str().unwrap()]);
+    f.vn_in(&f.root, &["clone", &url, clone_b.to_str().unwrap()]);
+    f.vn_in(&clone_a, &["cfg", "remote.o.key", "integration"]);
+    f.vn_in(&clone_b, &["cfg", "remote.o.key", "integration"]);
+    f.write_in(&clone_a, "a.txt", "from a\n");
+    f.vn_in(&clone_a, &["go", "-m", "remote change"]);
+    f.vn_in(&clone_a, &["push", "o", "master"]);
+    f.write_in(&clone_b, "b.txt", "from b\n");
+    f.vn_in(&clone_b, &["go", "-m", "local change"]);
+    let output = f.vn_in(&clone_b, &["pull", "-merge"]);
+    assert!(output.contains("pulled and merged master from o"));
+    assert_eq!(f.read_in(&clone_b, "a.txt"), "from a\n");
+    assert_eq!(f.read_in(&clone_b, "b.txt"), "from b\n");
+    assert!(f.vn_in(&clone_b, &["xs"]).contains("no conflicts"));
+    assert!(
+        f.vn_in(&clone_b, &["log", "-a"])
+            .contains("merge o/master into master")
+    );
+    assert!(f.vn_in(&clone_b, &["stat"]).contains("working copy clean"));
+
+    f.write_in(&clone_a, "b.txt", "a side\n");
+    f.vn_in(&clone_a, &["go", "-m", "remote conflict"]);
+    f.vn_in(&clone_a, &["push", "o", "master"]);
+    f.write_in(&clone_b, "b.txt", "b side\n");
+    f.vn_in(&clone_b, &["go", "-m", "local conflict"]);
+    let output = f.vn_in(&clone_b, &["pull", "-merge"]);
+    assert!(output.contains("with conflicts"));
+    assert!(f.vn_in(&clone_b, &["xs"]).contains("b.txt"));
+    f.vn_in(&clone_b, &["resolve", "-take", "ours"]);
+    assert!(f.vn_in(&clone_b, &["xs"]).contains("no conflicts"));
+    assert_eq!(f.read_in(&clone_b, "b.txt"), "b side\n");
+    assert!(f.vn_in(&clone_b, &["stat"]).contains("working copy clean"));
+}
+
+#[test]
 fn bookmark_and_tag_remote_delete() {
     let f = Fixture::new();
     let source = f.root.join("source");
@@ -1293,6 +1359,68 @@ fn git_export_promisor() {
     );
     f.vn_in(&clone, &["git", "export"]);
     assert!(clone.join(".veins/git/refs/heads/master").exists());
+}
+
+#[test]
+fn status_excludes_working_copy_from_conflicted_ancestry() {
+    let f = Fixture::new();
+    f.init();
+    f.write("f.txt", "base\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("base");
+    f.vn(&["bmk", "set", "left"]);
+    f.vn(&["new", "left"]);
+    f.write("f.txt", "left\n");
+    f.commit("left");
+    f.vn(&["bmk", "set", "right"]);
+    f.vn(&["new", "master"]);
+    f.write("f.txt", "right\n");
+    f.commit("right");
+    f.vn(&["merge", "-m", "merge left", "left"]);
+    assert!(!f.vn(&["stat"]).contains("conflicted commit(s) in ancestry"));
+    f.vn(&["go", "-m", "fixes"]);
+    let status = f.vn(&["stat"]);
+    assert!(status.contains("1 conflicted commit(s) in ancestry"));
+    assert!(!status.contains("2 conflicted commit(s) in ancestry"));
+}
+
+#[test]
+fn resolve_accepts_directories_globs_and_all() {
+    let f = Fixture::new();
+    f.init();
+    f.write("internal/one.txt", "base-one\n");
+    f.write("internal/two.txt", "base-two\n");
+    f.write("other.txt", "base-other\n");
+    f.write("last.txt", "base-last\n");
+    f.vn(&["bmk", "set", "master"]);
+    f.commit("base");
+    f.vn(&["bmk", "set", "left"]);
+    f.vn(&["new", "left"]);
+    f.write("internal/one.txt", "left-one\n");
+    f.write("internal/two.txt", "left-two\n");
+    f.write("other.txt", "left-other\n");
+    f.write("last.txt", "left-last\n");
+    f.commit("left");
+    f.vn(&["bmk", "set", "right"]);
+    f.vn(&["new", "master"]);
+    f.write("internal/one.txt", "right-one\n");
+    f.write("internal/two.txt", "right-two\n");
+    f.write("other.txt", "right-other\n");
+    f.write("last.txt", "right-last\n");
+    f.commit("right");
+    f.vn(&["merge", "-m", "merge left", "left"]);
+    f.vn(&["resolve", "-take", "ours", "internal/"]);
+    let xs = f.vn(&["xs"]);
+    assert!(!xs.contains("internal/one.txt"));
+    assert!(!xs.contains("internal/two.txt"));
+    assert!(xs.contains("other.txt"));
+    assert_eq!(f.read("internal/one.txt"), "right-one\n");
+    f.vn(&["resolve", "-take", "theirs", "o*.txt"]);
+    assert!(!f.vn(&["xs"]).contains("other.txt"));
+    assert_eq!(f.read("other.txt"), "left-other\n");
+    f.vn(&["resolve", "-take", "ours"]);
+    assert!(f.vn(&["xs"]).contains("no conflicts"));
+    assert_eq!(f.read("last.txt"), "right-last\n");
 }
 
 #[test]

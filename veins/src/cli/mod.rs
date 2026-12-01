@@ -88,7 +88,7 @@ fn usage() {
     println!("  remote       manage native remotes");
     println!("  clone        clone a repository over the native protocol");
     println!("  fetch        fetch from a native remote");
-    println!("  pull         fetch and fast-forward the current bookmark; alias: pl");
+    println!("  pull         fetch and fast-forward or merge the current bookmark; alias: pl");
     println!("  gg           fetch the active remote, or clone a URL");
     println!("  push         push a bookmark to a native remote");
     println!("  serve        run the native server over stdio or TLS");

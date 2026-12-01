@@ -395,12 +395,14 @@ porcelain columns (tab-separated):
 "#
         }
         "resolve" => {
-            r#"usage: vn resolve [-take ours|theirs|base] [-tool <cmd>] <path>...
+            r#"usage: vn resolve [-take ours|theirs|base] [-tool <cmd>] [<path>...]
        vn resolve -list
 
-resolve conflicted paths. Without -take, the current file content is
-recorded as the resolution. -tool substitutes $BASE, $OURS, $THEIRS,
-and $OUTPUT in the command.
+resolve conflicted paths. <path> may be a file, a directory, or a glob.
+With no paths, -take or -tool selects all conflicted paths.
+
+Without -take, the current file content is recorded as the resolution.
+-tool substitutes $BASE, $OURS, $THEIRS, and $OUTPUT in the command.
 "#
         }
         "self-test" => {
@@ -476,12 +478,12 @@ auth falls back to remote.<name>.key, then 'vn auth use'
 "#
         }
         "pull" | "pl" => {
-            r#"usage: vn pull [-key:<name>] [-pin:<sha256>] [-autopin] [<remote>] [path]
+            r#"usage: vn pull [-merge] [-key:<name>] [-pin:<sha256>] [-autopin] [<remote>] [path]
 
 fetch the active remote and fast-forward the current bookmark
 
 the working copy is checked out after a fast-forward
-when local and remote history have diverged, use 'vn merge' or 'vn rebase'
+with -merge, diverged history is merged into the current bookmark
 -autopin pins the server certificate when the remote has no pin yet
 alias: pl
 "#

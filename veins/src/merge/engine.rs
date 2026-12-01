@@ -1044,6 +1044,7 @@ struct OutEntry {
 pub struct MergeOutcome {
     pub tree: Id,
     pub rerere: usize,
+    pub conflicted: bool,
 }
 
 fn build_level(
@@ -1377,9 +1378,11 @@ fn treemerge(
             }
         }
     }
+    let conflicted = output.iter().any(|entry| entry.kind == KIND_CONFLICT);
     Ok(MergeOutcome {
         tree: build_from_entries(txn, &mut output)?,
         rerere,
+        conflicted,
     })
 }
 

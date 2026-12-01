@@ -217,8 +217,10 @@ pub fn run(arguments: &[String]) -> Result<u8> {
     if conflicts > 0 {
         println!("{conflicts} conflict(s)");
     }
-    if let Some(working_copy) = working_copy {
-        let mut stack = vec![working_copy];
+    if let Some(working_copy) = working_copy
+        && let Some(working_commit) = graph::load_commit(&mut store, working_copy)?
+    {
+        let mut stack = working_commit.parents;
         let mut seen = HashSet::new();
         let mut conflicted_commits = 0usize;
         let mut conflict_cache = std::collections::HashMap::new();

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::core;
@@ -486,6 +487,34 @@ fn delete_sidecars(root: &Path, path: &[u8]) {
     let _ = core::remove_file(&parent.join(format!("{name}.base")));
 }
 
+fn starts_with_child(path: &[u8], parent: &[u8]) -> bool {
+    path.len() > parent.len() && path.starts_with(parent) && path[parent.len()] == b'/'
+}
+
+fn glob_matches(pattern: &str, path: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(path);
+    if core::glob_match(pattern, &text) {
+        return true;
+    }
+    for (index, byte) in path.iter().enumerate() {
+        if *byte == b'/' && core::glob_match(pattern, &String::from_utf8_lossy(&path[..index])) {
+            return true;
+        }
+    }
+    false
+}
+
+fn conflict_selector_matches(selector: &str, path: &[u8]) -> bool {
+    if selector.is_empty() {
+        return true;
+    }
+    if selector.contains('*') || selector.contains('?') {
+        glob_matches(selector, path)
+    } else {
+        path == selector.as_bytes() || starts_with_child(path, selector.as_bytes())
+    }
+}
+
 fn resolve(arguments: &[String]) -> Result<u8> {
     let mut take = String::new();
     let mut tool = String::new();
@@ -523,8 +552,10 @@ fn resolve(arguments: &[String]) -> Result<u8> {
     if list_only {
         return xs(&[]);
     }
-    if paths.is_empty() {
-        return Err(Error::new("resolve requires at least one path"));
+    if paths.is_empty() && take.is_empty() && tool.is_empty() {
+        return Err(Error::new(
+            "resolve requires a path, a glob, or -take/-tool to select all conflicts",
+        ));
     }
     let root = output::open_repo().ok_or_else(|| Error::new("not a veins repository"))?;
     snapshot::run(&root)?;
@@ -538,36 +569,51 @@ fn resolve(arguments: &[String]) -> Result<u8> {
     let mut root_tree = old_root;
     let mut resolved_any = false;
     let cwd = pathspec::cwd_relative(&root);
-    let mut normalized_paths = Vec::new();
-    for path in &paths {
-        let Some(normalized) = cwd
-            .as_ref()
-            .and_then(|cwd| pathspec::pathspec_normalize(&root, cwd, path))
-        else {
-            output::error_prefix();
-            println!("invalid path");
-            continue;
-        };
-        if normalized.is_empty() {
-            output::error_prefix();
-            println!("invalid path");
-            continue;
+    let mut selectors = Vec::new();
+    if paths.is_empty() {
+        selectors.push(String::new());
+    } else {
+        for path in &paths {
+            let Some(normalized) = cwd
+                .as_ref()
+                .and_then(|cwd| pathspec::pathspec_normalize(&root, cwd, path))
+            else {
+                output::error_prefix();
+                println!("invalid path: {path}");
+                continue;
+            };
+            selectors.push(normalized);
         }
-        normalized_paths.push(normalized.clone());
-        let flat = tree::flatten(&mut store, root_tree)?;
-        let Some(entry) = flat
-            .iter()
-            .find(|entry| entry.path == normalized.as_bytes())
-        else {
-            output::error_prefix();
-            println!("not a conflicted path: {normalized}");
-            continue;
-        };
-        if entry.kind != tree::KIND_CONFLICT {
-            output::error_prefix();
-            println!("not a conflicted path: {normalized}");
-            continue;
+    }
+    let conflicts: Vec<tree::FlatEntry> = tree::flatten(&mut store, root_tree)?
+        .into_iter()
+        .filter(|entry| entry.kind == tree::KIND_CONFLICT)
+        .collect();
+    let mut selected = Vec::new();
+    let mut seen = HashSet::new();
+    for selector in &selectors {
+        let mut matched = false;
+        for entry in &conflicts {
+            if conflict_selector_matches(selector, &entry.path) {
+                matched = true;
+                if seen.insert(entry.path.clone()) {
+                    selected.push(entry.clone());
+                }
+            }
         }
+        if !matched {
+            output::error_prefix();
+            if selector.is_empty() {
+                println!("no conflicted paths");
+            } else {
+                println!("not a conflicted path: {selector}");
+            }
+        }
+    }
+    selected.sort_by(|left, right| left.path.cmp(&right.path));
+    let mut resolved_paths = Vec::new();
+    for entry in selected {
+        let normalized = &entry.path;
         let conflict_id = entry.target;
         let Some(body) = store.body(conflict_id, TYPE_CONFLICT)? else {
             continue;
@@ -585,24 +631,23 @@ fn resolve(arguments: &[String]) -> Result<u8> {
                 target = chosen.target;
             }
         } else if !tool.is_empty() {
-            if run_tool(&root, &tool, normalized.as_bytes())
+            if run_tool(&root, &tool, normalized)
                 && let Some(data) =
-                    core::read_file_opt(&root.join(core::path_from_bytes(normalized.as_bytes())), 0)
+                    core::read_file_opt(&root.join(core::path_from_bytes(normalized)), 0)
             {
                 target = Some(engine::add_blob_data(&mut txn, &data));
                 present = true;
                 kind = tree::KIND_FILE;
             }
         } else if let Some(data) =
-            core::read_file_opt(&root.join(core::path_from_bytes(normalized.as_bytes())), 0)
+            core::read_file_opt(&root.join(core::path_from_bytes(normalized)), 0)
         {
             target = Some(engine::add_blob_data(&mut txn, &data));
             present = true;
             kind = tree::KIND_FILE;
         }
         if present
-            && let Some(info) =
-                core::stat_path(&root.join(core::path_from_bytes(normalized.as_bytes())))
+            && let Some(info) = core::stat_path(&root.join(core::path_from_bytes(normalized)))
             && info.executable
         {
             kind = tree::KIND_EXECUTABLE;
@@ -617,13 +662,14 @@ fn resolve(arguments: &[String]) -> Result<u8> {
             &mut txn,
             &mut store,
             root_tree,
-            normalized.as_bytes(),
+            normalized,
             present,
             kind,
             target.unwrap_or_default(),
         )? {
             root_tree = replaced;
             resolved_any = true;
+            resolved_paths.push(normalized.clone());
         }
     }
     if !resolved_any {
@@ -641,8 +687,8 @@ fn resolve(arguments: &[String]) -> Result<u8> {
     txn.finish("resolve")?;
     let mut refreshed = Store::open(&root)?;
     checkout::materialize(&root, &mut refreshed, Some(old_root), root_tree)?;
-    for path in normalized_paths {
-        delete_sidecars(&root, path.as_bytes());
+    for path in resolved_paths {
+        delete_sidecars(&root, &path);
     }
     Ok(0)
 }

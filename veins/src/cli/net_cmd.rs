@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 use crate::core;
 use crate::crypto;
 use crate::error::{Error, Result};
+use crate::identity;
+use crate::merge::engine;
 use crate::object::blob::{self, BlobForm};
 use crate::object::commit::{self, Commit};
 use crate::object::id::Id;
@@ -515,8 +517,11 @@ fn pull(arguments: &[String]) -> Result<u8> {
     let mut remote_name = String::new();
     let mut path = ".".to_string();
     let mut have_remote = false;
+    let mut merge_mode = false;
     for argument in arguments {
-        if core::is_flag(argument) {
+        if argument == "-merge" {
+            merge_mode = true;
+        } else if core::is_flag(argument) {
             if argument.starts_with("-key:")
                 || argument.starts_with("-pin:")
                 || argument == "-autopin"
@@ -604,9 +609,19 @@ fn pull(arguments: &[String]) -> Result<u8> {
             println!("local {bookmark_name} is ahead of {remote_name}/{bookmark_name}");
             return Ok(0);
         }
-        return Err(Error::new(format!(
-            "local {bookmark_name} and {remote_name}/{bookmark_name} have diverged; use 'vn merge {remote_name}/{bookmark_name}' or 'vn rebase'"
-        )));
+        if !merge_mode {
+            return Err(Error::new(format!(
+                "local {bookmark_name} and {remote_name}/{bookmark_name} have diverged; use 'vn pull -merge' or 'vn rebase'"
+            )));
+        }
+        return pull_merge(
+            &root,
+            &mut store,
+            ops::working_copy_id(&view),
+            &bookmark_name,
+            remote_target,
+            &remote_name,
+        );
     }
     let mut txn = Txn::begin(&root, &mut store)?;
     ops::set_bookmark_target(txn.view_mut(), bookmark_name.as_bytes(), remote_target);
@@ -617,6 +632,100 @@ fn pull(arguments: &[String]) -> Result<u8> {
     output::info_prefix();
     println!("pulled {bookmark_name} from {remote_name}");
     Ok(0)
+}
+
+fn pull_merge(
+    root: &Path,
+    store: &mut Store,
+    working_copy: Option<Id>,
+    bookmark_name: &str,
+    remote_target: Id,
+    remote_name: &str,
+) -> Result<u8> {
+    let working_copy =
+        working_copy.ok_or_else(|| Error::new("no working-copy commit to merge into"))?;
+    let mut txn = Txn::begin(root, store)?;
+    let working_commit = graph::load_commit(store, working_copy)?
+        .ok_or_else(|| Error::new("cannot read working-copy commit"))?;
+    let first_parent = crate::store::guard::parent_for_new_change(
+        store,
+        txn.view(),
+        &working_commit,
+        working_copy,
+        "merging during pull",
+    )?;
+    let mut parents = vec![first_parent];
+    if remote_target != first_parent {
+        parents.push(remote_target);
+    }
+    if parents.len() < 2 {
+        return Err(Error::new("nothing to merge"));
+    }
+    let old_root = engine::tree_of_commit(store, working_copy)?;
+    let adjacent = engine::adjacent(root);
+    let outcome = engine::merge_many(root, &mut txn, store, &parents, adjacent)?;
+    let conflicted = outcome.conflicted;
+    let message = format!("merge {remote_name}/{bookmark_name} into {bookmark_name}");
+    let merge_id = engine::make_commit(
+        &mut txn,
+        store,
+        root,
+        &parents,
+        outcome.tree,
+        identity::random_change_id(),
+        identity::signature(root),
+        &message,
+        commit::RENAMES_RECORDED,
+        &[],
+    )?;
+    ops::remove_head(txn.view_mut(), working_copy);
+    ops::move_bookmarks(txn.view_mut(), working_copy, merge_id);
+    if conflicted {
+        ops::set_bookmark_target(txn.view_mut(), bookmark_name.as_bytes(), merge_id);
+        ops::set_workspace(txn.view_mut(), merge_id);
+        ops::rebuild_heads(txn.view_mut());
+        txn.finish(&format!("pull merge {bookmark_name} from {remote_name}"))?;
+        store.refresh()?;
+        mark_native(root, merge_id);
+        if let Some(old) = old_root {
+            checkout::materialize(root, store, Some(old), outcome.tree)?;
+        }
+        output::info_prefix();
+        println!("merged {remote_name}/{bookmark_name} into {bookmark_name} with conflicts");
+        println!("resolve them; the merge commit is {bookmark_name}");
+        return Ok(0);
+    }
+    ops::set_bookmark_target(txn.view_mut(), bookmark_name.as_bytes(), merge_id);
+    let signature = identity::signature(root);
+    let child = Commit {
+        version: 1,
+        parents: vec![merge_id],
+        root_tree: outcome.tree,
+        change_id: identity::random_change_id(),
+        author: signature.clone(),
+        committer: signature,
+        message: Vec::new(),
+        renames_state: commit::RENAMES_RECORDED,
+        renames: Vec::new(),
+        extra: Vec::new(),
+    };
+    let child = txn.add_object(TYPE_COMMIT, commit::encode(&child));
+    ops::set_workspace(txn.view_mut(), child);
+    ops::rebuild_heads(txn.view_mut());
+    txn.finish(&format!("pull merge {bookmark_name} from {remote_name}"))?;
+    store.refresh()?;
+    mark_native(root, merge_id);
+    if let Some(old) = old_root {
+        checkout::materialize(root, store, Some(old), outcome.tree)?;
+    }
+    output::info_prefix();
+    println!("pulled and merged {bookmark_name} from {remote_name}");
+    Ok(0)
+}
+
+fn mark_native(root: &Path, id: Id) {
+    let path = layout::git_map_dir(root).join("native");
+    core::append_file(&path, format!("{}\n", id.to_hex()).as_bytes());
 }
 
 fn engine_is_ancestor(store: &mut Store, ancestor: Id, descendant: Id) -> Result<bool> {
