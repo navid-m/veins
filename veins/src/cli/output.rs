@@ -64,12 +64,38 @@ pub fn dim(text: &str) -> String {
     style(text, "2")
 }
 
+pub fn styled(text: &str, code: &str) -> String {
+    style(text, code)
+}
+
+pub fn blue(text: &str) -> String {
+    style(text, "34")
+}
+
+pub fn magenta(text: &str) -> String {
+    style(text, "35")
+}
+
+pub fn bold(text: &str) -> String {
+    style(text, "1")
+}
+
+pub fn bold_red(text: &str) -> String {
+    style(text, "1;31")
+}
+
 pub fn bold_cyan(text: &str) -> String {
     if enabled() {
         format!("\x1b[1m\x1b[96m{text}\x1b[0m")
     } else {
         text.to_string()
     }
+}
+
+const BRANCH_COLORS: [&str; 5] = ["36", "35", "33", "32", "34"];
+
+pub fn branch(depth: usize, text: &str) -> String {
+    style(text, BRANCH_COLORS[depth % BRANCH_COLORS.len()])
 }
 
 pub fn print_cell(text: &str, width: usize) {

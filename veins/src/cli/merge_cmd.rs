@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use crate::core;
@@ -335,6 +335,80 @@ fn print_range(start: usize, end: usize) -> String {
     }
 }
 
+struct ConflictInfo {
+    kind: &'static str,
+    ranges: Option<(String, String, String)>,
+}
+
+#[derive(Default)]
+struct ConflictNode {
+    info: Option<ConflictInfo>,
+    children: BTreeMap<Vec<u8>, ConflictNode>,
+}
+
+fn insert_conflict(root: &mut ConflictNode, path: &[u8], info: ConflictInfo) {
+    let mut node = root;
+    let mut start = 0;
+    while let Some(offset) = path[start..].iter().position(|byte| *byte == b'/') {
+        let end = start + offset;
+        node = node.children.entry(path[start..end].to_vec()).or_default();
+        start = end + 1;
+    }
+    node = node.children.entry(path[start..].to_vec()).or_default();
+    node.info = Some(info);
+}
+
+fn conflict_kind_style(kind: &str) -> String {
+    let code = match kind {
+        "delete/modify" => "35",
+        "tree" => "36",
+        _ => "33",
+    };
+    output::styled(kind, code)
+}
+
+fn render_conflict_children(out: &mut String, node: &ConflictNode, prefix: &str, depth: usize) {
+    let range_rows: Vec<(&str, &str, &str)> =
+        match node.info.as_ref().and_then(|info| info.ranges.as_ref()) {
+            Some((base, ours, theirs)) => vec![
+                ("ours", ours, "32"),
+                ("theirs", theirs, "36"),
+                ("base", base, "2"),
+            ],
+            None => Vec::new(),
+        };
+    let total = range_rows.len() + node.children.len();
+    for (index, (label, value, code)) in range_rows.iter().enumerate() {
+        let last = index + 1 == total;
+        out.push_str(prefix);
+        out.push_str(&output::branch(depth, if last { "└─ " } else { "├─ " }));
+        out.push_str(&output::styled(&format!("{label:<6} "), code));
+        out.push_str(value);
+        out.push('\n');
+    }
+    for (index, (name, child)) in node.children.iter().enumerate() {
+        let last = range_rows.len() + index + 1 == total;
+        out.push_str(prefix);
+        out.push_str(&output::branch(depth, if last { "└─ " } else { "├─ " }));
+        let display = String::from_utf8_lossy(name);
+        if child.children.is_empty() {
+            out.push_str(&output::bold(&display));
+        } else {
+            out.push_str(&output::bold_cyan(&format!("{display}/")));
+        }
+        if let Some(info) = &child.info {
+            out.push_str("  ");
+            out.push_str(&conflict_kind_style(info.kind));
+        }
+        out.push('\n');
+        let next = format!(
+            "{prefix}{}",
+            output::branch(depth, if last { "   " } else { "│  " })
+        );
+        render_conflict_children(out, child, &next, depth + 1);
+    }
+}
+
 fn xs(arguments: &[String]) -> Result<u8> {
     let mut porcelain = false;
     let mut end_flags = false;
@@ -363,12 +437,17 @@ fn xs(arguments: &[String]) -> Result<u8> {
         return Err(Error::new("cannot read working-copy commit"));
     };
     let items = conflict_entries(&mut store, commit.root_tree)?;
-    let adjacent = engine::adjacent(&root);
-    for (path, conflict) in items {
-        let kind = engine::conflict_kind_label(&conflict);
-        let ranges = engine::conflict_ranges(&mut store, &conflict, adjacent)?;
-        if porcelain {
-            print!("{}\t{kind}\t", String::from_utf8_lossy(&path));
+    if items.is_empty() {
+        output::info_prefix();
+        println!("no conflicts");
+        return Ok(0);
+    }
+    if porcelain {
+        let adjacent = engine::adjacent(&root);
+        for (path, conflict) in &items {
+            let kind = engine::conflict_kind_label(conflict);
+            let ranges = engine::conflict_ranges(&mut store, conflict, adjacent)?;
+            print!("{}\t{kind}\t", String::from_utf8_lossy(path));
             if let Some(ranges) = ranges {
                 for (index, range) in ranges.ranges.iter().enumerate() {
                     if index > 0 {
@@ -394,42 +473,44 @@ fn xs(arguments: &[String]) -> Result<u8> {
                 print!("\t\t");
             }
             println!();
-        } else {
-            print!("{}: {kind} conflict", String::from_utf8_lossy(&path));
-            if let Some(ranges) = ranges {
-                if !ranges.ranges.is_empty() {
-                    print!(" (");
-                    for (index, range) in ranges.ranges.iter().enumerate() {
-                        if index > 0 {
-                            print!(", ");
-                        }
-                        print!(
-                            "base {}, ours {}, theirs {}",
-                            print_range(range.base_start, range.base_end),
-                            print_range(range.ours_start, range.ours_end),
-                            print_range(range.theirs_start, range.theirs_end)
-                        );
-                    }
-                    print!(")");
-                }
-            }
-            println!();
         }
+        return Ok(0);
     }
-    if items_is_empty(&mut store, working_copy)? {
-        output::info_prefix();
-        println!("no conflicts");
+    let adjacent = engine::adjacent(&root);
+    let mut tree = ConflictNode::default();
+    for (path, conflict) in &items {
+        let kind = engine::conflict_kind_label(conflict);
+        let ranges = engine::conflict_ranges(&mut store, conflict, adjacent)?;
+        let ranges = ranges.and_then(|ranges| {
+            if ranges.ranges.is_empty() {
+                return None;
+            }
+            let side = |start: fn(&engine::MergeRange) -> usize,
+                        end: fn(&engine::MergeRange) -> usize| {
+                ranges
+                    .ranges
+                    .iter()
+                    .map(|range| print_range(start(range), end(range)))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            Some((
+                side(|range| range.base_start, |range| range.base_end),
+                side(|range| range.ours_start, |range| range.ours_end),
+                side(|range| range.theirs_start, |range| range.theirs_end),
+            ))
+        });
+        insert_conflict(&mut tree, path, ConflictInfo { kind, ranges });
     }
+    let count = items.len();
+    let mut rendered = format!(
+        "{} conflict{}\n",
+        output::bold_red(&count.to_string()),
+        if count == 1 { "" } else { "s" }
+    );
+    render_conflict_children(&mut rendered, &tree, "", 0);
+    print!("{rendered}");
     Ok(0)
-}
-
-fn items_is_empty(store: &mut Store, working_copy: Id) -> Result<bool> {
-    let Some(commit) = graph::load_commit(store, working_copy)? else {
-        return Ok(true);
-    };
-    Ok(tree::flatten(store, commit.root_tree)?
-        .iter()
-        .all(|entry| entry.kind != tree::KIND_CONFLICT))
 }
 
 fn choose<'a>(conflict: &'a Conflict, take: &str) -> Option<&'a ConflictValue> {

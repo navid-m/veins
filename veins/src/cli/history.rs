@@ -537,11 +537,26 @@ fn print_tree(
     for (index, entry) in tree.entries.iter().enumerate() {
         let last = index + 1 == tree.entries.len();
         output.push_str(prefix);
-        output.push_str(if last { "`-- " } else { "|-- " });
-        output.push_str(&String::from_utf8_lossy(&entry.name));
+        output.push_str(&super::output::branch(
+            depth,
+            if last { "└─ " } else { "├─ " },
+        ));
+        let name = String::from_utf8_lossy(&entry.name);
+        let name = match entry.kind {
+            tree::KIND_SUBTREE => super::output::bold_cyan(&format!("{name}/")),
+            tree::KIND_EXECUTABLE => super::output::green(&name),
+            tree::KIND_SYMLINK => super::output::magenta(&name),
+            tree::KIND_SUBMODULE => super::output::blue(&name),
+            tree::KIND_CONFLICT => super::output::bold_red(&name),
+            _ => name.into_owned(),
+        };
+        output.push_str(&name);
         output.push('\n');
         if entry.kind == KIND_SUBTREE {
-            let next = format!("{prefix}{}", if last { "    " } else { "|   " });
+            let next = format!(
+                "{prefix}{}",
+                super::output::branch(depth, if last { "   " } else { "│  " })
+            );
             if !print_tree(store, entry.target, &next, depth + 1, output)? {
                 return Ok(false);
             }
@@ -593,7 +608,7 @@ pub fn list(arguments: &[String]) -> Result<u8> {
             println!("{}", String::from_utf8_lossy(&entry.path));
         }
     } else {
-        let mut rendered = String::from(".\n");
+        let mut rendered = format!("{}\n", output::bold_cyan("."));
         if !print_tree(&mut store, commit.root_tree, "", 0, &mut rendered)? {
             return Err(Error::new("cannot read tree"));
         }

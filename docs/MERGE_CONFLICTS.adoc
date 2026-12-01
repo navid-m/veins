@@ -95,7 +95,11 @@ You should see something like:
 C story.txt
 1 conflict(s)
 1 conflicted commit(s) in ancestry
-story.txt: text conflict (base 1-1, ours 1-1, theirs 1-1)
+1 conflict
+└─ story.txt  text
+   ├─ ours   1-1
+   ├─ theirs 1-1
+   └─ base   1-1
 ----
 
 The `C` means the path is conflicted in the working-copy commit.
