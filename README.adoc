@@ -23,6 +23,8 @@ Measured with the Veins C++ build (v0.0.1), the Veins Rust build (v0.1.0), and G
 | Object store after 5 revisions, 20 MiB file | 2.38 MiB | 2.38 MiB | 5.24 MiB
 |===
 
+It can be observed that Veins is consistently faster than Git, both in terms of ergonomics and terseness of commands, and in responsiveness. It also benefits from memory safety guarantees by using modern C++, and minimal unsafe Rust code.
+
 '''
 
 (C) Navid M. - GPL-3.0-only.
