@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -72,7 +73,8 @@ struct Index {
 
 Result<Index> decode_index(
     std::vector<std::uint8_t> data,
-    const std::optional<std::array<std::uint8_t, 32>>& expected_pack_trailer = std::nullopt);
+    const std::optional<std::array<std::uint8_t, 32>>& expected_pack_trailer = std::nullopt,
+    bool verify_hash = true);
 
 struct RecordMeta {
     Id id{};
@@ -84,6 +86,8 @@ struct RecordMeta {
 struct PackOutput {
     std::vector<std::uint8_t> pack;
     std::vector<std::uint8_t> index;
+    std::vector<RecordMeta> records;
+    std::array<std::uint8_t, 32> trailer{};
     std::string name;
     std::size_t count = 0;
 };
@@ -93,7 +97,7 @@ std::vector<std::uint8_t> encode_index(const std::vector<RecordMeta>& records,
                                        const std::array<std::uint8_t, 32>& trailer);
 
 int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std::uint64_t limit,
-               int level = 3);
+               int level = 3, std::string* pack_name = nullptr);
 int repack_repository(const fs::path& root, int level, bool verbose);
 
 struct Loc {
@@ -111,6 +115,29 @@ struct MasterEntry {
     Id id{};
     std::uint32_t pack = 0;
     std::uint64_t offset = 0;
+};
+
+struct ObjectIndexEntry {
+    Id id{};
+    Id pack{};
+    std::uint64_t offset = 0;
+};
+
+struct StoreIdHash {
+    std::size_t operator()(const Id& id) const noexcept {
+        std::uint64_t hash = 1469598103934665603ull;
+        for (std::uint8_t byte : id) {
+            hash ^= byte;
+            hash *= 1099511628211ull;
+        }
+        return static_cast<std::size_t>(hash);
+    }
+};
+
+struct StoreIdEq {
+    bool operator()(const Id& a, const Id& b) const noexcept {
+        return std::memcmp(a.data(), b.data(), ID_LEN) == 0;
+    }
 };
 
 struct MasterIndex {
@@ -143,13 +170,22 @@ class Store {
 public:
     Store() = default;
     Store(Store&& other) noexcept
-        : root_(std::move(other.root_)), handles_(std::move(other.handles_)),
+        : root_(std::move(other.root_)), pack_dir_(std::move(other.pack_dir_)),
+          handles_(std::move(other.handles_)), pack_names_(std::move(other.pack_names_)),
+          object_index_(std::move(other.object_index_)),
+          pack_lookup_(std::move(other.pack_lookup_)),
+          object_index_loaded_(other.object_index_loaded_),
           tree_conflict_cache_(std::move(other.tree_conflict_cache_)),
           master_(std::move(other.master_)),
           last_pack_hint_(other.last_pack_hint_.load(std::memory_order_relaxed)) {}
     Store& operator=(Store&& other) noexcept {
         root_ = std::move(other.root_);
+        pack_dir_ = std::move(other.pack_dir_);
         handles_ = std::move(other.handles_);
+        pack_names_ = std::move(other.pack_names_);
+        object_index_ = std::move(other.object_index_);
+        pack_lookup_ = std::move(other.pack_lookup_);
+        object_index_loaded_ = other.object_index_loaded_;
         tree_conflict_cache_ = std::move(other.tree_conflict_cache_);
         master_ = std::move(other.master_);
         last_pack_hint_.store(other.last_pack_hint_.load(std::memory_order_relaxed));
@@ -160,12 +196,15 @@ public:
 
     static Store open_all(const fs::path& root);
     void refresh(const fs::path& root);
+    void note_pack(const fs::path& root, const std::string& name);
+    void load_object_index(const fs::path& root);
 
     std::optional<Loc> find(const Id& id);
     bool contains(const Id& id);
     Result<std::vector<std::uint8_t>> get(const Loc& loc);
     bool append_body(const Id& id, std::uint8_t expected, std::vector<std::uint8_t>& out);
-    std::optional<std::vector<std::uint8_t>> read_body(const Id& id, std::uint8_t expected);
+    std::optional<std::vector<std::uint8_t>> read_body(const Id& id, std::uint8_t expected,
+                                                       bool verify = true);
     bool prefetch_chunks(const std::vector<Id>& ids);
     std::optional<View> read_view(const Id& id);
     std::optional<Operation> read_operation(const Id& id);
@@ -188,9 +227,15 @@ public:
 private:
     bool ensure_index(StoreHandle& handle);
     bool ensure_pack(StoreHandle& handle);
+    void ensure_path(std::size_t index);
     std::optional<MasterEntry> master_entry(const Id& id) const;
     fs::path root_;
+    fs::path pack_dir_;
     std::vector<StoreHandle> handles_;
+    std::vector<std::string> pack_names_;
+    std::unordered_map<Id, ObjectIndexEntry, StoreIdHash, StoreIdEq> object_index_;
+    std::map<Id, std::size_t> pack_lookup_;
+    bool object_index_loaded_ = false;
     std::map<Id, bool> tree_conflict_cache_;
     std::optional<MasterIndex> master_;
     std::atomic<std::size_t> last_pack_hint_{0};
@@ -215,7 +260,7 @@ public:
     }
     std::optional<std::vector<std::uint8_t>> find_cached(std::uint8_t type, const Id& id) const;
 
-    int finish(const fs::path& root);
+    int finish(const fs::path& root, std::string* pack_name = nullptr);
     std::vector<RawObject>& objects() {
         return objects_;
     }

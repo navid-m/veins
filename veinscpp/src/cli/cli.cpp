@@ -20,6 +20,7 @@
 #include <sstream>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace vn {
 
@@ -189,27 +190,34 @@ std::string short_hex(const Id& id) {
     return hex_encode(id).substr(0, 12);
 }
 
-std::string short_change_id(const std::vector<std::string>& ids, std::size_t index) {
-    const std::string& target = ids[index];
-    std::size_t len = std::min<std::size_t>(4, target.size());
-    while (len < target.size()) {
-        const std::string_view prefix(target.data(), len);
-        bool unique = true;
-        for (std::size_t j = 0; j < ids.size(); ++j) {
-            if (j == index)
-                continue;
-            if (ids[j] == target)
-                continue;
-            if (ids[j].starts_with(prefix)) {
-                unique = false;
-                break;
-            }
-        }
-        if (unique)
-            break;
-        ++len;
+std::vector<std::string> short_change_ids(const std::vector<std::string>& ids) {
+    std::vector<std::string> unique;
+    unique.reserve(ids.size());
+    std::unordered_set<std::string> seen;
+    seen.reserve(ids.size());
+    for (const auto& id : ids) {
+        if (seen.insert(id).second)
+            unique.push_back(id);
     }
-    return target.substr(0, len);
+    std::size_t max_len = 0;
+    for (const auto& id : unique)
+        max_len = std::max(max_len, id.size());
+    std::vector<std::unordered_map<std::string, std::size_t>> prefix_counts(max_len + 1);
+    for (std::size_t len = 4; len <= max_len; ++len) {
+        auto& counts = prefix_counts[len];
+        counts.reserve(unique.size() * 2);
+        for (const auto& id : unique)
+            ++counts[id.substr(0, len)];
+    }
+    std::vector<std::string> output;
+    output.reserve(ids.size());
+    for (const auto& id : ids) {
+        std::size_t len = std::min<std::size_t>(4, id.size());
+        while (len < id.size() && prefix_counts[len][id.substr(0, len)] > 1)
+            ++len;
+        output.push_back(id.substr(0, len));
+    }
+    return output;
 }
 
 struct DiffOp {
@@ -218,27 +226,26 @@ struct DiffOp {
     std::size_t bi = 0;
 };
 
-std::vector<std::string> split_lines(Bytes data) {
-    std::vector<std::string> out;
-    std::size_t start = 0;
-    for (std::size_t i = 0; i < data.size(); ++i) {
-        if (data[i] == '\n') {
-            out.emplace_back(reinterpret_cast<const char*>(data.data() + start), i - start);
-            start = i + 1;
+std::vector<std::string_view> split_lines(Bytes data) {
+    std::vector<std::string_view> out;
+    out.reserve(data.size() / 32 + 1);
+    const char* text = reinterpret_cast<const char*>(data.data());
+    const char* cursor = text;
+    const char* end = text + data.size();
+    while (cursor < end) {
+        const char* newline = static_cast<const char*>(std::memchr(cursor, '\n', end - cursor));
+        if (!newline) {
+            out.emplace_back(cursor, static_cast<std::size_t>(end - cursor));
+            break;
         }
-    }
-    if (start < data.size()) {
-        out.emplace_back(reinterpret_cast<const char*>(data.data() + start), data.size() - start);
-    } else if (!data.empty() && data.back() == '\n') {
-        // A trailing newline does not introduce an extra empty line.
-    } else if (data.empty()) {
-        // No lines.
+        out.emplace_back(cursor, static_cast<std::size_t>(newline - cursor));
+        cursor = newline + 1;
     }
     return out;
 }
 
-std::vector<DiffOp> build_ops_lcs(const std::vector<std::string>& a,
-                                  const std::vector<std::string>& b) {
+std::vector<DiffOp> build_ops_lcs(const std::vector<std::string_view>& a,
+                                  const std::vector<std::string_view>& b) {
     const std::size_t n = a.size();
     const std::size_t m = b.size();
     const std::size_t cols = m + 1;
@@ -271,8 +278,8 @@ std::vector<DiffOp> build_ops_lcs(const std::vector<std::string>& a,
     return ops;
 }
 
-std::vector<DiffOp> build_ops_myers(const std::vector<std::string>& a,
-                                    const std::vector<std::string>& b) {
+std::vector<DiffOp> build_ops_myers(const std::vector<std::string_view>& a,
+                                    const std::vector<std::string_view>& b) {
     const int n = static_cast<int>(a.size());
     const int m = static_cast<int>(b.size());
     const int max_d = n + m;
@@ -343,8 +350,8 @@ std::vector<DiffOp> build_ops_myers(const std::vector<std::string>& a,
     return ops;
 }
 
-std::vector<DiffOp> build_ops_fallback(const std::vector<std::string>& a,
-                                       const std::vector<std::string>& b) {
+std::vector<DiffOp> build_ops_fallback(const std::vector<std::string_view>& a,
+                                       const std::vector<std::string_view>& b) {
     std::size_t prefix = 0;
     while (prefix < a.size() && prefix < b.size() && a[prefix] == b[prefix])
         ++prefix;
@@ -367,8 +374,8 @@ std::vector<DiffOp> build_ops_fallback(const std::vector<std::string>& a,
     return ops;
 }
 
-std::vector<DiffOp> build_ops(const std::vector<std::string>& a,
-                              const std::vector<std::string>& b) {
+std::vector<DiffOp> build_ops(const std::vector<std::string_view>& a,
+                              const std::vector<std::string_view>& b) {
     const std::size_t n = a.size();
     const std::size_t m = b.size();
     if (n == 0 && m == 0)
@@ -383,7 +390,7 @@ std::vector<DiffOp> build_ops(const std::vector<std::string>& a,
     return build_ops_fallback(a, b);
 }
 
-void render_unified(const std::vector<std::string>& a, const std::vector<std::string>& b) {
+void render_unified(const std::vector<std::string_view>& a, const std::vector<std::string_view>& b) {
     const auto ops = build_ops(a, b);
     std::vector<std::size_t> changes;
     for (std::size_t i = 0; i < ops.size(); ++i) {
@@ -395,6 +402,22 @@ void render_unified(const std::vector<std::string>& a, const std::vector<std::st
     std::size_t old_seen = 0;
     std::size_t new_seen = 0;
     std::size_t ci = 0;
+    const bool colored = colors_enabled();
+    std::string buffer;
+    buffer.reserve(1 << 20);
+    auto flush = [&]() {
+        if (!buffer.empty()) {
+            std::cout.write(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            buffer.clear();
+        }
+    };
+    auto emit = [&](char prefix, std::string_view text) {
+        buffer.push_back(prefix);
+        buffer.append(text);
+        buffer.push_back('\n');
+        if (buffer.size() >= (1 << 20))
+            flush();
+    };
     while (ci < changes.size()) {
         const std::size_t first = changes[ci];
         std::size_t start = first > context ? first - context : 0;
@@ -431,28 +454,54 @@ void render_unified(const std::vector<std::string>& a, const std::vector<std::st
         }
         const std::size_t old_start = old_seen + (old_count > 0 ? 1 : 0);
         const std::size_t new_start = new_seen + (new_count > 0 ? 1 : 0);
-        std::cout << "@@ -" << old_start << "," << old_count << " +" << new_start << ","
-                  << new_count << " @@\n";
+        if (colored) {
+            std::cout << "@@ -" << old_start << "," << old_count << " +" << new_start << ","
+                      << new_count << " @@\n";
+        } else {
+            buffer.append("@@ -");
+            buffer.append(std::to_string(old_start));
+            buffer.push_back(',');
+            buffer.append(std::to_string(old_count));
+            buffer.append(" +");
+            buffer.append(std::to_string(new_start));
+            buffer.push_back(',');
+            buffer.append(std::to_string(new_count));
+            buffer.append(" @@\n");
+            if (buffer.size() >= (1 << 20))
+                flush();
+        }
         while (pos < end) {
             const auto& op = ops[pos];
             if (op.tag == ' ') {
-                std::cout << " " << a[op.ai] << "\n";
+                if (colored)
+                    std::cout << " " << a[op.ai] << "\n";
+                else
+                    emit(' ', a[op.ai]);
                 ++old_seen;
                 ++new_seen;
             } else if (op.tag == '-') {
-                print_colored("-", Color::Red, false, false);
-                print_colored(a[op.ai], Color::Red, false, false);
-                std::cout << "\n";
+                if (colored) {
+                    print_colored("-", Color::Red, false, false);
+                    print_colored(a[op.ai], Color::Red, false, false);
+                    std::cout << "\n";
+                } else {
+                    emit('-', a[op.ai]);
+                }
                 ++old_seen;
             } else {
-                print_colored("+", Color::Green, false, false);
-                print_colored(b[op.bi], Color::Green, false, false);
-                std::cout << "\n";
+                if (colored) {
+                    print_colored("+", Color::Green, false, false);
+                    print_colored(b[op.bi], Color::Green, false, false);
+                    std::cout << "\n";
+                } else {
+                    emit('+', b[op.bi]);
+                }
                 ++new_seen;
             }
             ++pos;
         }
     }
+    flush();
 }
 
 bool contains_nul(Bytes data) {
@@ -1002,6 +1051,7 @@ int run_log(const std::vector<std::string>& args) {
     const int snap = snapshot_run(*root, store);
     if (snap != 0)
         return snap;
+    store.preload();
     auto view = current_view(*root, store);
     if (!view) {
         error_prefix();
@@ -1078,14 +1128,14 @@ int run_log(const std::vector<std::string>& args) {
     std::vector<std::string> change_ids;
     for (const auto& rec : recs)
         change_ids.push_back(rec.change);
+    const auto short_ids = short_change_ids(change_ids);
     std::size_t w_commit = 12;
     std::size_t w_change = 6;
     std::size_t w_date = 19;
     std::size_t w_author = 6;
     std::unordered_map<std::string, std::size_t> change_counts;
     for (std::size_t i = 0; i < recs.size(); ++i) {
-        const auto cid = short_change_id(change_ids, i);
-        w_change = std::max(w_change, cid.size());
+        w_change = std::max(w_change, short_ids[i].size());
         w_author = std::max(w_author, recs[i].author.size());
         ++change_counts[recs[i].change];
     }
@@ -1113,7 +1163,7 @@ int run_log(const std::vector<std::string>& args) {
         Color marker_color = Color::Default;
         if (is_wc)
             marker_color = rec.has_changes ? Color::BrightCyan : Color::Red;
-        const auto cid = short_change_id(change_ids, i);
+        const auto& cid = short_ids[i];
         const auto stamp = format_utc(rec.seconds);
         print_cell(marker, 1, marker_color, false);
         std::cout << " ";

@@ -28,6 +28,17 @@ namespace vn {
 namespace {
 PromisorFetcher promisor_fetcher;
 PromisorBatchFetcher promisor_batch_fetcher;
+thread_local bool compact_suppressed = false;
+
+struct CompactGuard {
+    bool previous = compact_suppressed;
+    CompactGuard() {
+        compact_suppressed = true;
+    }
+    ~CompactGuard() {
+        compact_suppressed = previous;
+    }
+};
 
 struct FastIdHash {
     std::size_t operator()(const Id& id) const noexcept {
@@ -450,7 +461,8 @@ std::optional<std::size_t> Index::find(const Id& id) const {
 
 Result<Index>
 decode_index(std::vector<std::uint8_t> data,
-             const std::optional<std::array<std::uint8_t, 32>>& expected_pack_trailer) {
+             const std::optional<std::array<std::uint8_t, 32>>& expected_pack_trailer,
+             bool verify_hash) {
     constexpr std::size_t base = 1032 + 64;
     if (data.size() < base)
         return fail(ErrorKind::UnexpectedEnd, 0);
@@ -488,9 +500,12 @@ decode_index(std::vector<std::uint8_t> data,
     std::memcpy(index.offsets.data(), data.data() + 1032 + count * 32, count * 8);
     std::memcpy(index.pack_trailer.data(), data.data() + 1032 + count * 32 + count * 8, 32);
     const std::size_t index_trailer_off = data.size() - 32;
-    const auto digest = blake3_hash(Bytes(data.data(), index_trailer_off));
-    if (!equals(Bytes(digest.data(), digest.size()), Bytes(data.data() + index_trailer_off, 32)))
-        return fail(ErrorKind::HashMismatch, index_trailer_off);
+    if (verify_hash) {
+        const auto digest = blake3_hash(Bytes(data.data(), index_trailer_off));
+        if (!equals(Bytes(digest.data(), digest.size()),
+                    Bytes(data.data() + index_trailer_off, 32)))
+            return fail(ErrorKind::HashMismatch, index_trailer_off);
+    }
     if (expected_pack_trailer &&
         !equals(Bytes(index.pack_trailer.data(), 32), Bytes(expected_pack_trailer->data(), 32)))
         return fail(ErrorKind::Corrupt, index_trailer_off);
@@ -1076,11 +1091,196 @@ PackOutput encode_pack(const std::vector<RawObject>& objects, int level) {
     output.index = encode_index(metas, trailer);
     output.name = hex_encode(Bytes(trailer.data(), trailer.size()));
     output.count = metas.size();
+    output.trailer = trailer;
+    output.records = std::move(metas);
     output.pack = std::move(pack);
     return output;
 }
 
-static int write_pack_output(const fs::path& root, const PackOutput& output, std::uint64_t limit) {
+struct PackOrder {
+    std::uint64_t mtime_ns = 0;
+    std::vector<std::string> names;
+};
+
+constexpr std::size_t PACK_ORDER_MIN = 32;
+
+static fs::path pack_order_file(const fs::path& root) {
+    return veins_dir(root) / "store" / "packs.order";
+}
+
+static std::uint64_t dir_mtime_ns(const fs::path& path) {
+    const auto info = stat_path(path);
+    return info ? info->mtime_ns : 0;
+}
+
+static PackOrder load_pack_order(const fs::path& root) {
+    PackOrder order;
+    auto data = read_file_opt(pack_order_file(root));
+    if (!data)
+        return order;
+    std::string_view text(reinterpret_cast<const char*>(data->data()), data->size());
+    const std::size_t first_end = text.find('\n');
+    if (first_end == std::string_view::npos || first_end == 0)
+        return order;
+    std::uint64_t stamp = 0;
+    for (std::size_t i = 0; i < first_end; ++i) {
+        if (text[i] < '0' || text[i] > '9')
+            return order;
+        stamp = stamp * 10 + static_cast<std::uint64_t>(text[i] - '0');
+    }
+    order.mtime_ns = stamp;
+    std::size_t start = first_end + 1;
+    while (start < text.size()) {
+        const std::size_t end = text.find('\n', start);
+        const std::size_t stop = end == std::string_view::npos ? text.size() : end;
+        if (stop > start && stop - start > 6 &&
+            text.substr(stop - 6, 6) == ".vpack")
+            order.names.emplace_back(text.substr(start, stop - start));
+        if (end == std::string_view::npos)
+            break;
+        start = end + 1;
+    }
+    return order;
+}
+
+static bool pack_order_fresh(const fs::path& root, const PackOrder& order) {
+    return order.mtime_ns != 0 && order.mtime_ns == dir_mtime_ns(packs_dir(root));
+}
+
+static void save_pack_order(const fs::path& root, const std::vector<std::string>& names) {
+    if (names.size() < PACK_ORDER_MIN) {
+        (void)remove_file(pack_order_file(root));
+        return;
+    }
+    std::string text = std::to_string(dir_mtime_ns(packs_dir(root)));
+    text.push_back('\n');
+    text.reserve(text.size() + names.size() * 70);
+    for (const auto& name : names) {
+        text.append(name);
+        text.push_back('\n');
+    }
+    (void)write_file(pack_order_file(root), bytes_of(text));
+}
+
+static void update_pack_order(const fs::path& root, const std::string& name) {
+    auto order = load_pack_order(root);
+    auto& names = order.names;
+    names.erase(std::remove(names.begin(), names.end(), name), names.end());
+    names.insert(names.begin(), name);
+    save_pack_order(root, names);
+}
+
+static fs::path object_index_file(const fs::path& root) {
+    return veins_dir(root) / "store" / "objects.index";
+}
+
+static fs::path object_count_file(const fs::path& root) {
+    return veins_dir(root) / "store" / "objects.count";
+}
+
+static std::vector<std::uint8_t> encode_object_records(const std::vector<RecordMeta>& records,
+                                                       const std::array<std::uint8_t, 32>& pack) {
+    std::vector<std::uint8_t> out;
+    out.reserve(records.size() * 72);
+    for (const auto& record : records) {
+        out.insert(out.end(), record.id.begin(), record.id.end());
+        out.insert(out.end(), pack.begin(), pack.end());
+        for (int i = 0; i < 8; ++i)
+            out.push_back(static_cast<std::uint8_t>((record.offset >> (i * 8)) & 255u));
+    }
+    return out;
+}
+
+static void write_object_count(const fs::path& root, std::size_t count) {
+    const std::string text = std::to_string(static_cast<unsigned long long>(count));
+    (void)write_file(object_count_file(root), bytes_of(text));
+}
+
+static std::optional<std::size_t> read_object_count(const fs::path& root) {
+    auto data = read_file_opt(object_count_file(root));
+    if (!data)
+        return std::nullopt;
+    std::size_t value = 0;
+    for (std::uint8_t byte : *data) {
+        if (byte < '0' || byte > '9')
+            return std::nullopt;
+        value = value * 10 + static_cast<std::size_t>(byte - '0');
+    }
+    return value;
+}
+
+static bool rebuild_object_index(const fs::path& root,
+                                 const std::vector<std::string>& packs) {
+    std::vector<std::uint8_t> records;
+    records.reserve(packs.size() * 64);
+    for (const auto& name : packs) {
+        const std::string base = name.substr(0, name.size() - 6);
+        const fs::path index_path = packs_dir(root) / path_from_bytes(base + ".vidx");
+        auto data = read_file_opt(index_path, MAX_STORE_PACK_BYTES);
+        if (!data)
+            return false;
+        auto decoded = decode_index(std::move(*data), std::nullopt, false);
+        if (!decoded)
+            return false;
+        for (std::size_t i = 0; i < decoded->ids.size(); ++i) {
+            RecordMeta record{decoded->ids[i], decoded->offsets[i], 0, 0};
+            auto encoded = encode_object_records({record}, decoded->pack_trailer);
+            records.insert(records.end(), encoded.begin(), encoded.end());
+        }
+    }
+    if (!write_file(object_index_file(root), bytes_of(records)))
+        return false;
+    write_object_count(root, packs.size());
+    return true;
+}
+
+static void update_object_index(const fs::path& root, const PackOutput& output,
+                                const std::vector<std::string>& packs) {
+    if (packs.size() < PACK_ORDER_MIN)
+        return;
+    const auto count = read_object_count(root);
+    if (packs.size() == PACK_ORDER_MIN || count != packs.size() - 1) {
+        (void)rebuild_object_index(root, packs);
+        return;
+    }
+    const auto records = encode_object_records(output.records, output.trailer);
+    if (!records.empty())
+        (void)append_file(object_index_file(root), bytes_of(records));
+    write_object_count(root, packs.size());
+}
+
+static bool should_compact(const fs::path& root) {
+    const auto order = load_pack_order(root);
+    if (order.names.size() != 65)
+        return false;
+    std::uint64_t total = 0;
+    for (const auto& name : order.names) {
+        const auto size = path_file_size(packs_dir(root) / path_from_bytes(name));
+        if (!size)
+            return false;
+        total += *size;
+        if (total > 64ull * 1024ull * 1024ull)
+            return false;
+    }
+    return true;
+}
+
+static std::string compact_now(const fs::path& root) {
+    CompactGuard guard;
+    if (repack_repository(root, 2, false) != 0)
+        return {};
+    std::vector<std::string> packs;
+    for (const auto& name : list_directory(packs_dir(root))) {
+        if (name.size() > 6 && name.compare(name.size() - 6, 6, ".vpack") == 0)
+            packs.push_back(name);
+    }
+    if (packs.size() == 1)
+        return packs.front();
+    return {};
+}
+
+static int write_pack_output(const fs::path& root, const PackOutput& output, std::uint64_t limit,
+                             std::string* final_name = nullptr) {
     if (output.count == 0)
         return 0;
     if (limit > 0 && output.pack.size() + output.index.size() > limit)
@@ -1097,13 +1297,28 @@ static int write_pack_output(const fs::path& root, const PackOutput& output, std
         (void)remove_file(pfinal);
         return 1;
     }
+    update_pack_order(root, output.name + ".vpack");
+    const auto order = load_pack_order(root);
+    update_object_index(root, output, order.names);
+    std::string final = output.name + ".vpack";
+    if (!compact_suppressed && should_compact(root)) {
+        const auto compacted = compact_now(root);
+        if (!compacted.empty())
+            final = compacted;
+    }
+    if (final_name)
+        *final_name = std::move(final);
     return 0;
 }
 
 int write_pack(const fs::path& root, const std::vector<RawObject>& objects, std::uint64_t limit,
-               int level) {
+               int level, std::string* pack_name) {
     PackOutput output = encode_pack(objects, level);
-    return write_pack_output(root, output, limit);
+    std::string final_name;
+    const int result = write_pack_output(root, output, limit, &final_name);
+    if (result == 0 && pack_name)
+        *pack_name = std::move(final_name);
+    return result;
 }
 
 int repack_repository(const fs::path& root, int level, bool verbose) {
@@ -1180,6 +1395,9 @@ int repack_repository(const fs::path& root, int level, bool verbose) {
             continue;
         (void)remove_file(dir / path_from_bytes(name));
     }
+    save_pack_order(root, {output.name + ".vpack"});
+    (void)remove_file(object_index_file(root));
+    (void)remove_file(object_count_file(root));
     if (verbose) {
         info_prefix();
         std::cout << "repacked " << output.count << " objects, " << (before / 1024) << " KiB -> "
@@ -1338,7 +1556,7 @@ static bool handle_index(StoreHandle& handle) {
     auto data = read_file_opt(idx_path, MAX_STORE_PACK_BYTES);
     if (!data)
         return false;
-    auto decoded = decode_index(std::move(*data));
+    auto decoded = decode_index(std::move(*data), std::nullopt, false);
     if (!decoded)
         return false;
     if (name != hex_encode(Bytes(decoded->pack_trailer.data(), 32)))
@@ -1349,6 +1567,14 @@ static bool handle_index(StoreHandle& handle) {
 
 bool Store::ensure_index(StoreHandle& handle) {
     return handle_index(handle);
+}
+
+void Store::ensure_path(std::size_t index) {
+    if (index >= handles_.size() || index >= pack_names_.size())
+        return;
+    auto& handle = handles_[index];
+    if (handle.path.empty())
+        handle.path = pack_dir_ / path_from_bytes(pack_names_[index]);
 }
 
 bool Store::ensure_pack(StoreHandle& handle) {
@@ -1376,31 +1602,82 @@ static std::uint64_t handle_mtime(const fs::path& path) {
 Store Store::open_all(const fs::path& root) {
     Store store;
     store.root_ = root;
-    for (const auto& name : list_directory(packs_dir(root))) {
-        if (name.size() <= 6)
-            continue;
-        if (name.compare(name.size() - 6, 6, ".vpack") != 0)
-            continue;
-        StoreHandle handle;
-        handle.path = packs_dir(root) / path_from_bytes(name);
-        handle.mtime_ns = handle_mtime(handle.path);
-        store.handles_.push_back(std::move(handle));
+    const fs::path dir = packs_dir(root);
+    PackOrder order = load_pack_order(root);
+    if (!pack_order_fresh(root, order)) {
+        std::vector<std::string> packs;
+        for (const auto& name : list_directory(dir)) {
+            if (name.size() > 6 && name.compare(name.size() - 6, 6, ".vpack") == 0)
+                packs.push_back(name);
+        }
+        std::vector<std::pair<std::uint64_t, std::string>> info;
+        info.reserve(packs.size());
+        for (const auto& name : packs)
+            info.emplace_back(handle_mtime(dir / path_from_bytes(name)), name);
+        std::sort(info.begin(), info.end(), [](const auto& a, const auto& b) {
+            if (a.first != b.first)
+                return a.first > b.first;
+            return a.second < b.second;
+        });
+        order.names.clear();
+        order.names.reserve(info.size());
+        for (auto& entry : info)
+            order.names.push_back(std::move(entry.second));
+        save_pack_order(root, order.names);
     }
-    std::sort(store.handles_.begin(), store.handles_.end(),
-              [](const StoreHandle& a, const StoreHandle& b) {
-                  if (a.mtime_ns != b.mtime_ns)
-                      return a.mtime_ns > b.mtime_ns;
-                  return a.path < b.path;
-              });
+    store.pack_names_ = order.names;
+    store.pack_dir_ = dir;
+    store.handles_.resize(order.names.size());
+    store.load_object_index(root);
     return store;
 }
 
+void Store::load_object_index(const fs::path& root) {
+    object_index_.clear();
+    pack_lookup_.clear();
+    object_index_loaded_ = false;
+    if (pack_names_.size() < PACK_ORDER_MIN)
+        return;
+    const auto count = read_object_count(root);
+    if (!count || *count != pack_names_.size())
+        return;
+    auto data = read_file_opt(object_index_file(root), MAX_STORE_PACK_BYTES);
+    if (!data || data->size() % 72 != 0)
+        return;
+    for (std::size_t i = 0; i < pack_names_.size(); ++i) {
+        const std::string& name = pack_names_[i];
+        if (name.size() <= 6)
+            continue;
+        Id trailer{};
+        if (hex_decode(std::string_view(name).substr(0, name.size() - 6),
+                       MutBytes(trailer.data(), trailer.size())))
+            pack_lookup_.emplace(trailer, i);
+    }
+    const std::size_t records = data->size() / 72;
+    object_index_.reserve(records);
+    for (std::size_t i = 0; i < records; ++i) {
+        const std::uint8_t* record = data->data() + i * 72;
+        ObjectIndexEntry entry;
+        std::memcpy(entry.id.data(), record, 32);
+        std::memcpy(entry.pack.data(), record + 32, 32);
+        for (int b = 0; b < 8; ++b)
+            entry.offset |= static_cast<std::uint64_t>(record[64 + b]) << (b * 8);
+        if (pack_lookup_.find(entry.pack) == pack_lookup_.end())
+            continue;
+        object_index_[entry.id] = std::move(entry);
+    }
+    object_index_loaded_ = true;
+}
+
 void Store::preload() {
+    if (object_index_loaded_)
+        return;
     if (master_ && master_->complete)
         return;
     bool complete = true;
-    for (auto& handle : handles_) {
-        if (!ensure_index(handle))
+    for (std::size_t i = 0; i < handles_.size(); ++i) {
+        ensure_path(i);
+        if (!ensure_index(handles_[i]))
             complete = false;
     }
 
@@ -1458,35 +1735,68 @@ std::optional<MasterEntry> Store::master_entry(const Id& id) const {
     return *it;
 }
 
-void Store::refresh(const fs::path& root) {
-    const fs::path dir = packs_dir(root);
-    std::unordered_set<std::string> known;
-    known.reserve(handles_.size());
-    for (const auto& handle : handles_)
-        known.insert(basename_string(handle.path));
-    bool added = false;
-    for (const auto& name : list_directory(dir)) {
-        if (name.size() <= 6)
-            continue;
-        if (name.compare(name.size() - 6, 6, ".vpack") != 0)
-            continue;
-        if (!known.insert(name).second)
-            continue;
-        StoreHandle handle;
-        handle.path = dir / path_from_bytes(name);
-        handle.mtime_ns = handle_mtime(handle.path);
-        handles_.push_back(std::move(handle));
-        added = true;
-    }
-    if (!added)
+void Store::note_pack(const fs::path& root, const std::string& name) {
+    if (name.empty())
         return;
+    for (const auto& existing : pack_names_) {
+        if (existing == name)
+            return;
+    }
+    (void)root;
+    handles_.insert(handles_.begin(), StoreHandle{});
+    pack_names_.insert(pack_names_.begin(), name);
+    object_index_.clear();
+    pack_lookup_.clear();
+    object_index_loaded_ = false;
     master_.reset();
     last_pack_hint_.store(0, std::memory_order_relaxed);
-    std::sort(handles_.begin(), handles_.end(), [](const StoreHandle& a, const StoreHandle& b) {
-        if (a.mtime_ns != b.mtime_ns)
-            return a.mtime_ns > b.mtime_ns;
-        return a.path < b.path;
-    });
+}
+
+void Store::refresh(const fs::path& root) {
+    const auto order = load_pack_order(root);
+    if (order.names.empty()) {
+        *this = Store::open_all(root);
+        return;
+    }
+    if (order.names.size() == pack_names_.size()) {
+        bool same = true;
+        for (std::size_t i = 0; i < order.names.size(); ++i) {
+            if (order.names[i] != pack_names_[i]) {
+                same = false;
+                break;
+            }
+        }
+        if (same)
+            return;
+    }
+    std::unordered_map<std::string, std::size_t> current;
+    current.reserve(pack_names_.size());
+    for (std::size_t i = 0; i < pack_names_.size(); ++i)
+        current.emplace(pack_names_[i], i);
+    std::unordered_set<std::string> ordered_names(order.names.begin(), order.names.end());
+    for (const auto& name : pack_names_) {
+        if (!ordered_names.contains(name)) {
+            *this = Store::open_all(root);
+            return;
+        }
+    }
+    std::vector<StoreHandle> merged;
+    merged.reserve(order.names.size());
+    std::vector<std::string> merged_names;
+    merged_names.reserve(order.names.size());
+    for (const auto& name : order.names) {
+        const auto found = current.find(name);
+        if (found != current.end()) {
+            merged.push_back(std::move(handles_[found->second]));
+        } else {
+            merged.emplace_back();
+        }
+        merged_names.push_back(name);
+    }
+    handles_ = std::move(merged);
+    pack_names_ = std::move(merged_names);
+    master_.reset();
+    last_pack_hint_.store(0, std::memory_order_relaxed);
 }
 
 static std::optional<Loc> read_record_loc_at(StoreHandle& handle, std::size_t pack_index,
@@ -1533,8 +1843,21 @@ static std::optional<Loc> read_record_loc(StoreHandle& handle, std::size_t pack_
 }
 
 std::optional<Loc> Store::find(const Id& id) {
+    if (object_index_loaded_) {
+        const auto found = object_index_.find(id);
+        if (found != object_index_.end()) {
+            const auto pack = pack_lookup_.find(found->second.pack);
+            if (pack != pack_lookup_.end()) {
+                ensure_path(pack->second);
+                if (auto loc = read_record_loc(handles_[pack->second], pack->second,
+                                               found->second.offset, id))
+                    return loc;
+            }
+        }
+    }
     if (const auto entry = master_entry(id)) {
         const std::size_t pack = entry->pack;
+        ensure_path(pack);
         if (auto loc = read_record_loc(handles_[pack], pack, entry->offset, id)) {
             last_pack_hint_.store(pack, std::memory_order_relaxed);
             return loc;
@@ -1546,6 +1869,7 @@ std::optional<Loc> Store::find(const Id& id) {
     }
 
     auto try_pack = [&](std::size_t index) -> std::optional<Loc> {
+        ensure_path(index);
         auto& handle = handles_[index];
         if (!ensure_index(handle))
             return std::nullopt;
@@ -1576,7 +1900,9 @@ bool Store::contains(const Id& id) {
         return true;
     if (master_ && master_->complete)
         return false;
-    for (auto& handle : handles_) {
+    for (std::size_t i = 0; i < handles_.size(); ++i) {
+        ensure_path(i);
+        auto& handle = handles_[i];
         if (!ensure_index(handle))
             continue;
         if (handle.index->find(id))
@@ -1636,7 +1962,8 @@ Result<std::vector<std::uint8_t>> Store::get(const Loc& loc) {
     return get_loc(handles_[loc.pack_index], loc, 0);
 }
 
-std::optional<std::vector<std::uint8_t>> Store::read_body(const Id& id, std::uint8_t expected) {
+std::optional<std::vector<std::uint8_t>> Store::read_body(const Id& id, std::uint8_t expected,
+                                                          bool verify) {
     auto loc = find(id);
     if (!loc && expected == TYPE_CHUNK && promisor_fetcher && !root_.empty()) {
         if (promisor_fetcher(root_, id)) {
@@ -1649,9 +1976,11 @@ std::optional<std::vector<std::uint8_t>> Store::read_body(const Id& id, std::uin
     auto body = get(*loc);
     if (!body)
         return std::nullopt;
-    const Id computed = object_id(expected, bytes_of(*body));
-    if (std::memcmp(computed.data(), id.data(), ID_LEN) != 0)
-        return std::nullopt;
+    if (verify) {
+        const Id computed = object_id(expected, bytes_of(*body));
+        if (std::memcmp(computed.data(), id.data(), ID_LEN) != 0)
+            return std::nullopt;
+    }
     return std::move(*body);
 }
 
@@ -1839,12 +2168,12 @@ std::optional<std::vector<std::uint8_t>> Writer::find_cached(std::uint8_t type,
     return std::nullopt;
 }
 
-int Writer::finish(const fs::path& root) {
+int Writer::finish(const fs::path& root, std::string* pack_name) {
     if (quota_hit_)
         return 2;
     // Commits favour latency; `vn repack` re-compresses the history afterwards.
     constexpr int commit_level = 2;
-    return write_pack(root, objects_, limit_, commit_level);
+    return write_pack(root, objects_, limit_, commit_level, pack_name);
 }
 
 
@@ -2198,11 +2527,14 @@ Status Txn::finish_chain(std::vector<ChainedOperation> operations) {
         op_parents.assign(1, last_op);
     }
 
-    if (writer_.finish(root_) != 0) {
+    std::string pack_name;
+    if (writer_.finish(root_, &pack_name) != 0) {
         error_prefix();
         std::cout << "failed to write object pack\n";
         return fail_io("failed to write object pack");
     }
+    if (store_ && !pack_name.empty())
+        store_->note_pack(root_, pack_name);
     if (!write_head(root_, last_op))
         return fail_io("failed to write operation head");
     for (const auto& parent : parents_)
@@ -2265,8 +2597,13 @@ bool has_changes(Store& store, const LoadedCommit& loaded) {
             return true;
         return !id_equal(parent->commit.root_tree, loaded.commit.root_tree);
     }
-    const auto entries = flatten_tree(store, loaded.commit.root_tree);
-    return !entries.empty();
+    const auto entries = store.read_body(loaded.commit.root_tree, TYPE_TREE);
+    if (!entries)
+        return true;
+    const auto tree = decode_tree(bytes_of(*entries));
+    if (!tree)
+        return true;
+    return !tree->entries.empty();
 }
 
 std::vector<Id> collect_commits(Store& store, std::span<const Id> start) {
@@ -2637,43 +2974,133 @@ bool tree_conflicted(Store& store, const Id& tree_id) {
     return conflicted_into(store, tree_id, 0);
 }
 
+static void append_flat_side(Store& store, std::vector<TreeChange>& out, std::string path,
+                             std::uint8_t kind, const Id& target, bool old_side) {
+    if (kind == KIND_SUBTREE) {
+        std::vector<FlatEntry> entries;
+        if (!path.empty())
+            path.push_back('/');
+        (void)flatten_into(store, target, path, entries, 0);
+        for (auto& entry : entries) {
+            if (old_side) {
+                out.push_back(TreeChange{std::move(entry.path), entry.kind, KIND_MISSING,
+                                         entry.target, std::nullopt});
+            } else {
+                out.push_back(TreeChange{std::move(entry.path), KIND_MISSING, entry.kind,
+                                         std::nullopt, entry.target});
+            }
+        }
+        return;
+    }
+    if (old_side)
+        out.push_back(TreeChange{std::move(path), kind, KIND_MISSING, target, std::nullopt});
+    else
+        out.push_back(TreeChange{std::move(path), KIND_MISSING, kind, std::nullopt, target});
+}
+
+static void append_whole_tree(Store& store, std::vector<TreeChange>& out, const Id& tree,
+                              bool old_side) {
+    std::vector<FlatEntry> entries;
+    std::string prefix;
+    (void)flatten_into(store, tree, prefix, entries, 0);
+    for (auto& entry : entries) {
+        if (old_side) {
+            out.push_back(TreeChange{std::move(entry.path), entry.kind, KIND_MISSING, entry.target,
+                                     std::nullopt});
+        } else {
+            out.push_back(TreeChange{std::move(entry.path), KIND_MISSING, entry.kind, std::nullopt,
+                                     entry.target});
+        }
+    }
+}
+
+static void compare_tree_at(Store& store, const Id& old_id, const Id& new_id,
+                            const std::string& prefix, std::vector<TreeChange>& out,
+                            std::size_t depth) {
+    if (id_equal(old_id, new_id) || depth > MAX_TREE_DEPTH)
+        return;
+    auto old_body = store.read_body(old_id, TYPE_TREE);
+    auto new_body = store.read_body(new_id, TYPE_TREE);
+    if (!old_body || !new_body) {
+        append_whole_tree(store, out, old_id, true);
+        append_whole_tree(store, out, new_id, false);
+        return;
+    }
+    auto old_tree = decode_tree(bytes_of(*old_body));
+    auto new_tree = decode_tree(bytes_of(*new_body));
+    if (!old_tree || !new_tree) {
+        append_whole_tree(store, out, old_id, true);
+        append_whole_tree(store, out, new_id, false);
+        return;
+    }
+    std::size_t i = 0;
+    std::size_t j = 0;
+    while (i < old_tree->entries.size() || j < new_tree->entries.size()) {
+        int take = 0;
+        if (i >= old_tree->entries.size())
+            take = 1;
+        else if (j >= new_tree->entries.size())
+            take = -1;
+        else
+            take = compare(bytes_of(old_tree->entries[i].name), bytes_of(new_tree->entries[j].name));
+        std::string path = prefix;
+        if (take < 0) {
+            const auto& entry = old_tree->entries[i];
+            if (!path.empty())
+                path.push_back('/');
+            path.append(entry.name);
+            append_flat_side(store, out, std::move(path), entry.kind, entry.target, true);
+            ++i;
+        } else if (take > 0) {
+            const auto& entry = new_tree->entries[j];
+            if (!path.empty())
+                path.push_back('/');
+            path.append(entry.name);
+            append_flat_side(store, out, std::move(path), entry.kind, entry.target, false);
+            ++j;
+        } else {
+            const auto& old_entry = old_tree->entries[i];
+            const auto& new_entry = new_tree->entries[j];
+            if (old_entry.kind == new_entry.kind && id_equal(old_entry.target, new_entry.target)) {
+                ++i;
+                ++j;
+                continue;
+            }
+            if (!path.empty())
+                path.push_back('/');
+            path.append(new_entry.name);
+            if (old_entry.kind == KIND_SUBTREE && new_entry.kind == KIND_SUBTREE) {
+                compare_tree_at(store, old_entry.target, new_entry.target, path, out, depth + 1);
+            } else if (old_entry.kind == KIND_SUBTREE || new_entry.kind == KIND_SUBTREE) {
+                append_flat_side(store, out, path, old_entry.kind, old_entry.target, true);
+                append_flat_side(store, out, std::move(path), new_entry.kind, new_entry.target,
+                                 false);
+            } else {
+                out.push_back(TreeChange{std::move(path), old_entry.kind, new_entry.kind,
+                                         old_entry.target, new_entry.target});
+            }
+            ++i;
+            ++j;
+        }
+    }
+}
+
 std::vector<TreeChange> compare_trees(Store& store, std::optional<Id> old_tree,
                                       std::optional<Id> new_tree) {
     if (!old_tree && !new_tree)
         return {};
     if (old_tree && new_tree && id_equal(*old_tree, *new_tree))
         return {};
-    const auto old_entries = flatten_or_empty(store, old_tree);
-    const auto new_entries = flatten_or_empty(store, new_tree);
     std::vector<TreeChange> out;
-    std::size_t i = 0;
-    std::size_t j = 0;
-    while (i < old_entries.size() || j < new_entries.size()) {
-        int take = 0;
-        if (i >= old_entries.size())
-            take = 1;
-        else if (j >= new_entries.size())
-            take = -1;
-        else
-            take = compare(bytes_of(old_entries[i].path), bytes_of(new_entries[j].path));
-        if (take < 0) {
-            out.push_back(TreeChange{old_entries[i].path, old_entries[i].kind, KIND_MISSING,
-                                     old_entries[i].target, std::nullopt});
-            ++i;
-        } else if (take > 0) {
-            out.push_back(TreeChange{new_entries[j].path, KIND_MISSING, new_entries[j].kind,
-                                     std::nullopt, new_entries[j].target});
-            ++j;
-        } else {
-            const auto& o = old_entries[i];
-            const auto& n = new_entries[j];
-            const bool same = o.kind == n.kind && id_equal(o.target, n.target);
-            if (!same)
-                out.push_back(TreeChange{o.path, o.kind, n.kind, o.target, n.target});
-            ++i;
-            ++j;
-        }
+    if (!old_tree) {
+        append_whole_tree(store, out, *new_tree, false);
+        return out;
     }
+    if (!new_tree) {
+        append_whole_tree(store, out, *old_tree, true);
+        return out;
+    }
+    compare_tree_at(store, *old_tree, *new_tree, "", out, 0);
     return out;
 }
 
@@ -2689,7 +3116,7 @@ static bool append_blob_data(Store& store, const Id& id, std::vector<std::uint8_
         out.insert(out.end(), data->begin(), data->end());
         return true;
     }
-    auto body = store.read_body(id, TYPE_BLOB);
+    auto body = store.read_body(id, TYPE_BLOB, false);
     if (!body)
         return false;
     auto blob = decode_blob(bytes_of(*body));

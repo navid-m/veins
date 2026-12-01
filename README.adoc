@@ -7,18 +7,21 @@ It includes a merge/conflict-handling model that does NOT involve placing marker
 Despite being written with Rust, this project has no affiliation with the unusual, contrarian, and otherwise useless hole that is the Rust community.
 
 == Performance
-Measured with Veins v0.1.0 and Git 2.43.0 on Linux 6.14 (AMD Ryzen 5 5600, 12 threads, ext4 on SSD). Each figure is a median over five independent runs; command-latency rows also time seven warm invocations per run. Git auto-gc was disabled to prevent background interference.
 
-[cols="3,1,1,1",options="header"]
-|===
-| Benchmark | Veins | Git | Git / Veins
-| Commit, 20 MiB file, 1% changed | 60.7 ms/commit | 128 ms/commit | 2.11x
-| Initial commit, 10,000 files | 30.0 ms | 1,007 ms | 33.5x
-| Clone, 500 commits, local | 35.7 ms | 143 ms | 4.01x
-| Object store after 5 revisions, 20 MiB file | 2.38 MiB | 5.24 MiB | 2.20x
-|===
+Measured with the Veins C++ build (v0.0.1), the Veins Rust build (v0.1.0), and Git 2.43.0 on Linux 6.14 (AMD Ryzen 5 5600, 12 threads, ext4 on SSD). Each figure is a median over five independent runs; command-latency rows also time seven warm invocations per run. Git auto-gc was disabled to avoid background interference. Pack writes default to no fsync, matching Git's default; set `VN_FSYNC=1` to force durable writes.
 
-Veins outperforms Git on all benchmarks measured.
+[cols="4,1,1,1",options="header"]
+|===
+| Benchmark | Veins (C++) | Veins (Rust) | Git
+| Commit, 300 x 1 KiB revisions | 2.6 ms/commit | 11.2 ms/commit | 3.2 ms/commit
+| Commit, 20 MiB file, 1% changed | 56.5 ms/commit | 60.8 ms/commit | 128 ms/commit
+| Initial commit, 10,000 files | 16.0 ms | 30.6 ms | 1,003 ms
+| Status, 10,000 files, 10 modified | 14.5 ms | 24.9 ms | 9.9 ms
+| Diff, 20 MiB file, 1% changed | 205 ms | 265 ms | 203 ms
+| Log, 500 commits | 6.2 ms | 33.3 ms | 11.8 ms
+| Clone, 500 commits, local | 13.9 ms | 35.3 ms | 187 ms
+| Object store after 5 revisions, 20 MiB file | 2.38 MiB | 2.38 MiB | 5.24 MiB
+|===
 
 '''
 

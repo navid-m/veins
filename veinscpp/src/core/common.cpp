@@ -1146,15 +1146,21 @@ bool write_atomic(const fs::path& tmp_path, const fs::path& final_path, Bytes da
         fs::create_directories(final_path.parent_path(), ec);
     if (!write_file(tmp_path, data))
         return false;
-    if (!sync_file_path(tmp_path)) {
-        remove_file(tmp_path);
-        return false;
+    const char* fsync_value = std::getenv("VN_FSYNC");
+    const bool fsync = fsync_value != nullptr && *fsync_value != '\0' &&
+                       std::strcmp(fsync_value, "0") != 0;
+    if (fsync) {
+        if (!sync_file_path(tmp_path)) {
+            remove_file(tmp_path);
+            return false;
+        }
     }
     if (!replace_file(tmp_path, final_path)) {
         remove_file(tmp_path);
         return false;
     }
-    sync_parent_directory(final_path);
+    if (fsync)
+        sync_parent_directory(final_path);
     return true;
 }
 

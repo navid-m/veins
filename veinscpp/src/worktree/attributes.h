@@ -34,6 +34,9 @@ public:
 
     PathAttributes lookup(std::string_view path) const;
     bool changed_since(std::int64_t cache_written_ms) const;
+    bool empty() const {
+        return rules_.empty();
+    }
 
 private:
     struct Rule {

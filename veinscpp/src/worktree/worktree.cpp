@@ -5,12 +5,16 @@
 
 #include <algorithm>
 #include <atomic>
+#include <condition_variable>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iostream>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <thread>
+#include <unordered_map>
 
 #if !defined(_WIN32)
 #include <dirent.h>
@@ -36,8 +40,16 @@ struct CacheEntry {
 
 struct Cache {
     std::vector<CacheEntry> entries;
+    std::unordered_map<std::string_view, std::size_t> index;
     std::int64_t written_ms = 0;
 };
+
+void build_cache_index(Cache& cache) {
+    cache.index.clear();
+    cache.index.reserve(cache.entries.size() * 2);
+    for (std::size_t i = 0; i < cache.entries.size(); ++i)
+        cache.index.emplace(std::string_view(cache.entries[i].path), i);
+}
 
 std::string join_rel(std::string_view base, std::string_view name) {
     if (base.empty())
@@ -163,10 +175,6 @@ Cache load_cache(const fs::path& root) {
         cache.entries.push_back(CacheEntry{std::move(*path), *size, *mtime, *inode, *kind,
                                            *executable != 0, *target, trusted});
     }
-    std::stable_sort(cache.entries.begin(), cache.entries.end(),
-                     [](const CacheEntry& a, const CacheEntry& b) {
-                         return compare(bytes_of(a.path), bytes_of(b.path)) < 0;
-                     });
     return cache;
 }
 
@@ -191,20 +199,35 @@ bool save_cache(const fs::path& root, const std::vector<CacheEntry>& entries,
     return write_file(final_path, w.view());
 }
 
-const CacheEntry* cache_lookup(const Cache& cache, std::string_view path) {
-    std::size_t lo = 0;
-    std::size_t hi = cache.entries.size();
-    while (lo < hi) {
-        const std::size_t mid = lo + (hi - lo) / 2;
-        const int c = compare(bytes_of(cache.entries[mid].path), bytes_of(path));
-        if (c == 0)
-            return &cache.entries[mid];
-        if (c < 0)
-            lo = mid + 1;
-        else
-            hi = mid;
+bool cache_equal(const std::vector<CacheEntry>& a, const std::vector<CacheEntry>& b) {
+    if (a.size() != b.size())
+        return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (a[i].path != b[i].path || a[i].size != b[i].size ||
+            a[i].mtime_ns != b[i].mtime_ns || a[i].inode != b[i].inode ||
+            a[i].kind != b[i].kind || a[i].executable != b[i].executable ||
+            a[i].trusted != b[i].trusted ||
+            std::memcmp(a[i].target.data(), b[i].target.data(), ID_LEN) != 0)
+            return false;
     }
-    return nullptr;
+    return true;
+}
+
+bool cache_entry_less(const CacheEntry& a, const CacheEntry& b) {
+    return compare(bytes_of(a.path), bytes_of(b.path)) < 0;
+}
+
+void sort_cache(std::vector<CacheEntry>& entries) {
+    if (std::is_sorted(entries.begin(), entries.end(), cache_entry_less))
+        return;
+    std::stable_sort(entries.begin(), entries.end(), cache_entry_less);
+}
+
+const CacheEntry* cache_lookup(const Cache& cache, std::string_view path) {
+    const auto found = cache.index.find(path);
+    if (found == cache.index.end())
+        return nullptr;
+    return &cache.entries[found->second];
 }
 
 Id add_blob_data(Txn& txn, Bytes data) {
@@ -230,31 +253,108 @@ std::optional<Id> empty_tree_id(Txn& txn) {
     return txn.add_object(TYPE_TREE, std::move(*body));
 }
 
-template <typename Function> void parallel_for(std::size_t count, Function function) {
-    if (count == 0)
-        return;
-    std::size_t workers = std::min<std::size_t>(available_cpu_count(), count);
-    workers = std::min<std::size_t>(workers, 16);
-    if (workers <= 1) {
-        for (std::size_t i = 0; i < count; ++i)
-            function(i);
-        return;
+class ParallelPool {
+public:
+    static ParallelPool& instance() {
+        static ParallelPool pool;
+        return pool;
     }
-    std::atomic<std::size_t> next{0};
-    std::vector<std::thread> threads;
-    threads.reserve(workers);
-    for (std::size_t worker = 0; worker < workers; ++worker) {
-        threads.emplace_back([&]() {
-            for (;;) {
-                const std::size_t index = next.fetch_add(1);
-                if (index >= count)
-                    return;
-                function(index);
+
+    void run(std::size_t count, const std::function<void(std::size_t)>& function) {
+        if (count == 0)
+            return;
+        std::size_t workers = available_cpu_count();
+        if (workers == 0)
+            workers = 1;
+        workers = std::min<std::size_t>(workers, count);
+        workers = std::min<std::size_t>(workers, 4);
+        if (workers <= 1) {
+            for (std::size_t i = 0; i < count; ++i)
+                function(i);
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            function_ = &function;
+            count_ = count;
+            next_.store(0, std::memory_order_relaxed);
+            remaining_ = threads_.size();
+            ++generation_;
+        }
+        wake_.notify_all();
+        for (;;) {
+            const std::size_t index = next_.fetch_add(1, std::memory_order_relaxed);
+            if (index >= count)
+                break;
+            function(index);
+        }
+        std::unique_lock<std::mutex> lock(mutex_);
+        done_.wait(lock, [&]() { return remaining_ == 0; });
+        function_ = nullptr;
+        count_ = 0;
+    }
+
+private:
+    ParallelPool() {
+        std::size_t workers = available_cpu_count();
+        if (workers <= 1)
+            return;
+        workers = std::min<std::size_t>(workers, 4) - 1;
+        threads_.reserve(workers);
+        for (std::size_t i = 0; i < workers; ++i)
+            threads_.emplace_back([this]() { worker(); });
+    }
+
+    ~ParallelPool() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stopping_ = true;
+            ++generation_;
+        }
+        wake_.notify_all();
+        for (auto& thread : threads_)
+            thread.join();
+    }
+
+    void worker() {
+        std::size_t seen = 0;
+        for (;;) {
+            std::unique_lock<std::mutex> lock(mutex_);
+            wake_.wait(lock, [&]() { return generation_ != seen; });
+            seen = generation_;
+            if (stopping_)
+                return;
+            const auto* function = function_;
+            const std::size_t count = count_;
+            lock.unlock();
+            if (function) {
+                for (;;) {
+                    const std::size_t index = next_.fetch_add(1, std::memory_order_relaxed);
+                    if (index >= count)
+                        break;
+                    (*function)(index);
+                }
             }
-        });
+            lock.lock();
+            if (generation_ == seen && remaining_ > 0 && --remaining_ == 0)
+                done_.notify_one();
+        }
     }
-    for (auto& thread : threads)
-        thread.join();
+
+    std::mutex mutex_;
+    std::condition_variable wake_;
+    std::condition_variable done_;
+    std::vector<std::thread> threads_;
+    const std::function<void(std::size_t)>* function_ = nullptr;
+    std::size_t count_ = 0;
+    std::atomic<std::size_t> next_{0};
+    std::size_t remaining_ = 0;
+    std::size_t generation_ = 0;
+    bool stopping_ = false;
+};
+
+template <typename Function> void parallel_for(std::size_t count, Function function) {
+    ParallelPool::instance().run(count, std::function<void(std::size_t)>(std::move(function)));
 }
 
 std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view base,
@@ -310,7 +410,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
 #else
     names = list_directory(dir);
 #endif
-    std::stable_sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
+    std::sort(names.begin(), names.end(), [](const std::string& a, const std::string& b) {
         return compare(bytes_of(a), bytes_of(b)) < 0;
     });
 
@@ -326,7 +426,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
 #endif
         infos[index] = stat_path(dir / path_from_bytes(names[index]));
     };
-    if (names.size() >= 256)
+    if (names.size() >= 32)
         parallel_for(names.size(), stat_at);
     else
         for (std::size_t i = 0; i < names.size(); ++i)
@@ -351,12 +451,22 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
 
     std::vector<Plan> plans;
     plans.reserve(names.size());
+    std::size_t old_cursor = 0;
     for (std::size_t i = 0; i < names.size(); ++i) {
         const std::string& name = names[i];
         if (is_meta_name(name))
             continue;
         if (!infos[i])
             continue;
+        int old_index = -1;
+        if (old_tree) {
+            while (old_cursor < old_tree->entries.size() &&
+                   compare(bytes_of(old_tree->entries[old_cursor].name), bytes_of(name)) < 0)
+                ++old_cursor;
+            if (old_cursor < old_tree->entries.size() &&
+                compare(bytes_of(old_tree->entries[old_cursor].name), bytes_of(name)) == 0)
+                old_index = static_cast<int>(old_cursor);
+        }
         if (old_tree) {
             if (auto base_name = sidecar_base(name)) {
                 const int index = find_tree_name(*old_tree, *base_name);
@@ -372,7 +482,6 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
         plan.info = *infos[i];
         const bool is_dir = plan.info.kind == 2;
         const bool ignored = ignore_ignored(local, plan.rel, is_dir);
-        const int old_index = old_tree ? find_tree_name(*old_tree, name) : -1;
         if (old_index >= 0 &&
             old_tree->entries[static_cast<std::size_t>(old_index)].kind == KIND_CONFLICT) {
             plan.kind = PlanKind::Conflict;
@@ -472,7 +581,7 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
                 again->executable == plan.info.executable;
         }
     };
-    if (job_bytes >= 1'000'000)
+    if (jobs.size() >= 32 || job_bytes >= 1'000'000)
         parallel_for(jobs.size(), build_at);
     else
         for (std::size_t i = 0; i < jobs.size(); ++i)
@@ -546,6 +655,273 @@ std::optional<Id> build_dir(Txn& txn, const fs::path& root, std::string_view bas
         return std::nullopt;
     }
     return txn.add_object(TYPE_TREE, std::move(*body));
+}
+
+struct FastCacheUpdate {
+    std::size_t index = 0;
+    CacheEntry entry;
+};
+
+struct FastFileChange {
+    Id target{};
+    bool executable = false;
+};
+
+struct FastSnapshotState {
+    bool ok = true;
+    bool cache_dirty = false;
+    std::vector<FastCacheUpdate> updates;
+    std::set<std::string, std::less<>> changed_dirs;
+    std::unordered_map<std::string, FastFileChange> changed_files;
+};
+
+struct CacheChildren {
+    std::vector<std::string> files;
+    std::vector<std::string> dirs;
+};
+
+void collect_cache_children(const Cache& cache, std::string_view base, CacheChildren& out) {
+    const std::string prefix = base.empty() ? std::string() : std::string(base) + "/";
+    auto it = std::lower_bound(cache.entries.begin(), cache.entries.end(), prefix,
+                               [](const CacheEntry& entry, const std::string& value) {
+                                   return entry.path < value;
+                               });
+    for (; it != cache.entries.end(); ++it) {
+        if (!it->path.starts_with(prefix))
+            break;
+        std::string_view rest(it->path.data() + prefix.size(), it->path.size() - prefix.size());
+        if (rest.empty())
+            continue;
+        const std::size_t slash = rest.find('/');
+        if (slash == std::string_view::npos)
+            out.files.emplace_back(rest);
+        else
+            out.dirs.emplace_back(rest.substr(0, slash));
+    }
+    out.files.erase(std::unique(out.files.begin(), out.files.end()), out.files.end());
+    out.dirs.erase(std::unique(out.dirs.begin(), out.dirs.end()), out.dirs.end());
+}
+
+bool cache_fields_equal(const CacheEntry& a, const CacheEntry& b) {
+    return a.size == b.size && a.mtime_ns == b.mtime_ns && a.inode == b.inode &&
+           a.kind == b.kind && a.executable == b.executable && a.trusted == b.trusted &&
+           std::memcmp(a.target.data(), b.target.data(), ID_LEN) == 0;
+}
+
+bool fast_scan_dir(Txn& txn, const fs::path& root, std::string_view base, const IgnoreRules& base_rules,
+                   const Cache& cache, std::int64_t now_ms, FastSnapshotState& state,
+                   std::size_t depth) {
+    if (depth > MAX_TREE_DEPTH) {
+        state.ok = false;
+        return false;
+    }
+    IgnoreRules local = base_rules;
+    ignore_load_file(local, root, base, ".vnexclude");
+    ignore_load_file(local, root, base, ".gitignore");
+    if (!local.items.empty()) {
+        state.ok = false;
+        return false;
+    }
+    const fs::path dir = base.empty() ? root : root / path_from_bytes(base);
+    if (!path_is_dir(dir)) {
+        state.ok = false;
+        return false;
+    }
+#if !defined(_WIN32)
+    DIR* dirp = ::opendir(dir.c_str());
+#endif
+    std::vector<std::string> names;
+#if !defined(_WIN32)
+    if (dirp) {
+        while (dirent* entry = ::readdir(dirp)) {
+            const char* name = entry->d_name;
+            if (std::strcmp(name, ".") == 0 || std::strcmp(name, "..") == 0)
+                continue;
+            names.emplace_back(name);
+        }
+    } else {
+        names = list_directory(dir);
+    }
+#else
+    names = list_directory(dir);
+#endif
+    std::vector<std::optional<StatInfo>> infos(names.size());
+    auto stat_at = [&](std::size_t index) {
+#if !defined(_WIN32)
+        if (dirp) {
+            struct stat st {};
+            if (::fstatat(::dirfd(dirp), names[index].c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
+                infos[index] = stat_info_from_native(st);
+            return;
+        }
+#endif
+        infos[index] = stat_path(dir / path_from_bytes(names[index]));
+    };
+    if (names.size() >= 32)
+        parallel_for(names.size(), stat_at);
+    else
+        for (std::size_t i = 0; i < names.size(); ++i)
+            stat_at(i);
+#if !defined(_WIN32)
+    if (dirp)
+        ::closedir(dirp);
+#endif
+
+    std::vector<std::string> visible_files;
+    std::vector<std::string> visible_dirs;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (!infos[i] || is_meta_name(names[i]))
+            continue;
+        if (infos[i]->kind == 2)
+            visible_dirs.push_back(names[i]);
+        else if (infos[i]->kind == 1)
+            visible_files.push_back(names[i]);
+        else {
+            state.ok = false;
+            return false;
+        }
+    }
+    CacheChildren expected;
+    collect_cache_children(cache, base, expected);
+    if (expected.files.size() != visible_files.size() ||
+        expected.dirs.size() != visible_dirs.size()) {
+        state.ok = false;
+        return false;
+    }
+    for (const auto& name : visible_files) {
+        if (!std::binary_search(expected.files.begin(), expected.files.end(), name)) {
+            state.ok = false;
+            return false;
+        }
+    }
+    for (const auto& name : visible_dirs) {
+        if (!std::binary_search(expected.dirs.begin(), expected.dirs.end(), name)) {
+            state.ok = false;
+            return false;
+        }
+    }
+
+    bool changed = false;
+    std::string rel;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const std::string& name = names[i];
+        if (!infos[i] || is_meta_name(name))
+            continue;
+        const StatInfo& info = *infos[i];
+        rel.assign(base);
+        if (!rel.empty())
+            rel.push_back('/');
+        rel.append(name);
+        if (info.kind == 2) {
+            if (fast_scan_dir(txn, root, rel, local, cache, now_ms, state, depth + 1))
+                changed = true;
+            if (!state.ok)
+                return false;
+            continue;
+        }
+        const CacheEntry* cached = cache_lookup(cache, rel);
+        if (!cached) {
+            state.ok = false;
+            return false;
+        }
+        if (cache_matches(*cached, info, cached->executable, now_ms, cache.written_ms))
+            continue;
+        auto data = read_file_opt(root / path_from_bytes(rel));
+        if (!data) {
+            state.ok = false;
+            return false;
+        }
+        const Id target = add_blob_data(txn, bytes_of(*data));
+        bool trusted = false;
+        if ((info.mtime_ns % 1'000'000u) != 0) {
+            const auto again = stat_path(root / path_from_bytes(rel));
+            trusted = again && again->size == info.size && again->mtime_ns == info.mtime_ns &&
+                      again->inode == info.inode && again->kind == info.kind &&
+                      again->executable == info.executable;
+        }
+        if (std::memcmp(target.data(), cached->target.data(), ID_LEN) != 0 ||
+            info.executable != cached->executable) {
+            state.changed_files[rel] = FastFileChange{target, info.executable};
+            changed = true;
+        }
+        CacheEntry updated = *cached;
+        updated.size = info.size;
+        updated.mtime_ns = info.mtime_ns;
+        updated.inode = info.inode;
+        updated.kind = info.kind;
+        updated.executable = info.executable;
+        updated.target = target;
+        updated.trusted = trusted;
+        if (!cache_fields_equal(*cached, updated)) {
+            state.updates.push_back(
+                FastCacheUpdate{static_cast<std::size_t>(cached - cache.entries.data()),
+                                std::move(updated)});
+            state.cache_dirty = true;
+        }
+    }
+    if (changed)
+        state.changed_dirs.insert(std::string(base));
+    return changed;
+}
+
+std::optional<Id> fast_build_dir(Txn& txn, const fs::path& root, std::string_view base,
+                                 const Id& old_tree_id, FastSnapshotState& state,
+                                 std::size_t depth) {
+    if (depth > MAX_TREE_DEPTH) {
+        state.ok = false;
+        return std::nullopt;
+    }
+    if (!state.changed_dirs.contains(base))
+        return old_tree_id;
+    auto body = txn.store().read_body(old_tree_id, TYPE_TREE);
+    if (!body) {
+        state.ok = false;
+        return std::nullopt;
+    }
+    auto tree = decode_tree(bytes_of(*body));
+    if (!tree) {
+        state.ok = false;
+        return std::nullopt;
+    }
+    std::string rel;
+    for (auto& entry : tree->entries) {
+        rel.assign(base);
+        if (!rel.empty())
+            rel.push_back('/');
+        rel.append(entry.name);
+        if (entry.kind == KIND_SUBTREE) {
+            auto child = fast_build_dir(txn, root, rel, entry.target, state, depth + 1);
+            if (!child) {
+                state.ok = false;
+                return std::nullopt;
+            }
+            entry.target = *child;
+        } else {
+            const auto found = state.changed_files.find(rel);
+            if (found != state.changed_files.end()) {
+                entry.target = found->second.target;
+                entry.kind = found->second.executable ? KIND_EXECUTABLE : KIND_FILE;
+            }
+        }
+    }
+    auto encoded = encode_tree(tree->entries);
+    if (!encoded) {
+        state.ok = false;
+        return std::nullopt;
+    }
+    return txn.add_object(TYPE_TREE, std::move(*encoded));
+}
+
+std::optional<Id> fast_snapshot(Txn& txn, const fs::path& root, const Id& old_tree,
+                                const IgnoreRules& rules, const Cache& cache,
+                                std::int64_t now_ms, FastSnapshotState& state) {
+    state.ok = true;
+    (void)fast_scan_dir(txn, root, "", rules, cache, now_ms, state, 0);
+    if (!state.ok)
+        return std::nullopt;
+    if (state.changed_dirs.empty())
+        return old_tree;
+    return fast_build_dir(txn, root, "", old_tree, state, 0);
 }
 
 struct WalkEntry {
@@ -1101,7 +1477,7 @@ int materialize_tree(Store& store, const fs::path& root, const std::vector<FlatE
         if (workers == 0)
             workers = 1;
         workers = std::min<std::size_t>(workers, files.size());
-        workers = std::min<std::size_t>(workers, 16);
+        workers = std::min<std::size_t>(workers, 4);
         bool prefetched = !store.has_promisor(root);
         if (!prefetched) {
             std::vector<Id> chunks;
@@ -1234,18 +1610,40 @@ int snapshot_run(const fs::path& root, Store& store) {
 
     IgnoreRules rules = ignore_empty();
     ignore_load_root(rules, root);
-    const Cache cache = load_cache(root);
+    Cache cache = load_cache(root);
+    build_cache_index(cache);
     const AttributeRules attributes = AttributeRules::load(root);
     const bool cache_valid = !attributes.changed_since(cache.written_ms);
     std::vector<CacheEntry> new_cache;
+    new_cache.reserve(cache.entries.size() + 64);
     const std::int64_t now_ms = unix_now_millis();
+    bool used_fast = false;
+    bool fast_cache_dirty = false;
+    std::optional<Id> fast_root;
+    if (old_tree && cache_valid && attributes.empty() && rules.items.empty()) {
+        FastSnapshotState fast;
+        fast_root = fast_snapshot(*tx, root, *old_tree, rules, cache, now_ms, fast);
+        if (fast.ok && fast_root) {
+            used_fast = true;
+            fast_cache_dirty = fast.cache_dirty;
+            for (auto& update : fast.updates)
+                cache.entries[update.index] = std::move(update.entry);
+        }
+    }
     BuildState state;
-    auto built = build_dir(*tx, root, "", old_tree, rules, attributes, cache_valid, cache,
-                           new_cache, now_ms, state, 0);
+    if (!used_fast) {
+        auto built = build_dir(*tx, root, "", old_tree, rules, attributes, cache_valid, cache,
+                               new_cache, now_ms, state, 0);
+        if (!state.failed && built) {
+            fast_root = built;
+        } else if (!state.failed) {
+            fast_root = empty_tree_id(*tx);
+        }
+    }
 
     std::optional<Id> new_root;
-    if (!state.failed && built) {
-        new_root = built;
+    if (!state.failed && fast_root) {
+        new_root = fast_root;
     } else if (!state.failed) {
         new_root = empty_tree_id(*tx);
     }
@@ -1257,12 +1655,14 @@ int snapshot_run(const fs::path& root, Store& store) {
 
     const bool unchanged = old_tree && std::memcmp(old_tree->data(), new_root->data(), ID_LEN) == 0;
     if (unchanged) {
-        std::vector<CacheEntry> sorted = new_cache;
-        std::stable_sort(sorted.begin(), sorted.end(),
-                         [](const CacheEntry& a, const CacheEntry& b) {
-                             return compare(bytes_of(a.path), bytes_of(b.path)) < 0;
-                         });
-        (void)save_cache(root, sorted, now_ms);
+        if (used_fast) {
+            if (fast_cache_dirty)
+                (void)save_cache(root, cache.entries, now_ms);
+            return 0;
+        }
+        sort_cache(new_cache);
+        if (!cache_equal(cache.entries, new_cache))
+            (void)save_cache(root, new_cache, now_ms);
         return 0;
     }
 
@@ -1330,11 +1730,14 @@ int snapshot_run(const fs::path& root, Store& store) {
     store.refresh(root);
     (void)mark_native(root, new_commit);
 
-    std::vector<CacheEntry> sorted = new_cache;
-    std::stable_sort(sorted.begin(), sorted.end(), [](const CacheEntry& a, const CacheEntry& b) {
-        return compare(bytes_of(a.path), bytes_of(b.path)) < 0;
-    });
-    (void)save_cache(root, sorted, now_ms);
+    if (used_fast) {
+        if (fast_cache_dirty)
+            (void)save_cache(root, cache.entries, now_ms);
+    } else {
+        sort_cache(new_cache);
+        if (!cache_equal(cache.entries, new_cache))
+            (void)save_cache(root, new_cache, now_ms);
+    }
     return 0;
 }
 
